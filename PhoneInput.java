@@ -433,8 +433,20 @@ final class PhoneInput implements PhoneHost.Input {
                     switch (ch.toLowerCase()) {
                         case "c": copySelection(false); return;
                         case "x": copySelection(true); return;
-                        case "v": nodeAction(AccessibilityNodeInfo.ACTION_PASTE); return;
-                        case "a": selectAll(); return;
+                        case "v":
+                            // PC Ctrl+V-dən əvvəl öz buferini göndərir ('C'), o isə əsas thread-də yazılır.
+                            // Yapışdırmanı ondan SONRA et — yoxsa köhnə bufer yapışar.
+                            main.post(() -> h.post(() -> {
+                                if (ime() && Ime.menu(android.R.id.paste)) return;
+                                nodeAction(AccessibilityNodeInfo.ACTION_PASTE);
+                            }));
+                            return;
+                        case "a":
+                            if (ime() && Ime.menu(android.R.id.selectAll)) return;
+                            selectAll(); return;
+                        case "z":
+                            if (ime()) Ime.key(android.view.KeyEvent.KEYCODE_Z, android.view.KeyEvent.META_CTRL_ON);
+                            return;
                         default: return;
                     }
                 }
@@ -447,6 +459,18 @@ final class PhoneInput implements PhoneHost.Input {
                 case "backspace": backspace(); break;
                 case "enter": enter(); break;
                 case "esc": global(AccessibilityService.GLOBAL_ACTION_BACK); break;
+                case "tab":
+                    if (!navKey(android.view.KeyEvent.KEYCODE_TAB)) insert("\t");
+                    break;
+                case "delete": navKey(android.view.KeyEvent.KEYCODE_FORWARD_DEL); break;
+                case "left": navKey(android.view.KeyEvent.KEYCODE_DPAD_LEFT); break;
+                case "right": navKey(android.view.KeyEvent.KEYCODE_DPAD_RIGHT); break;
+                case "up": navKey(android.view.KeyEvent.KEYCODE_DPAD_UP); break;
+                case "down": navKey(android.view.KeyEvent.KEYCODE_DPAD_DOWN); break;
+                case "home": navKey(android.view.KeyEvent.KEYCODE_MOVE_HOME); break;
+                case "end": navKey(android.view.KeyEvent.KEYCODE_MOVE_END); break;
+                case "page_up": navKey(android.view.KeyEvent.KEYCODE_PAGE_UP); break;
+                case "page_down": navKey(android.view.KeyEvent.KEYCODE_PAGE_DOWN); break;
                 case "cmd":
                 case "cmd_r": global(AccessibilityService.GLOBAL_ACTION_HOME); break;
                 case "menu": global(AccessibilityService.GLOBAL_ACTION_RECENTS); break;
@@ -473,10 +497,34 @@ final class PhoneInput implements PhoneHost.Input {
         return null;
     }
 
+    /** Android 13+: klaviatura kimi yazmaq mümkündürmü (yazı sahəsi aktivdir)? */
+    private static boolean ime() {
+        return Build.VERSION.SDK_INT >= 33 && Ime.available();
+    }
+
+    /** Ox, Delete, Home/End və s. — Shift basılıbsa seçimlə. Yalnız Android 13+ (klaviatura rejimi). */
+    private boolean navKey(int code) {
+        if (!ime()) return false;
+        int meta = 0;
+        if (mods.contains("shift") || mods.contains("shift_r")) meta |= android.view.KeyEvent.META_SHIFT_ON;
+        if (mods.contains("ctrl_l") || mods.contains("ctrl_r")) meta |= android.view.KeyEvent.META_CTRL_ON;
+        return Ime.key(code, meta);
+    }
+
+    /** Sahədəki HƏQİQİ mətn — boş sahədə görünən ipucunu ("Mesaj göndərin") mətn saymır. */
     private static String currentText(AccessibilityNodeInfo n) {
-        if (Build.VERSION.SDK_INT >= 26 && n.isShowingHintText()) return "";
+        try { n.refresh(); } catch (Exception ignored) {}               // köhnə nüsxə olmasın
         CharSequence t = n.getText();
-        return t == null ? "" : t.toString();
+        if (t == null || t.length() == 0) return "";
+        String s = t.toString();
+        if (Build.VERSION.SDK_INT >= 26) {
+            if (n.isShowingHintText()) return "";
+            CharSequence hint = n.getHintText();
+            if (hint != null && hint.length() > 0 && s.contentEquals(hint)) return "";
+        }
+        CharSequence desc = n.getContentDescription();               // bəzi tətbiqlər ipucunu burada saxlayır
+        if (desc != null && s.contentEquals(desc) && n.getTextSelectionStart() <= 0) return "";
+        return s;
     }
 
     private void setText(AccessibilityNodeInfo n, String text, int cursor) {
@@ -496,6 +544,7 @@ final class PhoneInput implements PhoneHost.Input {
     }
 
     private void insert(String s) {
+        if (ime() && Ime.commit(s)) return;                         // Android 13+: klaviatura kimi
         AccessibilityNodeInfo n = focused();
         if (n == null) return;
         String t = currentText(n);
@@ -504,6 +553,7 @@ final class PhoneInput implements PhoneHost.Input {
     }
 
     private void backspace() {
+        if (navKey(android.view.KeyEvent.KEYCODE_DEL)) return;      // Ctrl+Backspace = söz sil
         AccessibilityNodeInfo n = focused();
         if (n == null) return;
         String t = currentText(n);

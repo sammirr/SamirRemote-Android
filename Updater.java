@@ -26,40 +26,93 @@ import java.util.Map;
 public final class Updater {
     static final String REPO = "sammirr/SamirRemote-Android";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
+    private static final String LIST = "https://api.github.com/repos/" + REPO + "/releases?per_page=15";
 
     private Updater() {}
+
+    /** GET; 200 olarsa gövdəni, yoxsa null qaytarır. rc[0] = HTTP kodu (şəbəkə xətası: -1). */
+    private static byte[] get(String url, int[] rc) {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            c.setRequestProperty("User-Agent", "SamirRemote");
+            c.setRequestProperty("Cache-Control", "no-cache");
+            c.setUseCaches(false);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            rc[0] = c.getResponseCode();
+            if (rc[0] != 200) return null;
+            return readAll(c.getInputStream());
+        } catch (Exception e) {
+            rc[0] = -1;
+            return null;
+        }
+    }
+
+    /** Bir release obyektindən {versiya, apkUrl, apkAdı}; APK yoxdursa null. */
+    private static String[] pick(Map<String, Object> o) {
+        String ver = Json.text(o.get("tag_name"), "").replaceFirst("^[vV]", "").trim();
+        Object assets = o.get("assets");
+        if (ver.isEmpty() || !(assets instanceof List)) return null;
+        for (Object a : (List<?>) assets) {
+            if (!(a instanceof Map)) continue;
+            Map<?, ?> am = (Map<?, ?>) a;
+            String n = Json.text(am.get("name"), "");
+            String u = Json.text(am.get("browser_download_url"), "");
+            if (n.toLowerCase().endsWith(".apk") && !u.isEmpty()) return new String[]{ver, u, n};
+        }
+        return null;
+    }
 
     /** silent=true: yalnız yeni versiya varsa bildirir (başlanğıc yoxlaması üçün). */
     static void check(Activity act, boolean silent) {
         new Thread(() -> {
             try {
-                HttpURLConnection c = (HttpURLConnection) new URL(API).openConnection();
-                c.setRequestProperty("Accept", "application/vnd.github+json");
-                c.setRequestProperty("User-Agent", "SamirRemote");
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(8000);
-                int rc = c.getResponseCode();
-                if (rc != 200) {
-                    if (!silent) toast(act, rc == 404
-                            ? L.t("GitHub-da hələ yayımlanmış versiya (Release) yoxdur. Yeni workflow işləyəndə yaranacaq.",
-                                   "No published release on GitHub yet. It appears once the new workflow runs.")
-                            : L.t("Yoxlamaq olmadı (", "Check failed (") + rc + ").");
-                    return;
+                // 1) /releases/latest  2) alınmasa bütün siyahıdan ən yüksək versiyanı seç
+                String remoteVer = "", apkUrl = null, apkName = null;
+                int[] rcOut = new int[1];
+                byte[] body = get(API, rcOut);
+                int rc = rcOut[0];
+                if (body != null) {
+                    String[] r = pick(Json.parseObj(body));
+                    if (r != null) { remoteVer = r[0]; apkUrl = r[1]; apkName = r[2]; }
                 }
-                Map<String, Object> o = Json.parseObj(readAll(c.getInputStream()));
-                String remoteVer = Json.text(o.get("tag_name"), "").replaceFirst("^[vV]", "").trim();
-                String apkUrl = null, apkName = null;
-                Object assets = o.get("assets");
-                if (assets instanceof List) {
-                    for (Object a : (List<?>) assets) {
-                        if (!(a instanceof Map)) continue;
-                        Map<?, ?> am = (Map<?, ?>) a;
-                        String n = Json.text(am.get("name"), "");
-                        if (n.toLowerCase().endsWith(".apk")) {
-                            apkUrl = Json.text(am.get("browser_download_url"), "");
-                            apkName = n;
+                if (apkUrl == null) {
+                    byte[] list = get(LIST, rcOut);
+                    if (list != null) {
+                        rc = 200;
+                        Object arr = Json.parse(new String(list, "UTF-8"));
+                        if (arr instanceof List) {
+                            for (Object it : (List<?>) arr) {
+                                if (!(it instanceof Map)) continue;
+                                Map<?, ?> m = (Map<?, ?>) it;
+                                if (Boolean.TRUE.equals(m.get("draft"))) continue;
+                                @SuppressWarnings("unchecked")
+                                String[] r = pick((Map<String, Object>) m);
+                                if (r != null && (apkUrl == null || isNewer(r[0], remoteVer))) {
+                                    remoteVer = r[0]; apkUrl = r[1]; apkName = r[2];
+                                }
+                            }
                         }
+                    } else if (rc == 200) {
+                        rc = rcOut[0];
                     }
+                }
+                if (apkUrl == null) {
+                    if (!silent) {
+                        String msg;
+                        if (rc == 404 || rc == 200)
+                            msg = L.t("GitHub-da APK olan Release tapılmadı (" + REPO + "). Actions-da workflow-un sonuna qədər (yaşıl) bitdiyini yoxla.",
+                                      "No release with an APK found on GitHub (" + REPO + "). Check the Actions workflow finished (green).");
+                        else if (rc == -1)
+                            msg = L.t("İnternet yoxdur və ya GitHub açılmır.", "No internet or GitHub unreachable.");
+                        else if (rc == 403 || rc == 429)
+                            msg = L.t("GitHub limiti doldu, bir saat sonra yenə yoxla.", "GitHub rate limit hit, try again in an hour.");
+                        else
+                            msg = L.t("Yoxlamaq olmadı (kod ", "Check failed (code ") + rc + ").";
+                        toast(act, msg);
+                    }
+                    return;
                 }
                 String localVer = localVersion(act);
                 if (apkUrl != null && !remoteVer.isEmpty() && isNewer(remoteVer, localVer)) {
@@ -105,6 +158,9 @@ public final class Updater {
                         + L.t("\n\nİndi yükləyib quraq? (Köhnənin üstünə qurulur, məlumat itmir.)",
                               "\n\nDownload and install now? (Installs over the old one, no data lost.)"))
                 .setPositiveButton(L.t("Yüklə və qur", "Download & install"), (d, w) -> download(act, url, name))
+                .setNeutralButton(L.t("Brauzerdə aç", "Open in browser"), (d, w) -> {
+                    try { act.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url))); } catch (Exception ignore) {}
+                })
                 .setNegativeButton(L.t("Sonra", "Later"), null)
                 .show();
     }

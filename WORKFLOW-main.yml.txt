@@ -1,0 +1,106 @@
+name: APK yığ
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Faylları yerinə qoy
+        run: |
+          set -e
+          J=app/src/main/java/az/samir/remote
+          mkdir -p $J app/src/main/res/values app/src/main/res/mipmap-xxhdpi app/src/main/res/xml
+          for f in *.java; do [ -f "$f" ] && mv "$f" $J/; done
+          [ -f AndroidManifest.xml ] && mv AndroidManifest.xml app/src/main/
+          [ -f styles.xml ] && mv styles.xml app/src/main/res/values/
+          [ -f strings.xml ] && mv strings.xml app/src/main/res/values/
+          [ -f accessibility.xml ] && mv accessibility.xml app/src/main/res/xml/
+          [ -f ic_launcher.png ] && mv ic_launcher.png app/src/main/res/mipmap-xxhdpi/
+          rm -f apk.yml
+          VC=$(sed -n 1p app_version.txt 2>/dev/null | tr -dc '0-9'); [ -z "$VC" ] && VC=1
+          VN=$(sed -n 2p app_version.txt 2>/dev/null | tr -dc '0-9.'); [ -z "$VN" ] && VN=1.0
+          echo "APK_VN=$VN" >> "$GITHUB_ENV"
+          echo "Versiya: code=$VC name=$VN"
+          cat > settings.gradle <<'EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "SamirRemote"
+          include ':app'
+          EOF
+          cat > gradle.properties <<'EOF'
+          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
+          android.useAndroidX=false
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' }
+          android {
+              namespace 'az.samir.remote'
+              compileSdk 34
+              signingConfigs {
+                  debug {
+                      storeFile file("${rootDir}/samir-release.jks")
+                      storePassword 'samir2024'
+                      keyAlias 'samir'
+                      keyPassword 'samir2024'
+                  }
+              }
+              defaultConfig {
+                  applicationId 'az.samir.remote'
+                  minSdk 24
+                  targetSdk 34
+                  versionCode __VC__
+                  versionName '__VN__'
+              }
+              compileOptions {
+                  sourceCompatibility JavaVersion.VERSION_17
+                  targetCompatibility JavaVersion.VERSION_17
+              }
+              lint { abortOnError false; checkReleaseBuilds false }
+          }
+          dependencies {
+              implementation 'com.google.zxing:core:3.5.3'
+          }
+          EOF
+          sed -i "s/__VC__/$VC/; s/__VN__/$VN/" app/build.gradle
+          find app -type f
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: APK-nı yığ
+        run: gradle assembleDebug --no-daemon --stacktrace
+
+      - run: cp app/build/outputs/apk/debug/app-debug.apk SamirBeam-${{ env.APK_VN }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SamirBeam-APK
+          path: SamirBeam-${{ env.APK_VN }}.apk
+
+      - name: Release yarat
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.APK_VN }}
+          name: SamirBeam ${{ env.APK_VN }}
+          files: SamirBeam-${{ env.APK_VN }}.apk
+          make_latest: true
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

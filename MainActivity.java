@@ -1,0 +1,836 @@
+package az.samir.remote;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.InputType;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Əsas ekran: ünvan yaz → Qoşul; aşağıda saxlanan kompüterlər (kartlar). */
+public class MainActivity extends Activity {
+    static final int DIALOG_THEME = android.R.style.Theme_Material_Dialog_Alert;
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private ExecutorService pool;
+    private LinearLayout cards;
+    private EditText address;
+    private int generation;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        L.load(this);
+        pendingAutoStart = getIntent() != null && getIntent().getBooleanExtra("autostart", false);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Ui.BG);
+        scroll.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        int p = Ui.dp(this, 18);
+        root.setPadding(p, p, p, p);
+        scroll.addView(root);
+
+        // başlıq
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = Ui.text(this, "SamirBeam", 26, Ui.TEXT, true);
+        head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView lang = Ui.text(this, "  " + (L.isEn() ? "AZ" : "EN") + "  ", 15, Ui.MUTED, true);
+        lang.setOnClickListener(v -> { L.setEn(this, !L.isEn()); recreate(); });
+        head.addView(lang);
+        TextView help = Ui.text(this, "  ?  ", 20, Ui.MUTED, true);
+        help.setOnClickListener(v -> showHelp());
+        head.addView(help);
+        TextView wiz = Ui.text(this, "  🧭  ", 20, Ui.MUTED, false);
+        wiz.setOnClickListener(v -> startActivity(new Intent(this, SetupActivity.class)));
+        head.addView(wiz);
+        TextView gear = Ui.text(this, "  ⚙  ", 22, Ui.MUTED, false);
+        gear.setOnClickListener(v -> showSettings());
+        head.addView(gear);
+        root.addView(head);
+        TextView sub = Ui.text(this, L.t("Telefondan kompüteri idarə et", "Control a computer from your phone"), 14, Ui.MUTED, false);
+        sub.setPadding(0, 0, 0, Ui.dp(this, 18));
+        root.addView(sub);
+
+        // ---- BU TELEFON (AnyDesk kimi: ünvan + icazə)
+        LinearLayout me = new LinearLayout(this);
+        me.setOrientation(LinearLayout.VERTICAL);
+        me.setBackground(Ui.round(this, Ui.PANEL, 12));
+        me.setPadding(p, p, p, p);
+        wizardBtn = Ui.button(this, L.t("🧭 Quraşdırma sihirbazı", "🧭 Setup wizard"), Ui.ACCENT);
+        wizardBtn.setOnClickListener(v -> startActivity(new Intent(this, SetupActivity.class)));
+        LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, -2);
+        wl.bottomMargin = Ui.dp(this, 12);
+        me.addView(wizardBtn, wl);
+        me.addView(Ui.text(this, L.t("BU TELEFON", "THIS PHONE"), 13, Ui.MUTED, true));
+        myAddr = Ui.text(this, "", 24, Ui.TEXT, true);
+        myAddr.setTextIsSelectable(true);
+        me.addView(myAddr);
+        myAddrNote = Ui.text(this, "", 12, Ui.MUTED, false);
+        me.addView(myAddrNote);
+        shareState = Ui.text(this, "", 14, Ui.MUTED, false);
+        shareState.setPadding(0, Ui.dp(this, 10), 0, 0);
+        me.addView(shareState);
+        shareBtn = Ui.button(this, "", Ui.GREEN);
+        shareBtn.setOnClickListener(v -> toggleSharing());
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.topMargin = Ui.dp(this, 10);
+        me.addView(shareBtn, sl);
+        accState = Ui.text(this, "", 13, Ui.MUTED, false);
+        accState.setPadding(0, Ui.dp(this, 10), 0, 0);
+        me.addView(accState);
+        accBtn = Ui.button(this, L.t("İdarəyə icazə ver (Əlçatımlılıq)", "Grant control (Accessibility)"), Ui.CARD_HOVER);
+        accBtn.setOnClickListener(v -> openAccessibility());
+        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
+        al.topMargin = Ui.dp(this, 6);
+        me.addView(accBtn, al);
+        LinearLayout opts = new LinearLayout(this);
+        opts.setOrientation(LinearLayout.VERTICAL);
+        modeSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
+        modeTile = tile("🤝", L.t("Qəbul", "Accept"), modeSub, this::chooseMode);
+        storageTile = tile("📁", L.t("Fayllar", "Files"),
+                Ui.text(this, L.t("icazə", "access"), 10.5f, Ui.MUTED, false), this::askStorage);
+        soundSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
+        soundTile = tile("🔊", L.t("Səs", "Sound"), soundSub, () -> {
+            HostPrefs.setAudioEnabled(this, !HostPrefs.audioEnabled(this));
+            refreshHost();
+        });
+        h264Sub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
+        h264Tile = tile("🎞", L.t("Video", "Video"), h264Sub, () -> {
+            boolean on = !HostPrefs.h264Enabled(this);
+            HostPrefs.setH264Enabled(this, on);
+            if (on) toast(L.t("H.264 açıldı — sınaq rejimi. İşləməzsə yenə söndür.",
+                    "H.264 enabled — experimental. Turn it off if it doesn't work."));
+            refreshHost();
+        });
+        tlsSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
+        tlsTile = tile("🔒", L.t("Şifrələmə", "Encryption"), tlsSub, () -> {
+            boolean on = !HostPrefs.tlsRequired(this);
+            HostPrefs.setTlsRequired(this, on);
+            toast(on ? L.t("Şifrələmə məcburi — yalnız TLS qoşulma qəbul olunacaq.",
+                            "Encryption required — only TLS connections will be accepted.")
+                     : L.t("Şifrələmə məcburi deyil (yeni proqram yenə şifrəli qoşulur).",
+                            "Encryption not required (new app still connects encrypted)."));
+            refreshHost();
+        });
+        autoSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
+        autoTile = tile("🔁", L.t("Avtostart", "Auto-start"), autoSub, () -> {
+            boolean on = !HostPrefs.autoStart(this);
+            HostPrefs.setAutoStart(this, on);
+            toast(on ? L.t("Telefon yananda “Paylaşımı başlat” bildirişi çıxacaq (bir toxunuş).",
+                            "After reboot, a \"Start sharing\" notification will appear (one tap).")
+                     : L.t("Avtomatik başlat söndürüldü.", "Auto-start turned off."));
+            refreshHost();
+        });
+        qrTile = tile("▦", L.t("QR", "QR"),
+                Ui.text(this, L.t("göstər", "show"), 10.5f, Ui.MUTED, false), this::showQr);
+        updTile = tile("⬇", L.t("Yenilə", "Update"),
+                Ui.text(this, L.t("yoxla", "check"), 10.5f, Ui.MUTED, false), () -> Updater.check(this, false));
+        View[] tiles = {modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, qrTile, updTile};
+        int gpad = Ui.dp(this, 4);
+        for (int i = 0; i < tiles.length; i += 2) {        // D2: 2 sütunlu ikon-kart gridi
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams cellA = new LinearLayout.LayoutParams(0, -1, 1f);
+            cellA.setMargins(0, 0, gpad, 0);
+            row.addView(tiles[i], cellA);
+            if (i + 1 < tiles.length) {
+                LinearLayout.LayoutParams cellB = new LinearLayout.LayoutParams(0, -1, 1f);
+                cellB.setMargins(gpad, 0, 0, 0);
+                row.addView(tiles[i + 1], cellB);
+            }
+            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+            rl.topMargin = Ui.dp(this, 8);
+            opts.addView(row, rl);
+        }
+        me.addView(opts);
+        root.addView(me);
+        View gap = new View(this);
+        root.addView(gap, new LinearLayout.LayoutParams(-1, Ui.dp(this, 16)));
+
+        // qoşulma paneli
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setBackground(Ui.round(this, Ui.PANEL, 12));
+        panel.setPadding(p, p, p, p);
+        panel.addView(Ui.text(this, L.t("BAŞQA CİHAZA QOŞUL (kompüter və ya telefon)",
+                "CONNECT TO ANOTHER DEVICE (computer or phone)"), 13, Ui.MUTED, true));
+        address = Ui.input(this, "100.x.x.x  (Tailscale IP)");
+        address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setImeOptions(EditorInfo.IME_ACTION_GO);
+        address.setOnEditorActionListener((v, id, ev) -> {
+            connectTyped();
+            return true;
+        });
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Ui.dp(this, 8);
+        panel.addView(address, lp);
+        View go = Ui.button(this, L.t("Qoşul", "Connect"), Ui.ACCENT);
+        go.setOnClickListener(v -> connectTyped());
+        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(-1, -2);
+        lp2.topMargin = Ui.dp(this, 12);
+        panel.addView(go, lp2);
+        View scan = Ui.button(this, L.t("▦ QR kodu oxut (kamera)", "▦ Scan QR code (camera)"), Ui.CARD_HOVER);
+        scan.setOnClickListener(v -> {
+            if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                startActivity(new Intent(this, ScanActivity.class));
+            else requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
+        });
+        LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(-1, -2);
+        lp3.topMargin = Ui.dp(this, 8);
+        panel.addView(scan, lp3);
+        root.addView(panel);
+
+        TextView devTitle = Ui.text(this, L.t("Cihazlarım", "My devices"), 18, Ui.TEXT, true);
+        devTitle.setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 8));
+        root.addView(devTitle);
+        cards = new LinearLayout(this);
+        cards.setOrientation(LinearLayout.VERTICAL);
+        root.addView(cards);
+
+        setContentView(scroll);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        pool = Executors.newFixedThreadPool(4);
+        if (!updateChecked) {
+            updateChecked = true;
+            Updater.check(this, true);          // başlanğıcda səssiz yoxlama
+        }
+        refresh();
+        ui.post(hostTicker);
+        ui.postDelayed(this::pushClipboardToController, 400);
+        if (pendingAutoStart) {                  // boot bildirişindən açılıb → paylaşımı başlat
+            pendingAutoStart = false;
+            if (!HostService.running) ui.postDelayed(this::toggleSharing, 300);
+        }
+        if (!wizardShown && !SetupActivity.allReady(this)
+                && getSharedPreferences("samir_remote", MODE_PRIVATE).getBoolean("wizard_auto", true)) {
+            wizardShown = true;
+            getSharedPreferences("samir_remote", MODE_PRIVATE).edit().putBoolean("wizard_auto", false).apply();
+            ui.postDelayed(() -> startActivity(new Intent(this, SetupActivity.class)), 500);
+        }
+    }
+
+    /** Android 10+ mətni yalnız tətbiq önə çıxanda oxumağa icazə verir. */
+    private void pushClipboardToController() {
+        if (HostService.activeClient == null) return;
+        try {
+            android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            android.content.ClipData c = cm.getPrimaryClip();
+            if (c != null && c.getItemCount() > 0) {
+                CharSequence t = c.getItemAt(0).coerceToText(this);
+                if (t != null && HostService.shareText(t.toString()))
+                    toast(L.t("Kopyalanan mətn kompüterə göndərildi", "Copied text sent to the computer"));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------ qəbul qaydası / fayllar / QR
+    private void chooseMode() {
+        String[] items = {L.t("🙋 Hər dəfə \"İcazə ver\" soruş (şifrəsiz)", "🙋 Ask \"Allow\" every time (no password)"),
+                L.t("🔑 Şifrə ilə avtomatik qəbul (etibarlı cihazlar)", "🔑 Auto-accept with password (trusted devices)"),
+                L.t("Şifrəni dəyiş", "Change password")};
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(L.t("Bu telefona qoşulma qaydası", "How others connect to this phone"))
+                .setItems(items, (d, w) -> {
+                    if (w == 0) {
+                        HostPrefs.setMode(this, HostPrefs.MODE_ASK);
+                        refreshHost();
+                    } else if (w == 1 && HostPrefs.hasPassword(this)) {
+                        HostPrefs.setMode(this, HostPrefs.MODE_PASSWORD);
+                        refreshHost();
+                        toast(L.t("Şifrəni bilən cihaz icazəsiz qoşulacaq. Bildiriş yenə görünəcək.",
+                                "A device that knows the password connects without asking. You'll still see a notification."));
+                    } else {
+                        askNewPassword();
+                    }
+                })
+                .show();
+    }
+
+    private void askNewPassword() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = Ui.dp(this, 20);
+        box.setPadding(p, Ui.dp(this, 8), p, 0);
+        EditText a = Ui.input(this, L.t("Yeni şifrə (ən azı 8 simvol)", "New password (at least 8 characters)"));
+        a.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        EditText b = Ui.input(this, L.t("Təkrar", "Repeat"));
+        b.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(a, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
+        bl.topMargin = Ui.dp(this, 8);
+        box.addView(b, bl);
+        TextView note = Ui.text(this, L.t("Bu şifrəni yalnız öz kompüterinə yaz. Şifrəni bilən cihaz telefonda "
+                + "\"İcazə ver\" gözləmədən qoşulur (paylaşım açıq olanda).",
+                "Enter this password only on your own computer. A device that knows it connects without waiting for "
+                + "\"Allow\" (while sharing is on)."), 12, Ui.MUTED, false);
+        note.setPadding(0, Ui.dp(this, 8), 0, 0);
+        box.addView(note);
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(L.t("Şifrə təyin et", "Set password"))
+                .setView(box)
+                .setPositiveButton(L.t("Yadda saxla", "Save"), (d, w) -> {
+                    String x = a.getText().toString(), y = b.getText().toString();
+                    if (x.length() < 8) {
+                        toast(L.t("Şifrə ən azı 8 simvol olmalıdır", "Password must be at least 8 characters"));
+                        return;
+                    }
+                    if (!x.equals(y)) {
+                        toast(L.t("Şifrələr eyni deyil", "Passwords don't match"));
+                        return;
+                    }
+                    toast(L.t("Saxlanılır…", "Saving…"));
+                    new Thread(() -> {
+                        try {
+                            HostPrefs.setPassword(this, x);
+                            HostPrefs.setMode(this, HostPrefs.MODE_PASSWORD);
+                            ui.post(() -> {
+                                refreshHost();
+                                toast(L.t("Şifrə saxlandı — qəbul: şifrə ilə avtomatik",
+                                        "Password saved — mode: auto-accept with password"));
+                            });
+                        } catch (Exception e) {
+                            ui.post(() -> toast(L.t("Xəta: ", "Error: ") + e.getMessage()));
+                        }
+                    }).start();
+                })
+                .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
+                .show();
+    }
+
+    private void askStorage() {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            new AlertDialog.Builder(this, DIALOG_THEME)
+                    .setTitle(L.t("Fayllara icazə", "File access"))
+                    .setMessage(L.t("Kompüterdən telefona fayl atmaq və telefondan fayl götürmək üçün açılan "
+                            + "pəncərədə \"SamirBeam\" → \"Bütün fayllara girişə icazə ver\" düyməsini aç.",
+                            "To send files to and from the computer, in the window that opens turn on "
+                            + "\"SamirBeam\" → \"Allow access to all files\"."))
+                    .setPositiveButton(L.t("Aç", "Open"), (d, w) -> {
+                        try {
+                            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                                    android.net.Uri.parse("package:" + getPackageName())));
+                        } catch (Exception e) {
+                            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                        }
+                    })
+                    .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
+                    .show();
+        } else {
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_STORAGE);
+        }
+    }
+
+    private void showQr() {
+        String ip = myAddr.getText().toString();
+        if (ip.isEmpty() || ip.equals("—")) {
+            toast(L.t("İnternet yoxdur", "No internet"));
+            return;
+        }
+        String content = "samirremote://" + ip + ":" + Proto.DEFAULT_PORT;
+        android.graphics.Bitmap bmp;
+        try {
+            bmp = Qr.bitmap(content, Ui.dp(this, 260));
+        } catch (Exception e) {
+            toast(L.t("QR yaradıla bilmədi", "Couldn't create QR"));
+            return;
+        }
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER);
+        box.setPadding(0, Ui.dp(this, 16), 0, Ui.dp(this, 8));
+        android.widget.ImageView iv = new android.widget.ImageView(this);
+        iv.setImageBitmap(bmp);
+        box.addView(iv);
+        TextView t = Ui.text(this, ip, 20, Ui.TEXT, true);
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setPadding(0, Ui.dp(this, 10), 0, 0);
+        box.addView(t);
+        TextView n = Ui.text(this, L.t("O biri telefonda SamirBeam → \"QR kodu oxut\"",
+                "On the other phone: SamirBeam → \"Scan QR code\""), 13, Ui.MUTED, false);
+        n.setGravity(android.view.Gravity.CENTER);
+        box.addView(n);
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setView(box)
+                .setPositiveButton(L.t("Bağla", "Close"), null)
+                .show();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        if (intent != null && intent.getBooleanExtra("autostart", false)) pendingAutoStart = true;
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        generation++;
+        pool.shutdownNow();
+        ui.removeCallbacks(hostTicker);
+    }
+
+    // ------------------------------------------------------------ BU TELEFON
+    private static final int REQ_PROJECTION = 7, REQ_NOTIF = 8, REQ_STORAGE = 9, REQ_CAMERA = 10;
+    private android.widget.Button wizardBtn;
+    private View modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, qrTile, updTile;
+    private TextView modeSub, soundSub, h264Sub, tlsSub, autoSub;
+    private boolean wizardShown;
+    private boolean updateChecked;
+    private boolean pendingAutoStart;
+    private TextView myAddr, myAddrNote, shareState, accState;
+    private android.widget.Button shareBtn, accBtn;
+    private boolean startAfterNotifPermission;
+
+    private final Runnable hostTicker = new Runnable() {
+        @Override
+        public void run() {
+            refreshHost();
+            ui.postDelayed(this, 1500);
+        }
+    };
+
+    private void refreshHost() {
+        List<String> ips = localIps();
+        String ts = null, lan = null;
+        for (String ip : ips) {
+            if (ts == null && ip.startsWith("100.")) ts = ip;
+            else if (lan == null && !ip.startsWith("100.")) lan = ip;
+        }
+        if (ts != null) {
+            myAddr.setText(ts);
+            myAddrNote.setText(L.t("Tailscale ünvanı — istənilən yerdən qoşulmaq olar",
+                    "Tailscale address — connect from anywhere")
+                    + (lan != null ? L.t("\nEyni Wi-Fi-da: ", "\nSame Wi-Fi: ") + lan : ""));
+        } else if (lan != null) {
+            myAddr.setText(lan);
+            myAddrNote.setText(L.t("Bu, yalnız eyni Wi-Fi şəbəkəsində işləyir.\nİnternet üzərindən üçün Tailscale-i aç (100.x ünvanı çıxacaq).",
+                    "This works only on the same Wi-Fi.\nFor internet use, open Tailscale (a 100.x address will appear)."));
+        } else {
+            myAddr.setText("—");
+            myAddrNote.setText(L.t("İnternet yoxdur", "No internet"));
+        }
+        if (wizardBtn != null) {
+            boolean ready = SetupActivity.allReady(this);
+            wizardBtn.setText(ready ? L.t("✓ Quraşdırma tamamdır", "✓ Setup complete")
+                    : L.t("🧭 Quraşdırma sihirbazı (lazımdır)", "🧭 Setup wizard (needed)"));
+            wizardBtn.setBackground(Ui.round(this, ready ? Ui.GREEN : Ui.ACCENT, 8));
+        }
+        boolean acc = RemoteInputService.isEnabled(this);
+        accState.setText(acc ? L.t("✓ İdarə icazəsi açıqdır (Əlçatımlılıq)", "✓ Control is enabled (Accessibility)")
+                : L.t("✕ İdarə icazəsi bağlıdır — qoşulan yalnız ekranı görəcək",
+                        "✕ Control is off — the other side will only see the screen"));
+        accState.setTextColor(acc ? Ui.GREEN : Ui.ORANGE);
+        accBtn.setVisibility(acc ? View.GONE : View.VISIBLE);
+        modeSub.setText(HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this))
+                ? L.t("şifrə ilə", "password") : L.t("soruş", "ask"));
+        storageTile.setVisibility(HostPrefs.storageGranted(this) ? View.GONE : View.VISIBLE);
+        soundTile.setVisibility(AudioCapture.supported() ? View.VISIBLE : View.GONE);
+        soundSub.setText(HostPrefs.audioEnabled(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
+        h264Sub.setText(HostPrefs.h264Enabled(this) ? "H.264" : "JPEG");
+        tlsSub.setText(HostPrefs.tlsRequired(this) ? L.t("məcburi", "required") : L.t("avtomatik", "automatic"));
+        autoSub.setText(HostPrefs.autoStart(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
+        if (HostService.running) {
+            String c = HostService.activeClient;
+            shareState.setText(c != null ? L.t("⚠ ", "⚠ ") + c + L.t(" bu telefonu idarə edir", " is controlling this phone")
+                    : L.t("● Uzaqdan girişə açıqdır. Qoşulan olsa, bildirişdə \"İcazə ver\" soruşulacaq.",
+                            "● Open for remote access. When someone connects, you'll be asked \"Allow\" in a notification."));
+            shareState.setTextColor(c != null ? Ui.ORANGE : Ui.GREEN);
+            shareBtn.setText(L.t("Paylaşımı dayandır", "Stop sharing"));
+            shareBtn.setBackground(Ui.round(this, Ui.ACCENT, 8));
+        } else {
+            String err = HostService.lastError;
+            shareState.setText(err != null ? err : L.t("Uzaqdan giriş bağlıdır", "Remote access is off"));
+            shareState.setTextColor(err != null ? Ui.ACCENT : Ui.MUTED);
+            shareBtn.setText(L.t("Uzaqdan girişə icazə ver", "Allow remote access"));
+            shareBtn.setBackground(Ui.round(this, Ui.GREEN, 8));
+        }
+    }
+
+    static List<String> localIps() {
+        List<String> out = new java.util.ArrayList<>();
+        try {
+            for (java.net.NetworkInterface ni : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces())) {
+                if (!ni.isUp() || ni.isLoopback()) continue;
+                for (java.net.InetAddress a : java.util.Collections.list(ni.getInetAddresses())) {
+                    if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress()) out.add(a.getHostAddress());
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private void toggleSharing() {
+        if (HostService.running) {
+            startService(new Intent(this, HostService.class).setAction(HostService.ACT_STOP));
+            ui.postDelayed(this::refreshHost, 400);
+            return;
+        }
+        HostService.lastError = null;
+        java.util.List<String> need = new java.util.ArrayList<>();
+        if (android.os.Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add("android.permission.POST_NOTIFICATIONS");
+        if (AudioCapture.supported() && HostPrefs.audioEnabled(this)
+                && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            need.add(android.Manifest.permission.RECORD_AUDIO);
+        if (!need.isEmpty()) {
+            startAfterNotifPermission = true;
+            requestPermissions(need.toArray(new String[0]), REQ_NOTIF);
+            return;
+        }
+        askProjection();
+    }
+
+    private void askProjection() {
+        android.media.projection.MediaProjectionManager mpm =
+                (android.media.projection.MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
+        toast(L.t("Açılan pəncərədə \"Bütün ekran\" seç və \"Başla\" bas", "In the window, choose \"Entire screen\" and tap \"Start\""));
+        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
+        super.onRequestPermissionsResult(code, perms, res);
+        if (code == REQ_NOTIF && startAfterNotifPermission) {
+            startAfterNotifPermission = false;
+            for (int i = 0; i < perms.length && i < res.length; i++) {
+                if (android.Manifest.permission.RECORD_AUDIO.equals(perms[i])
+                        && res[i] != android.content.pm.PackageManager.PERMISSION_GRANTED)
+                    toast(L.t("Səs icazəsi verilmədi — kompüterdə telefonun səsi eşidilməyəcək",
+                            "Audio permission denied — phone sound won't be heard on the computer"));
+            }
+            askProjection();
+        } else if (code == REQ_STORAGE) {
+            refreshHost();
+        } else if (code == REQ_CAMERA) {
+            if (res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                startActivity(new Intent(this, ScanActivity.class));
+            else toast(L.t("Kamera icazəsi verilmədi", "Camera permission denied"));
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int code, int result, Intent data) {
+        super.onActivityResult(code, result, data);
+        if (code != REQ_PROJECTION) return;
+        if (result != RESULT_OK || data == null) {
+            toast(L.t("Ekran icazəsi verilmədi", "Screen permission denied"));
+            return;
+        }
+        Intent i = new Intent(this, HostService.class).setAction(HostService.ACT_START)
+                .putExtra("code", result).putExtra("data", data);
+        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+        else startService(i);
+        ui.postDelayed(this::refreshHost, 800);
+        if (!RemoteInputService.isEnabled(this)) {
+            new AlertDialog.Builder(this, DIALOG_THEME)
+                    .setTitle(L.t("İdarə icazəsi bağlıdır", "Control is off"))
+                    .setMessage(L.t("Qoşulan ekranı görəcək, amma toxuna bilməyəcək. İdarə üçün Əlçatımlılıq-da "
+                            + "\"SamirBeam\"-u aç.",
+                            "The other side will see the screen but can't touch it. To allow control, enable "
+                            + "\"SamirBeam\" in Accessibility."))
+                    .setPositiveButton(L.t("İndi aç", "Open now"), (d, w) -> openAccessibility())
+                    .setNegativeButton(L.t("Sonra", "Later"), null)
+                    .show();
+        }
+    }
+
+    private void openAccessibility() {
+        String msg = L.t("1) Açılan Ayarlarda \"Quraşdırılmış tətbiqlər\" (Installed apps / Downloaded apps) bölməsində "
+                + "\"SamirBeam\"-u tap və aç.\n\n"
+                + "2) Düymə BOZ-dursa və ya \"Məhdud ayar\" yazırsa (Android 13+):\n"
+                + "   Ayarlar → Tətbiqlər → SamirBeam → sağ yuxarıda ⋮ → \"Məhdud ayarlara icazə ver\" "
+                + "(Allow restricted settings), sonra yenidən 1-ci addım.",
+                "1) In Settings, under \"Installed apps / Downloaded apps\", find \"SamirBeam\" and turn it on.\n\n"
+                + "2) If the toggle is GREY or says \"Restricted setting\" (Android 13+):\n"
+                + "   Settings → Apps → SamirBeam → ⋮ (top right) → \"Allow restricted settings\", then repeat step 1.");
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(L.t("İdarəyə icazə", "Grant control"))
+                .setMessage(msg)
+                .setPositiveButton(L.t("Əlçatımlılığı aç", "Open Accessibility"), (d, w) -> {
+                    try {
+                        startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    } catch (Exception e) {
+                        toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
+                    }
+                })
+                .setNeutralButton(L.t("Tətbiq ayarları", "App settings"), (d, w) -> openAppSettings())
+                .setNegativeButton(L.t("Bağla", "Close"), null)
+                .show();
+    }
+
+    private void openAppSettings() {
+        try {
+            startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    android.net.Uri.parse("package:" + getPackageName())));
+        } catch (Exception e) {
+            toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
+        }
+    }
+
+    // ------------------------------------------------------------ kartlar
+    private void refresh() {
+        final int gen = ++generation;
+        cards.removeAllViews();
+        List<Devices.Device> list = Devices.load(this);
+        if (list.isEmpty()) {
+            TextView t = Ui.text(this, L.t("Hələ cihaz yoxdur. Yuxarıda kompüterin Tailscale ünvanını yaz və \"Qoşul\" bas.",
+                    "No devices yet. Enter the computer's Tailscale address above and tap \"Connect\"."),
+                    14, Ui.MUTED, false);
+            cards.addView(t);
+            return;
+        }
+        for (Devices.Device d : list) {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setBackground(Ui.round(this, Ui.CARD, 12));
+            int p = Ui.dp(this, 14);
+            card.setPadding(p, p, p, p);
+            TextView dot = Ui.text(this, "●", 22, Ui.GRAY, false);
+            dot.setPadding(0, 0, p, 0);
+            card.addView(dot);
+            LinearLayout col = new LinearLayout(this);
+            col.setOrientation(LinearLayout.VERTICAL);
+            TextView title = Ui.text(this, "🖥  " + d.title(), 17, Ui.TEXT, true);
+            col.addView(title);
+            TextView addr = Ui.text(this, d.address() + L.t("  ·  yoxlanılır…", "  ·  checking…"), 13, Ui.MUTED, false);
+            col.addView(addr);
+            card.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+            card.setOnClickListener(v -> openViewer(d.host, d.port));
+            card.setOnLongClickListener(v -> {
+                deviceMenu(d);
+                return true;
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.bottomMargin = Ui.dp(this, 10);
+            cards.addView(card, lp);
+
+            pool.execute(() -> {
+                String[] st = Proto.probe(d.host, d.port, 2500);
+                ui.post(() -> {
+                    if (gen != generation) return;
+                    switch (st[0]) {
+                        case "online":
+                        case "busy": {
+                            boolean phone = st.length > 2 && "1".equals(st[2]);
+                            String batt = st.length > 3 && !"-1".equals(st[3]) ? "  ·  🔋 " + st[3] + "%" : "";
+                            if (phone) title.setText("📱  " + d.title());
+                            boolean busy = "busy".equals(st[0]);
+                            dot.setTextColor(busy ? Ui.ORANGE : Ui.GREEN);
+                            addr.setText(d.address() + "  ·  " + (busy ? L.t("məşğuldur", "busy") : L.t("onlayn", "online")) + batt);
+                            break;
+                        }
+                        default:
+                            dot.setTextColor(Ui.GRAY);
+                            addr.setText(d.address() + "  ·  " + L.t("oflayn (", "offline (") + reason(st[1]) + ")");
+                    }
+                });
+            });
+        }
+        TextView hint = Ui.text(this, L.t("Karta uzun bas: adını dəyiş, şifrəni unut, sil.",
+                "Long-press a card: rename, forget password, delete."), 12, Ui.GRAY, false);
+        cards.addView(hint);
+    }
+
+    private String reason(String code) {
+        switch (code) {
+            case "refused": return L.t("port bağlıdır", "port closed");
+            case "unreachable": return L.t("şəbəkə tapılmır", "network unreachable");
+            case "old": return L.t("köhnə versiya", "old version");
+            case "other": return L.t("başqa proqram", "other app");
+            default: return L.t("cavab yoxdur", "no response");
+        }
+    }
+
+    private void deviceMenu(Devices.Device d) {
+        String[] items = {L.t("Adını dəyiş", "Rename"), L.t("Ünvanı dəyiş", "Change address"),
+                L.t("Saxlanan şifrəni sil", "Forget saved password"), L.t("Siyahıdan sil", "Remove from list")};
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(d.title())
+                .setItems(items, (dlg, which) -> {
+                    if (which == 0) {
+                        ask(L.t("Ad", "Name"), d.name, txt -> {
+                            Devices.update(this, d.host, d.port, x -> x.name = txt.trim());
+                            refresh();
+                        });
+                    } else if (which == 1) {
+                        ask(L.t("Ünvan (IP və ya IP:port)", "Address (IP or IP:port)"), d.address(), txt -> {
+                            try {
+                                Object[] a = Devices.parseAddress(txt);
+                                List<Devices.Device> list = Devices.load(this);
+                                Devices.Device x = Devices.find(list, d.host, d.port);
+                                if (x != null) {
+                                    x.host = (String) a[0];
+                                    x.port = (Integer) a[1];
+                                    x.salt = "";
+                                    x.key = "";
+                                    Devices.save(this, list);
+                                }
+                                refresh();
+                            } catch (IllegalArgumentException e) {
+                                toast(e.getMessage());
+                            }
+                        });
+                    } else if (which == 2) {
+                        Devices.update(this, d.host, d.port, x -> {
+                            x.salt = "";
+                            x.key = "";
+                        });
+                        toast(L.t("Şifrə silindi", "Password forgotten"));
+                    } else {
+                        Devices.remove(this, d.host, d.port);
+                        refresh();
+                    }
+                })
+                .show();
+    }
+
+    interface TextCb {
+        void ok(String s);
+    }
+
+    private void ask(String title, String value, TextCb cb) {
+        EditText e = Ui.input(this, "");
+        e.setText(value);
+        e.setSelection(e.getText().length());
+        LinearLayout box = new LinearLayout(this);
+        int p = Ui.dp(this, 20);
+        box.setPadding(p, Ui.dp(this, 8), p, 0);
+        box.addView(e, new LinearLayout.LayoutParams(-1, -2));
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(title)
+                .setView(box)
+                .setPositiveButton(L.t("Yadda saxla", "Save"), (dlg, w) -> cb.ok(e.getText().toString()))
+                .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
+                .show();
+    }
+
+    // ------------------------------------------------------------ qoşulma
+    private void connectTyped() {
+        String t = address.getText().toString();
+        try {
+            Object[] a = Devices.parseAddress(t);
+            openViewer((String) a[0], (Integer) a[1]);
+        } catch (IllegalArgumentException e) {
+            toast(e.getMessage());
+        }
+    }
+
+    private void openViewer(String host, int port) {
+        Intent i = new Intent(this, ViewerActivity.class);
+        i.putExtra("host", host);
+        i.putExtra("port", port);
+        startActivity(i);
+    }
+
+    private void showSettings() {
+        ask(L.t("Bu telefonun adı (qarşı kompüterdə görünür)", "This phone's name (shown on the other computer)"),
+                Devices.clientName(this), txt -> {
+            Devices.setClientName(this, txt);
+            toast(L.t("Yadda saxlandı", "Saved"));
+        });
+    }
+
+    private void showHelp() {
+        String msg = L.t("BU TELEFONU İDARƏ ETDİRMƏK (AnyDesk kimi):\n"
+                + "• \"Uzaqdan girişə icazə ver\" bas → \"Bütün ekran\" → Başla.\n"
+                + "• \"İdarəyə icazə ver\" → Əlçatımlılıq → SamirBeam → Aç (bir dəfəlik).\n"
+                + "• Yuxarıdakı ünvanı (100.x.x.x) qarşı tərəfə de. O, kompüterdəki və ya telefondakı "
+                + "SamirBeam-da bu ünvanı yazıb qoşulur.\n"
+                + "• Bildirişdə \"✓ İcazə ver\" basanda idarə başlayır. Sol klik = toxunuş, sağ klik = Geri, "
+                + "təkər = sürüşdürmə, Win düyməsi = Ana ekran, Esc = Geri.\n"
+                + "• İstənilən vaxt bildirişdən \"Bağlantını kəs\".\n\n"
+                + "BAŞQA CİHAZA QOŞULMAQ:\n"
+                + "1) Telefona Tailscale qur və kompüterlərdəki EYNİ hesabla daxil ol.\n\n"
+                + "2) İdarə olunacaq kompüterdə SamirBeam açıq olsun, şifrə təyin edilsin və "
+                + "\"Uzaqdan girişə icazə\" yaşıl olsun.\n\n"
+                + "3) Kompüterin solunda görünən 100.x.x.x ünvanını burada yaz və \"Qoşul\" bas.\n\n"
+                + "İDARƏ:\n"
+                + "• Toxun = sol klik  (iki dəfə toxun = cüt klik)\n"
+                + "• Uzun bas = sağ klik\n"
+                + "• Bir barmaqla sürüşdür = sıxıb dartmaq (pəncərə, seçim)\n"
+                + "• İki barmaqla yuxarı/aşağı = sürüşdürmə (scroll)\n"
+                + "• İki barmaqla aç/yığ = böyüt/kiçilt; böyüdəndə iki barmaq ekranı gəzdirir\n"
+                + "• Aşağıdakı ⌨ — klaviatura, \"Düymələr\" — Ctrl, Alt, Win, Esc, F1…\n"
+                + "• 📋 — telefondakı kopyalanmış mətni kompüterə göndərir. Kompüterdə kopyalanan "
+                + "mətn özü telefona gəlir.",
+                "LET OTHERS CONTROL THIS PHONE (like AnyDesk):\n"
+                + "• Tap \"Allow remote access\" → \"Entire screen\" → Start.\n"
+                + "• \"Grant control\" → Accessibility → SamirBeam → On (once).\n"
+                + "• Tell the other side the address above (100.x.x.x). They type it into SamirBeam on their "
+                + "computer or phone and connect.\n"
+                + "• When you tap \"✓ Allow\" in the notification, control begins. Left click = tap, right click = Back, "
+                + "wheel = scroll, Win key = Home, Esc = Back.\n"
+                + "• Disconnect anytime from the notification.\n\n"
+                + "CONNECT TO ANOTHER DEVICE:\n"
+                + "1) Install Tailscale on the phone and sign in with the SAME account as your computers.\n\n"
+                + "2) On the computer to be controlled, keep SamirBeam open, set a password and make "
+                + "\"Allow remote access\" green.\n\n"
+                + "3) Type the 100.x.x.x address shown on the computer here and tap \"Connect\".\n\n"
+                + "CONTROLS:\n"
+                + "• Tap = left click (double tap = double click)\n"
+                + "• Long press = right click\n"
+                + "• Drag with one finger = click-and-drag (window, selection)\n"
+                + "• Two fingers up/down = scroll\n"
+                + "• Pinch = zoom; while zoomed, two fingers pan the screen\n"
+                + "• ⌨ below — keyboard, \"Keys\" — Ctrl, Alt, Win, Esc, F1…\n"
+                + "• 📋 — sends the phone's copied text to the computer. Text copied on the computer comes to the phone automatically.");
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(L.t("Necə işləyir?", "How does it work?"))
+                .setMessage(msg)
+                .setPositiveButton(L.t("Aydındır", "Got it"), null)
+                .show();
+    }
+
+    /** D2 kart: yaşıl ikon dairəsi + başlıq + alt mətn. */
+    private LinearLayout tile(String emoji, String title, TextView sub, Runnable onClick) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(Ui.round(this, Ui.CARD, 14));
+        int p = Ui.dp(this, 10);
+        card.setPadding(p, p, p, p);
+        TextView ic = Ui.text(this, emoji, 15, Ui.TEXT, false);
+        ic.setGravity(Gravity.CENTER);
+        ic.setBackground(Ui.round(this, Ui.TILEICON, 18));
+        int d = Ui.dp(this, 36);
+        LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(d, d);
+        il.rightMargin = Ui.dp(this, 10);
+        card.addView(ic, il);
+        LinearLayout col = new LinearLayout(this);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.addView(Ui.text(this, title, 12.5f, Ui.TEXT, true));
+        if (sub != null) col.addView(sub);
+        card.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+        card.setOnClickListener(v -> onClick.run());
+        return card;
+    }
+
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_SHORT).show();
+    }
+}

@@ -1,0 +1,58 @@
+package az.samir.remote;
+
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.os.Build;
+
+/**
+ * Telefon yananda (BOOT_COMPLETED) işə düşür. Avtomatik başlat açıqdırsa, "Paylaşımı
+ * başlat" bildirişi çıxarır. Android ekran icazəsini (MediaProjection) reboot-dan sonra
+ * saxlamır, ona görə tam avtomatik mümkün deyil — bir toxunuşla başlayır.
+ */
+public class BootReceiver extends BroadcastReceiver {
+    private static final String CH_BOOT = "host_boot";
+    private static final int NOTIF_BOOT = 7;
+
+    @Override
+    public void onReceive(Context c, Intent intent) {
+        String a = intent.getAction();
+        if (a == null) return;
+        if (!Intent.ACTION_BOOT_COMPLETED.equals(a)
+                && !"android.intent.action.QUICKBOOT_POWERON".equals(a)
+                && !"android.intent.action.LOCKED_BOOT_COMPLETED".equals(a)) return;
+        if (!HostPrefs.autoStart(c)) return;
+
+        L.load(c);
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel ch = new NotificationChannel(CH_BOOT,
+                    L.t("Avtomatik başlat", "Auto-start"), NotificationManager.IMPORTANCE_HIGH);
+            nm.createNotificationChannel(ch);
+        }
+
+        Intent open = new Intent(c, MainActivity.class)
+                .setAction("autostart")
+                .putExtra("autostart", true)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+        PendingIntent pi = PendingIntent.getActivity(c, 0, open,
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+
+        Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
+                ? new Notification.Builder(c, CH_BOOT) : new Notification.Builder(c);
+        b.setSmallIcon(android.R.drawable.ic_menu_share)
+                .setContentTitle("SamirBeam")
+                .setContentText(L.t("Paylaşımı başlatmaq üçün toxun", "Tap to start sharing"))
+                .setAutoCancel(true)
+                .setContentIntent(pi);
+        try {
+            nm.notify(NOTIF_BOOT, b.build());
+        } catch (Exception ignore) {
+        }
+    }
+}

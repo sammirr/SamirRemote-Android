@@ -1,0 +1,540 @@
+package az.samir.remote;
+
+import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.GestureDescription;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.graphics.Path;
+import android.graphics.Point;
+import android.media.AudioManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Looper;
+import android.os.PowerManager;
+import android.os.SystemClock;
+import android.view.WindowManager;
+import android.view.accessibility.AccessibilityNodeInfo;
+
+import java.util.HashSet;
+import java.util.Set;
+import java.util.function.Consumer;
+
+/**
+ * Uzaqdan gələn siçan/klaviaturanı telefona çevirir:
+ *   sol düymə = barmaq (sıxıb saxla = uzun basma, dart = canlı sürüşdürmə),
+ *   sağ klik = Geri, orta klik = Ana ekran, təkər = yuxarı/aşağı sürüşdürmə,
+ *   klaviatura = seçilmiş yazı sahəsinə mətn, Ctrl+C/X = seçilən mətn kompüterə gedir.
+ */
+final class PhoneInput implements PhoneHost.Input {
+    private final Context ctx;
+    private final Handler h;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private volatile Consumer<String> clipboardSink;    // telefon → kompüter
+    private volatile String lastClipFromRemote;
+
+    // sol düymə (canlı barmaq — Android 8+)
+    private boolean leftDown, moved, liveStarted;
+    private long downTime;
+    private float startX, startY, lastX, lastY;
+    private float hoverX = -1, hoverY = -1;
+    private Object stroke;                               // GestureDescription.StrokeDescription
+    private long lastSeg;
+    private Path oldPath;                                // Android 7 üçün (buraxanda oynadılır)
+
+    // Qısa toxunuşu tək, tam jestlə göndərmək üçün — canlı barmaq yalnız həqiqi
+    // sürüşmə/uzun basma olanda başlayır (yoxsa down+up yarışıb toxunuş itir).
+    private static final long LIVE_DELAY_MS = 150;   // bundan qısa toxunuş = tək təmiz jest (yarışsız)
+    private final Runnable beginLive = () -> {
+        if (!leftDown || liveStarted) return;
+        liveStarted = true;
+        stroke = null;
+        Path p = new Path();
+        p.moveTo(lastX, lastY);
+        segment(p, true, true);
+    };
+
+    // təkər
+    private int scrollAcc;
+    private final Runnable flushScroll = this::doScroll;
+
+    private final Set<String> mods = new HashSet<>();
+
+    PhoneInput(Context ctx) {
+        this.ctx = ctx;
+        HandlerThread t = new HandlerThread("phone-input");
+        t.start();
+        h = new Handler(t.getLooper());
+    }
+
+    void setClipboardSink(Consumer<String> sink) {
+        clipboardSink = sink;
+    }
+
+    String lastRemoteClip() {
+        return lastClipFromRemote;
+    }
+
+    private static RemoteInputService svc() {
+        return RemoteInputService.instance;
+    }
+
+    private Point screen() {
+        WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+        Point p = new Point();
+        wm.getDefaultDisplay().getRealSize(p);
+        return p;
+    }
+
+    private static boolean live() {
+        return Build.VERSION.SDK_INT >= 26;
+    }
+
+    // ------------------------------------------------------------ ekranı yandır (uzaqdan idarə üçün)
+    private PowerManager.WakeLock keepOn;      // idarə boyu ekranı açıq saxlayan kilid
+
+    private PowerManager pwr() {
+        return (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
+    }
+
+    private boolean screenOn() {
+        PowerManager pm = pwr();
+        return pm == null || pm.isInteractive();
+    }
+
+    /** Ekran sönülüdürsə yandırır (bir anlıq wake lock ilə). */
+    @SuppressWarnings("deprecation")
+    private void wakeOneShot() {
+        try {
+            PowerManager pm = pwr();
+            if (pm == null || pm.isInteractive()) return;
+            PowerManager.WakeLock w = pm.newWakeLock(
+                    PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                            | PowerManager.ON_AFTER_RELEASE, "SamirBeam:wake");
+            w.acquire(4000);                 // ekranı yandırır, 4 san sonra özü buraxılır
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** İdarə boyu ekranı açıq saxla (sönməsin). */
+    @SuppressWarnings("deprecation")
+    private void acquireKeepOn() {
+        try {
+            PowerManager pm = pwr();
+            if (pm == null) return;
+            if (keepOn == null) {
+                keepOn = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE,
+                        "SamirBeam:keep");
+                keepOn.setReferenceCounted(false);
+            }
+            if (!keepOn.isHeld()) keepOn.acquire(60 * 60 * 1000L);   // ən çox 1 saat
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void releaseKeepOn() {
+        try {
+            if (keepOn != null && keepOn.isHeld()) keepOn.release();
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------ siçan
+    @Override
+    public void pointer(String type, String button, double nx, double ny) {
+        h.post(() -> {
+            Point s = screen();
+            float x = clamp((float) (nx * (s.x - 1)), 0, s.x - 1);
+            float y = clamp((float) (ny * (s.y - 1)), 0, s.y - 1);
+            hoverX = x;
+            hoverY = y;
+            boolean left = button == null || "left".equals(button);
+            switch (type) {
+                case "down":
+                    if (!left) break;
+                    if (!screenOn()) wakeOneShot();             // sönülü ekrana toxunanda yansın
+                    leftDown = true;
+                    moved = false;
+                    liveStarted = false;
+                    stroke = null;
+                    downTime = SystemClock.uptimeMillis();
+                    startX = lastX = x;
+                    startY = lastY = y;
+                    if (live()) {
+                        h.removeCallbacks(beginLive);
+                        h.postDelayed(beginLive, LIVE_DELAY_MS);   // qısa toxunuşsa heç başlamayacaq
+                    } else {
+                        oldPath = new Path();
+                        oldPath.moveTo(x, y);
+                    }
+                    break;
+                case "move":
+                    if (!leftDown) break;
+                    if (Math.hypot(x - startX, y - startY) > 12) moved = true;
+                    if (live()) {
+                        if (!liveStarted) {
+                            if (!moved) { lastX = x; lastY = y; break; }   // hələ həqiqi hərəkət yoxdur
+                            // həqiqi sürüşmə başladı — canlı barmağı dərhal başlat
+                            h.removeCallbacks(beginLive);
+                            liveStarted = true;
+                            stroke = null;
+                            Path sp = new Path();
+                            sp.moveTo(startX, startY);
+                            if (Math.hypot(x - startX, y - startY) >= 1) sp.lineTo(x, y);
+                            segment(sp, true, true);
+                            lastX = x; lastY = y;
+                            break;
+                        }
+                        if (Math.hypot(x - lastX, y - lastY) < 2) break;
+                        long now = SystemClock.uptimeMillis();
+                        if (now - lastSeg < 12) break;           // çox tez-tez göndərmə
+                        Path p = new Path();
+                        p.moveTo(lastX, lastY);
+                        p.lineTo(x, y);
+                        segment(p, false, true);
+                    } else {
+                        if (Math.hypot(x - lastX, y - lastY) < 2) break;
+                        oldPath.lineTo(x, y);
+                    }
+                    lastX = x;
+                    lastY = y;
+                    break;
+                case "up":
+                    if ("right".equals(button)) {
+                        global(AccessibilityService.GLOBAL_ACTION_BACK);
+                        break;
+                    }
+                    if ("middle".equals(button)) {
+                        global(AccessibilityService.GLOBAL_ACTION_HOME);
+                        break;
+                    }
+                    if (!leftDown) break;
+                    leftDown = false;
+                    if (live()) {
+                        h.removeCallbacks(beginLive);
+                        long held = SystemClock.uptimeMillis() - downTime;
+                        if (liveStarted) {
+                            // uzun basma və ya sürüşmə — canlı jesti tamamla
+                            Path p = new Path();
+                            p.moveTo(lastX, lastY);
+                            if (Math.hypot(x - lastX, y - lastY) >= 1) p.lineTo(x, y);
+                            segment(p, false, false);
+                            stroke = null;
+                        } else {
+                            // sürətli toxunuş — tam, etibarlı TƏK jest (yarış yoxdur)
+                            long dur = held >= 400 ? Math.min(held, 3000) : Math.max(80, held);
+                            Path p = new Path();
+                            p.moveTo(startX, startY);
+                            gesture(p, dur);
+                        }
+                    } else {
+                        long dur = SystemClock.uptimeMillis() - downTime;
+                        Path p = oldPath;
+                        if (!moved) {
+                            p = new Path();
+                            p.moveTo(startX, startY);
+                            dur = dur >= 450 ? Math.min(dur, 3000) : 80;
+                        } else {
+                            p.lineTo(x, y);
+                            dur = Math.max(120, Math.min(dur, 3000));
+                        }
+                        gesture(p, dur);
+                        oldPath = null;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        });
+    }
+
+    /** Android 8+: barmağı ekranda saxlayıb hissə-hissə hərəkət etdirir. */
+    private void segment(Path p, boolean first, boolean willContinue) {
+        RemoteInputService s = svc();
+        if (s == null) return;
+        try {
+            GestureDescription.StrokeDescription sd;
+            long dur = first ? 1 : Math.max(1, Math.min(60, SystemClock.uptimeMillis() - lastSeg));
+            if (first || stroke == null) {
+                sd = new GestureDescription.StrokeDescription(p, 0, dur, willContinue);
+            } else {
+                sd = ((GestureDescription.StrokeDescription) stroke).continueStroke(p, 0, dur, willContinue);
+            }
+            stroke = willContinue ? sd : null;
+            lastSeg = SystemClock.uptimeMillis();
+            s.dispatchGesture(new GestureDescription.Builder().addStroke(sd).build(), null, null);
+        } catch (Exception e) {
+            stroke = null;
+        }
+    }
+
+    @Override
+    public void scroll(int dy) {
+        h.post(() -> {
+            scrollAcc += dy;
+            h.removeCallbacks(flushScroll);
+            h.postDelayed(flushScroll, 90);
+        });
+    }
+
+    private void doScroll() {
+        int n = scrollAcc;
+        scrollAcc = 0;
+        if (n == 0 || leftDown) return;
+        Point s = screen();
+        float cx = hoverX >= 0 ? hoverX : s.x / 2f;
+        float cy = hoverY >= 0 ? hoverY : s.y / 2f;
+        float dist = Math.min(s.y * 0.6f, Math.abs(n) * s.y / 7f);
+        // təkər yuxarı (dy > 0) → məzmun aşağı gəlməlidir → barmaq aşağı hərəkət edir
+        float y0 = clamp(n > 0 ? cy - dist / 2 : cy + dist / 2, 5, s.y - 5);
+        float y1 = clamp(n > 0 ? cy + dist / 2 : cy - dist / 2, 5, s.y - 5);
+        Path p = new Path();
+        p.moveTo(clamp(cx, 5, s.x - 5), y0);
+        p.lineTo(clamp(cx, 5, s.x - 5), y1);
+        gesture(p, 220);
+    }
+
+    private static float clamp(float v, float a, float b) {
+        return Math.max(a, Math.min(b, v));
+    }
+
+    private void gesture(Path p, long dur) {
+        RemoteInputService s = svc();
+        if (s == null) return;
+        try {
+            GestureDescription g = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(p, 0, Math.max(1, dur)))
+                    .build();
+            s.dispatchGesture(g, null, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void global(int action) {
+        RemoteInputService s = svc();
+        if (s != null) s.performGlobalAction(action);
+    }
+
+    // ------------------------------------------------------------ telefon düymələri
+    @Override
+    public void phoneAction(String a) {
+        h.post(() -> {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            switch (a) {
+                case "back": global(AccessibilityService.GLOBAL_ACTION_BACK); break;
+                case "home": global(AccessibilityService.GLOBAL_ACTION_HOME); break;
+                case "recents": global(AccessibilityService.GLOBAL_ACTION_RECENTS); break;
+                case "notifications": global(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS); break;
+                case "quick_settings": global(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS); break;
+                case "power": global(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG); break;
+                case "wake":                                    // ekranı yandır və açıq saxla
+                    wakeOneShot();
+                    acquireKeepOn();
+                    break;
+                case "lock":
+                    releaseKeepOn();                            // açıq saxlamağı burax, sonra kilidlə
+                    if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
+                    break;
+                case "screenshot":
+                    if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT);
+                    break;
+                case "vol_up":
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                    break;
+                case "vol_down":
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                    break;
+                case "mute":
+                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
+                    break;
+                default:
+                    break;
+            }
+        });
+    }
+
+    // ------------------------------------------------------------ klaviatura
+    @Override
+    public void key(boolean down, String special, String ch) {
+        h.post(() -> {
+            if (special != null && isMod(special)) {
+                if (down) mods.add(special);
+                else mods.remove(special);
+                return;
+            }
+            if (!down) return;
+            boolean ctrl = mods.contains("ctrl_l") || mods.contains("ctrl_r");
+            if (ch != null) {
+                if (ctrl) {
+                    switch (ch.toLowerCase()) {
+                        case "c": copySelection(false); return;
+                        case "x": copySelection(true); return;
+                        case "v": nodeAction(AccessibilityNodeInfo.ACTION_PASTE); return;
+                        case "a": selectAll(); return;
+                        default: return;
+                    }
+                }
+                insert(ch);
+                return;
+            }
+            if (special == null) return;
+            switch (special) {
+                case "space": insert(" "); break;
+                case "backspace": backspace(); break;
+                case "enter": enter(); break;
+                case "esc": global(AccessibilityService.GLOBAL_ACTION_BACK); break;
+                case "cmd":
+                case "cmd_r": global(AccessibilityService.GLOBAL_ACTION_HOME); break;
+                case "menu": global(AccessibilityService.GLOBAL_ACTION_RECENTS); break;
+                case "print_screen":
+                    if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT);
+                    break;
+                default: break;
+            }
+        });
+    }
+
+    private static boolean isMod(String s) {
+        return s.startsWith("ctrl") || s.startsWith("alt") || s.startsWith("shift");
+    }
+
+    private AccessibilityNodeInfo focused() {
+        RemoteInputService s = svc();
+        if (s == null) return null;
+        try {
+            AccessibilityNodeInfo n = s.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
+            if (n != null && n.isEditable()) return n;
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private static String currentText(AccessibilityNodeInfo n) {
+        if (Build.VERSION.SDK_INT >= 26 && n.isShowingHintText()) return "";
+        CharSequence t = n.getText();
+        return t == null ? "" : t.toString();
+    }
+
+    private void setText(AccessibilityNodeInfo n, String text, int cursor) {
+        Bundle b = new Bundle();
+        b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+        n.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b);
+        Bundle sel = new Bundle();
+        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, cursor);
+        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, cursor);
+        n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
+    }
+
+    private int[] selection(AccessibilityNodeInfo n, int len) {
+        int a = n.getTextSelectionStart(), b = n.getTextSelectionEnd();
+        if (a < 0 || b < 0 || a > len || b > len) return new int[]{len, len};
+        return new int[]{Math.min(a, b), Math.max(a, b)};
+    }
+
+    private void insert(String s) {
+        AccessibilityNodeInfo n = focused();
+        if (n == null) return;
+        String t = currentText(n);
+        int[] sel = selection(n, t.length());
+        setText(n, t.substring(0, sel[0]) + s + t.substring(sel[1]), sel[0] + s.length());
+    }
+
+    private void backspace() {
+        AccessibilityNodeInfo n = focused();
+        if (n == null) return;
+        String t = currentText(n);
+        int[] sel = selection(n, t.length());
+        if (sel[0] != sel[1]) {
+            setText(n, t.substring(0, sel[0]) + t.substring(sel[1]), sel[0]);
+        } else if (sel[0] > 0) {
+            int st = t.offsetByCodePoints(sel[0], -1);
+            setText(n, t.substring(0, st) + t.substring(sel[0]), st);
+        }
+    }
+
+    private void enter() {
+        AccessibilityNodeInfo n = focused();
+        if (n == null) return;
+        if (Build.VERSION.SDK_INT >= 30) {
+            boolean ok = n.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId());
+            if (ok) return;
+        }
+        if (n.isMultiLine()) insert("\n");
+    }
+
+    private void selectAll() {
+        AccessibilityNodeInfo n = focused();
+        if (n == null) return;
+        Bundle sel = new Bundle();
+        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, 0);
+        sel.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, currentText(n).length());
+        n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
+    }
+
+    /** Ctrl+C / Ctrl+X: seçilən mətni həm telefonda kopyalayır, həm kompüterə göndərir. */
+    private void copySelection(boolean cut) {
+        AccessibilityNodeInfo n = focused();
+        if (n == null) {
+            // yazı sahəsi deyil — seçilmiş adi mətn ola bilər
+            RemoteInputService s = svc();
+            if (s == null) return;
+            try {
+                AccessibilityNodeInfo f = s.findFocus(AccessibilityNodeInfo.FOCUS_ACCESSIBILITY);
+                if (f != null) f.performAction(AccessibilityNodeInfo.ACTION_COPY);
+            } catch (Exception ignored) {
+            }
+            return;
+        }
+        String t = currentText(n);
+        int[] sel = selection(n, t.length());
+        String picked = sel[0] != sel[1] ? t.substring(sel[0], sel[1]) : "";
+        n.performAction(cut ? AccessibilityNodeInfo.ACTION_CUT : AccessibilityNodeInfo.ACTION_COPY);
+        if (!picked.isEmpty()) {
+            Consumer<String> sink = clipboardSink;
+            if (sink != null) sink.accept(picked);
+        }
+    }
+
+    private void nodeAction(int action) {
+        AccessibilityNodeInfo n = focused();
+        if (n != null) n.performAction(action);
+    }
+
+    // ------------------------------------------------------------ digər
+    @Override
+    public void clipboard(String text) {
+        lastClipFromRemote = text;
+        main.post(() -> {
+            try {
+                ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("SamirBeam", text));
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    @Override
+    public void release() {
+        h.post(() -> {
+            h.removeCallbacks(beginLive);
+            if (leftDown && live() && liveStarted && stroke != null) {   // barmaq ekranda qalmasın
+                Path p = new Path();
+                p.moveTo(lastX, lastY);
+                segment(p, false, false);
+            }
+            leftDown = false;
+            liveStarted = false;
+            stroke = null;
+            oldPath = null;
+            mods.clear();
+            releaseKeepOn();                 // sessiya bitdi — ekranı açıq saxlamağı burax
+        });
+    }
+
+    void quit() {
+        h.getLooper().quitSafely();
+    }
+}

@@ -1,0 +1,341 @@
+package az.samir.remote;
+
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.ConnectException;
+import java.net.InetSocketAddress;
+import java.net.NoRouteToHostException;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+/**
+ * SamirBeam protokolu (v3) — kompüter proqramı ilə eyni.
+ * Mesaj: 1 bayt növ + 4 bayt uzunluq (big-endian) + məlumat.
+ * Android-dən asılı deyil.
+ */
+public final class Proto {
+    public static final int PROTO_VERSION = 3;
+    public static final int DEFAULT_PORT = 5900;
+    public static final int PBKDF2_ROUNDS = 200_000;
+    private static final int MAX_MSG = 64 * 1024 * 1024;
+
+    // ------------------------------------------------------------ tiplər
+    public static final class ConnectError extends Exception {
+        public final String code;
+
+        public ConnectError(String code, String msg) {
+            super(msg);
+            this.code = code;
+        }
+    }
+
+    public static final class Cancelled extends Exception {}
+
+    /** Şifrə lazım olanda çağırılır (şəbəkə thread-indən). Açar qaytarır və ya null (ləğv). */
+    public interface KeyProvider {
+        byte[] getKey(byte[] salt, String hostName) throws Exception;
+    }
+
+    public interface Listener {
+        /** Şəbəkə thread-indən. Qayıdandan sonra növbəti kadr istənir. */
+        void onFrame(int fw, int fh, List<Patch> patches);
+        void onStats(Map<String, Object> stats);
+        void onResized(Map<String, Object> info);
+        void onClipboard(String text);
+        void onClosed();
+        default void onAudio(byte[] pkt) {}
+    }
+
+    public static final class Patch {
+        public final int x, y, off, len;
+        public final byte[] data;
+
+        Patch(int x, int y, byte[] data, int off, int len) {
+            this.x = x; this.y = y; this.data = data; this.off = off; this.len = len;
+        }
+    }
+
+    private static final class Msg {
+        final char kind;
+        final byte[] data;
+
+        Msg(char kind, byte[] data) { this.kind = kind; this.data = data; }
+    }
+
+    // ------------------------------------------------------------ vəziyyət
+    private final Socket sock;
+    private final DataInputStream in;
+    private final OutputStream out;
+    private final Object sendLock = new Object();
+    public volatile boolean alive;
+    public Map<String, Object> hello;
+    public Map<String, Object> info;
+    public volatile long rxBytes;
+
+    private Proto(Socket s) throws IOException {
+        sock = s;
+        in = new DataInputStream(new BufferedInputStream(s.getInputStream(), 256 * 1024));
+        out = s.getOutputStream();
+    }
+
+    private Msg recv() throws IOException {
+        int kind = in.readUnsignedByte();
+        int len = in.readInt();
+        if (len < 0 || len > MAX_MSG) throw new IOException("çox böyük mesaj");
+        byte[] d = new byte[len];
+        in.readFully(d);
+        return new Msg((char) kind, d);
+    }
+
+    public void send(char kind, byte[] data) throws IOException {
+        if (data == null) data = new byte[0];
+        byte[] buf = new byte[5 + data.length];
+        buf[0] = (byte) kind;
+        ByteBuffer.wrap(buf, 1, 4).putInt(data.length);
+        System.arraycopy(data, 0, buf, 5, data.length);
+        synchronized (sendLock) {
+            out.write(buf);
+            out.flush();
+        }
+    }
+
+    /** Xəta olsa bağlantını ölü sayır, istisna atmır. */
+    public boolean sendQuiet(char kind, byte[] data) {
+        if (!alive) return false;
+        try {
+            send(kind, data);
+            return true;
+        } catch (IOException e) {
+            alive = false;
+            close();
+            return false;
+        }
+    }
+
+    public boolean event(Map<String, Object> ev) {
+        return sendQuiet('E', Json.bytes(ev));
+    }
+
+    public boolean sendClipboard(String text) {
+        return sendQuiet('C', text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    public void close() {
+        alive = false;
+        try { sock.shutdownInput(); } catch (Exception ignored) {}
+        try { sock.shutdownOutput(); } catch (Exception ignored) {}
+        try { sock.close(); } catch (Exception ignored) {}
+    }
+
+    // ------------------------------------------------------------ qoşulma
+    public static Proto connect(String host, int port, KeyProvider keys, String clientName,
+                                Runnable onWaiting, int timeoutMs) throws Exception {
+        return connect(host, port, keys, clientName, onWaiting, timeoutMs, true);
+    }
+
+    public static Proto connect(String host, int port, KeyProvider keys, String clientName,
+                                Runnable onWaiting, int timeoutMs, boolean useTls) throws Exception {
+        Socket s = new Socket();
+        s.connect(new InetSocketAddress(host, port), timeoutMs);
+        s.setTcpNoDelay(true);
+        if (useTls) {
+            try {
+                s = Tls.wrapClient(s, host, port);          // handshake + barmaq izi pin
+            } catch (Exception tlsEx) {
+                try { s.close(); } catch (Exception ignore) {}
+                s = new Socket();                            // düz mətnə qayıt (köhnə/şifrəsiz host)
+                s.connect(new InetSocketAddress(host, port), timeoutMs);
+                s.setTcpNoDelay(true);
+            }
+        }
+        s.setSoTimeout(timeoutMs);
+        Proto p = new Proto(s);
+        try {
+            Msg m = p.recv();
+            if (m.kind != 'N') throw new ConnectError("proto", "Bu SamirBeam serveri deyil.");
+            Map<String, Object> hello;
+            try {
+                hello = Json.parseObj(m.data);
+            } catch (RuntimeException ex) {
+                throw new ConnectError("proto", "Qarşı kompüterdə köhnə versiya var. Onu da yenilə.");
+            }
+            p.hello = hello;
+            if (Json.num(hello.get("v"), 1) < PROTO_VERSION)
+                throw new ConnectError("proto", "Qarşı kompüterdə köhnə versiya var. Onu da yenilə.");
+            String mac = "";
+            if (Json.bool(hello.get("need_pw"))) {
+                s.setSoTimeout(0);
+                byte[] key = keys.getKey(unhex(Json.text(hello.get("salt"), "")),
+                        Json.text(hello.get("name"), host));
+                if (key == null) throw new Cancelled();
+                mac = hex(hmac(key, unhex(Json.text(hello.get("nonce"), ""))));
+            }
+            s.setSoTimeout(timeoutMs);
+            p.send('A', Json.bytes(Json.obj("mac", mac, "name", clientName, "v", PROTO_VERSION)));
+            m = p.recv();
+            if (m.kind == 'Q') {                       // qarşı tərəfin təsdiqi gözlənilir
+                if (onWaiting != null) onWaiting.run();
+                s.setSoTimeout(75_000);
+                m = p.recv();
+            }
+            if (m.kind == 'X') {
+                Map<String, Object> d = Json.parseObj(m.data);
+                throw new ConnectError(Json.text(d.get("code"), "error"),
+                        Json.text(d.get("msg"), "Qoşulma rədd edildi."));
+            }
+            if (m.kind != 'H') throw new ConnectError("proto", "Gözlənilməz cavab.");
+            p.info = Json.parseObj(m.data);
+            s.setSoTimeout(0);
+            p.alive = true;
+            return p;
+        } catch (Exception ex) {
+            p.close();
+            throw ex;
+        }
+    }
+
+    /** Kompüterin vəziyyəti: {"online"|"busy"|"offline", ad və ya səbəb, telefon?"1":"", batareya}. */
+    public static String[] probe(String host, int port, int timeoutMs) {
+        Socket s = new Socket();
+        try {
+            s.connect(new InetSocketAddress(host, port), timeoutMs);
+            s.setSoTimeout(timeoutMs);
+            Proto p = new Proto(s);
+            Msg m = p.recv();
+            if (m.kind != 'N') return new String[]{"offline", "other"};
+            Map<String, Object> hello = Json.parseObj(m.data);
+            if (Json.num(hello.get("v"), 1) < PROTO_VERSION) return new String[]{"offline", "old"};
+            p.send('P', null);
+            m = p.recv();
+            if (m.kind != 'p') return new String[]{"offline", "other"};
+            Map<String, Object> inf = Json.parseObj(m.data);
+            return new String[]{Json.bool(inf.get("busy")) ? "busy" : "online", Json.text(inf.get("name"), ""),
+                    Json.bool(inf.get("phone")) ? "1" : "", String.valueOf(Json.num(inf.get("battery"), -1))};
+        } catch (ConnectException e) {
+            return new String[]{"offline", "refused"};
+        } catch (SocketTimeoutException e) {
+            return new String[]{"offline", "timeout"};
+        } catch (NoRouteToHostException | UnknownHostException e) {
+            return new String[]{"offline", "unreachable"};
+        } catch (Exception e) {
+            return new String[]{"offline", "timeout"};
+        } finally {
+            try { s.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** Qoşulma xətasını insan dilinə çevirir. */
+    public static String explain(Exception ex) {
+        if (ex instanceof ConnectError) return ex.getMessage();
+        if (ex instanceof ConnectException)
+            return "Port bağlıdır.\n\nQarşıda SamirBeam açıq deyil, \"Uzaqdan girişə icazə\" bağlıdır "
+                    + "və ya port fərqlidir (5900 olmalıdır).";
+        if (ex instanceof SocketTimeoutException)
+            return "Cavab yoxdur.\n\n• Qarşı kompüterdə Windows Firewall bağlayır (QURASDIR.bat-ı yenidən işə sal).\n"
+                    + "• Qarşıda və ya bu telefonda Tailscale qoşulmayıb.\n• Kompüter sönülü və ya yuxudadır.";
+        if (ex instanceof NoRouteToHostException || ex instanceof UnknownHostException)
+            return "Şəbəkə tapılmır.\n\n• Bu telefonda Tailscale açıq deyil və ya başqa hesabdadır.\n"
+                    + "• IP səhv yazılıb (Tailscale IP-si 100. ilə başlayır).";
+        String m = ex.getMessage();
+        return "Qoşulmaq olmadı: " + (m != null ? m : ex.getClass().getSimpleName());
+    }
+
+    // ------------------------------------------------------------ qəbul dövrü
+    public void loop(Listener l) {
+        try {
+            while (true) {
+                Msg m = recv();
+                switch (m.kind) {
+                    case 'F': {
+                        rxBytes += m.data.length;
+                        ByteBuffer b = ByteBuffer.wrap(m.data);
+                        int seq = b.getInt();
+                        int fw = b.getShort() & 0xffff;
+                        int fh = b.getShort() & 0xffff;
+                        int n = b.getShort() & 0xffff;
+                        List<Patch> patches = new ArrayList<>(n);
+                        for (int i = 0; i < n; i++) {
+                            int x = b.getShort() & 0xffff;
+                            int y = b.getShort() & 0xffff;
+                            int ln = b.getInt();
+                            patches.add(new Patch(x, y, m.data, b.position(), ln));
+                            b.position(b.position() + ln);
+                        }
+                        try {
+                            l.onFrame(fw, fh, patches);
+                        } finally {                    // növbəti kadrı göndərə bilərsən
+                            sendQuiet('a', ByteBuffer.allocate(4).putInt(seq).array());
+                        }
+                        break;
+                    }
+                    case 'S':
+                        l.onStats(Json.parseObj(m.data));
+                        break;
+                    case 'R':
+                        info.putAll(Json.parseObj(m.data));
+                        l.onResized(info);
+                        break;
+                    case 'C':
+                        l.onClipboard(new String(m.data, StandardCharsets.UTF_8));
+                        break;
+                    case 'O':
+                        l.onAudio(m.data);
+                        break;
+                    default:
+                        break;                         // fayl mesajları və s. — telefonda istifadə olunmur
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        alive = false;
+        close();
+        l.onClosed();
+    }
+
+    // ------------------------------------------------------------ şifrə
+    public static byte[] deriveKey(String password, byte[] salt) throws Exception {
+        byte[] pw = password.getBytes(StandardCharsets.UTF_8);
+        if (pw.length == 0) pw = new byte[1];         // boş şifrə onsuz da serverdə qəbul olunmur
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(pw, "HmacSHA256"));
+        mac.update(salt);
+        mac.update(new byte[]{0, 0, 0, 1});
+        byte[] u = mac.doFinal();
+        byte[] t = u.clone();
+        for (int i = 1; i < PBKDF2_ROUNDS; i++) {
+            u = mac.doFinal(u);
+            for (int j = 0; j < t.length; j++) t[j] ^= u[j];
+        }
+        return t;
+    }
+
+    static byte[] hmac(byte[] key, byte[] data) throws Exception {
+        Mac mac = Mac.getInstance("HmacSHA256");
+        mac.init(new SecretKeySpec(key, "HmacSHA256"));
+        return mac.doFinal(data);
+    }
+
+    public static String hex(byte[] b) {
+        StringBuilder sb = new StringBuilder(b.length * 2);
+        for (byte x : b) sb.append(String.format("%02x", x & 0xff));
+        return sb.toString();
+    }
+
+    public static byte[] unhex(String s) {
+        int n = s.length() / 2;
+        byte[] out = new byte[n];
+        for (int i = 0; i < n; i++) out[i] = (byte) Integer.parseInt(s.substring(2 * i, 2 * i + 2), 16);
+        return out;
+    }
+}

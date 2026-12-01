@@ -1,0 +1,128 @@
+package az.samir.remote;
+
+import java.io.*;
+import java.net.InetAddress;
+import java.net.Socket;
+import java.security.*;
+import java.security.cert.*;
+import java.security.cert.Certificate;
+import java.security.spec.PKCS8EncodedKeySpec;
+import java.util.Base64;
+import javax.net.ssl.*;
+
+/** TLS nəqliyyat — PhoneHost (server) və Viewer (client) üçün.
+ *  Hər iki tərəfdə eyni self-signed EC sertifikat. Client barmaq izini pin edir. */
+public final class Tls {
+    public static final int TLS_HELLO = 0x16;   // ClientHello ilk baytı
+    public static final String PIN_SHA256 = "c6aac8d75c2312c1ac138349ea4d949cba223b5f3c40b8d6e8f042c24ee52b7d";
+
+    private static final String CERT_B64 = "MIIBoDCCAUegAwIBAgIUKkLmbm+Wvc0RoN2zkdeHEQ/m+AQwCgYIKoZIzj0EAwIwFjEUMBIGA1UEAwwLU2FtaXJSZW1vdGUwIBcNMjYxMjAxMDEwNzQzWhgPMjEyNjExMDcwMTA3NDNaMBYxFDASBgNVBAMMC1NhbWlyUmVtb3RlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEbNhqAkmWrCY76gO3wvSXQMaMWYenIG3Euhxb5XFSw5I3TmcaGKQP+eCLUpRp6eLnmbbKOOKi/FCedslvpAwxSaNxMG8wHQYDVR0OBBYEFP+6ac1Gf//5J1xuK/AfKA8eU8IaMB8GA1UdIwQYMBaAFP+6ac1Gf//5J1xuK/AfKA8eU8IaMA8GA1UdEwEB/wQFMAMBAf8wHAYDVR0RBBUwE4ILU2FtaXJSZW1vdGWHBH8AAAEwCgYIKoZIzj0EAwIDRwAwRAIgGBxHx1YYwfrTpTWJiZDhgGqwmLI7suirP3AbvuLNgg4CIBgmb1fqmE1UbDkIwWt3epr0x0U6pPck5eRquEoiFhna";
+    private static final String KEY_B64  = "MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgdmcrq49dsg4ZDTyrT3jtPVbbzutKxop09DlTbUU9JoqhRANCAARs2GoCSZasJjvqA7fC9JdAxoxZh6cgbcS6HFvlcVLDkjdOZxoYpA/54ItSlGnp4ueZtso44qL8UJ52yW+kDDFJ";
+
+    private static X509Certificate sCert;
+    private static PrivateKey sKey;
+
+    private static synchronized void load() throws Exception {
+        if (sCert != null) return;
+        byte[] cder = Base64.getDecoder().decode(CERT_B64);
+        byte[] kder = Base64.getDecoder().decode(KEY_B64);
+        CertificateFactory cf = CertificateFactory.getInstance("X.509");
+        sCert = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(cder));
+        KeyFactory kf = KeyFactory.getInstance("EC");
+        sKey = kf.generatePrivate(new PKCS8EncodedKeySpec(kder));
+    }
+
+    private static String fp(Certificate c) throws Exception {
+        byte[] d = MessageDigest.getInstance("SHA-256").digest(c.getEncoded());
+        StringBuilder sb = new StringBuilder();
+        for (byte b : d) sb.append(String.format("%02x", b));
+        return sb.toString();
+    }
+
+    /** Server SSLContext — KeyManager-də bizim açar+sertifikat. */
+    public static SSLContext serverContext() throws Exception {
+        load();
+        char[] pw = "x".toCharArray();
+        KeyStore ks = KeyStore.getInstance("PKCS12");
+        ks.load(null, null);
+        ks.setKeyEntry("k", sKey, pw, new Certificate[]{sCert});
+        KeyManagerFactory kmf = KeyManagerFactory.getInstance("PKIX");
+        kmf.init(ks, pw);
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(kmf.getKeyManagers(), null, null);
+        return ctx;
+    }
+
+    /** Client SSLContext — barmaq izini pin edən TrustManager. */
+    public static SSLContext clientContext() throws Exception {
+        load();
+        TrustManager tm = new X509TrustManager() {
+            public void checkClientTrusted(X509Certificate[] c, String a) {}
+            public void checkServerTrusted(X509Certificate[] chain, String a) throws CertificateException {
+                try {
+                    if (chain == null || chain.length == 0) throw new CertificateException("boş zəncir");
+                    if (!PIN_SHA256.equals(fp(chain[0])))
+                        throw new CertificateException("TLS barmaq izi uyğun deyil (MITM?)");
+                } catch (CertificateException e) { throw e; }
+                  catch (Exception e) { throw new CertificateException(e); }
+            }
+            public X509Certificate[] getAcceptedIssuers() { return new X509Certificate[0]; }
+        };
+        SSLContext ctx = SSLContext.getInstance("TLS");
+        ctx.init(null, new TrustManager[]{tm}, null);
+        return ctx;
+    }
+
+    /** Qəbul edilmiş plain socket-i SSL server kimi bük. firstByte >= 0 olsa, o bayt
+     *  (artıq oxunmuş TLS ClientHello baytı) handshake-ə geri verilir. Android-də
+     *  createSocket(Socket,InputStream,boolean) yoxdur, ona görə PrefixSocket işlədilir. */
+    public static SSLSocket wrapServer(Socket plain, int firstByte) throws Exception {
+        Socket src = (firstByte >= 0) ? new PrefixSocket(plain, firstByte) : plain;
+        SSLSocketFactory f = serverContext().getSocketFactory();
+        InetAddress ia = plain.getInetAddress();
+        SSLSocket ss = (SSLSocket) f.createSocket(src,
+                ia != null ? ia.getHostAddress() : "", plain.getPort(), true);
+        ss.setUseClientMode(false);
+        ss.startHandshake();
+        return ss;
+    }
+
+    /** Socket sarğısı: getInputStream() əvvəlcə oxunmuş baytı qaytarır, qalan hər şey əsl socket-ə yönəldilir. */
+    private static final class PrefixSocket extends Socket {
+        private final Socket d;
+        private final InputStream in;
+        PrefixSocket(Socket d, int firstByte) throws IOException {
+            this.d = d;
+            this.in = new SequenceInputStream(
+                    new ByteArrayInputStream(new byte[]{(byte) firstByte}), d.getInputStream());
+        }
+        @Override public InputStream getInputStream() { return in; }
+        @Override public OutputStream getOutputStream() throws IOException { return d.getOutputStream(); }
+        @Override public void setSoTimeout(int t) throws java.net.SocketException { d.setSoTimeout(t); }
+        @Override public int getSoTimeout() throws java.net.SocketException { return d.getSoTimeout(); }
+        @Override public void setTcpNoDelay(boolean b) throws java.net.SocketException { d.setTcpNoDelay(b); }
+        @Override public boolean getTcpNoDelay() throws java.net.SocketException { return d.getTcpNoDelay(); }
+        @Override public void setKeepAlive(boolean b) throws java.net.SocketException { d.setKeepAlive(b); }
+        @Override public InetAddress getInetAddress() { return d.getInetAddress(); }
+        @Override public InetAddress getLocalAddress() { return d.getLocalAddress(); }
+        @Override public int getPort() { return d.getPort(); }
+        @Override public int getLocalPort() { return d.getLocalPort(); }
+        @Override public java.net.SocketAddress getRemoteSocketAddress() { return d.getRemoteSocketAddress(); }
+        @Override public java.net.SocketAddress getLocalSocketAddress() { return d.getLocalSocketAddress(); }
+        @Override public boolean isConnected() { return d.isConnected(); }
+        @Override public boolean isBound() { return d.isBound(); }
+        @Override public boolean isClosed() { return d.isClosed(); }
+        @Override public void shutdownInput() throws IOException { d.shutdownInput(); }
+        @Override public void shutdownOutput() throws IOException { d.shutdownOutput(); }
+        @Override public void close() throws IOException { d.close(); }
+    }
+
+    /** Plain socket-i SSL client kimi bük + pin yoxla (handshake-də atılır). */
+    public static SSLSocket wrapClient(Socket plain, String host, int port) throws Exception {
+        SSLSocketFactory f = clientContext().getSocketFactory();
+        SSLSocket ss = (SSLSocket) f.createSocket(plain, host, port, true);
+        ss.setUseClientMode(true);
+        ss.startHandshake();
+        return ss;
+    }
+}

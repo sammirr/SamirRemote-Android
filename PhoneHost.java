@@ -1,0 +1,1201 @@
+package az.samir.remote;
+
+import java.io.BufferedInputStream;
+import java.io.DataInputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * Telefonun "server" hissəsi — kompüterdəki host.py ilə eyni protokol (v3) + telefon əlavələri.
+ * Kompüterdəki SamirBeam da, telefondakı da buna adi kompüter kimi qoşulur.
+ *   • "ask" rejimi: hər qoşulmada telefonda "İcazə ver" basılır
+ *   • "password" rejimi (etibarlı cihazlar): düzgün şifrə ilə avtomatik qəbul
+ * Android-dən asılı deyil (kompüterdə test edilə bilsin deyə).
+ */
+public final class PhoneHost {
+
+    // ------------------------------------------------------------ interfeyslər
+    /** Ekran mənbəyi (Android-də MediaProjection). */
+    public interface Screen {
+        int[] size();                       // {en, hündürlük} və ya null
+        long version();                     // hər yeni kadrda artır
+        Img scaled(int tw, int th);         // tw×th ölçüsündə şəkil, null ola bilər
+    }
+
+    public interface Img {
+        int[] pixels();                     // ARGB, en*hündürlük
+        byte[] jpeg(int x, int y, int w, int h, int quality);
+        void release();
+    }
+
+    /** Siçan/klaviatura/düymələr (Android-də Accessibility). Koordinatlar 0..1. */
+    public interface Input {
+        void pointer(String type, String button, double nx, double ny);
+        void scroll(int dy);
+        void key(boolean down, String special, String ch);
+        void clipboard(String text);
+        void phoneAction(String action);
+        void release();
+    }
+
+    /** H.264 kodlayıcı mənbəyi (Android-də MediaCodec). null = mövcud deyil / söndürülüb. */
+    public interface VideoSource {
+        boolean start(int maxW, int maxH, int fps, int bitrate);
+        int[] size();                                   // kodlanan kadrın {en, hündürlük}
+        byte[] poll(boolean[] keyframeOut, long timeoutMs);   // növbəti Annex-B access unit və ya null
+        void requestKeyframe();
+        void stop();
+    }
+
+    public interface Callbacks {
+        boolean askApproval(String name, String ip);          // bloklayır
+        void sessionStarted(String name, String ip);
+        void sessionEnded(String name);
+        void audioWanted(boolean on);                          // client səs istəyir/istəmir
+        void filesReceived(List<String> paths, int count, List<String> errors);
+        Map<String, Object> deviceInfo();                      // batareya və s.
+        VideoSource createVideoSource();                       // H.264 bacarırsa, yoxsa null
+        void log(String msg);
+        default boolean tlsRequired() { return false; }        // yalnız şifrəli qoşulma qəbul et
+    }
+
+    /** Fayllar: kök qovluqlar və qəbul qovluğu. */
+    public interface Storage {
+        String deniedReason();                                 // null = icazə var
+        List<String[]> roots();                                // {ad, yol}
+        File inbox();
+    }
+
+    /** Şifrə ayarları. mode: "ask" və ya "password". */
+    public static final class Auth {
+        public final String mode;
+        public final byte[] salt, key;
+
+        public Auth(String mode, byte[] salt, byte[] key) {
+            this.mode = mode;
+            this.salt = salt;
+            this.key = key;
+        }
+
+        boolean password() {
+            return "password".equals(mode) && key != null && key.length > 0;
+        }
+    }
+
+    public interface AuthProvider {
+        Auth get();
+    }
+
+    // ------------------------------------------------------------ sabitlər
+    private static final int PROTO_VERSION = 3;
+    private static final int SERVER_MAX_MSG = 1024 * 1024;
+    private static final int CHUNK = 192 * 1024;
+    private static final int TILE = 64;
+    private static final int MAX_LIST = 5000;
+
+    // keyfiyyət: uzun tərəfin maksimumu (0 = orijinal), JPEG, kadr/san
+    private static final Object[][] PRESETS = {
+            {"auto", 1280, 60, 15}, {"low", 960, 45, 10}, {"medium", 1280, 65, 15},
+            {"high", 0, 80, 20}, {"max", 0, 92, 20}};
+
+    // "auto" rejim üçün səviyyələr: {maxUzunKənar(0=tam), jpegKeyfiyyət, fps}.
+    // RTT-ə görə özü qalxıb-enir — sürətli internetdə daha hamar, zəifdə az gecikmə.
+    private static final int[][] AUTO_LEVELS = {
+            {960, 45, 12}, {1280, 55, 15}, {1600, 62, 20}, {0, 70, 25}, {0, 80, 30}};
+    private static final int AUTO_START = 2;
+    private static final double A_SLOW = 0.40, A_VERY_SLOW = 0.70, A_FAST = 0.15;
+    private static final int A_UP_AFTER = 20;
+
+    private final Screen screen;
+    private final Input input;
+    private final Callbacks cb;
+    private final Storage storage;
+    private final AuthProvider auth;
+    private final String name;
+    private final int port;
+    private ServerSocket server;
+    private volatile boolean running;
+    private volatile Session session;
+    private final Object sessionLock = new Object();
+    private final SecureRandom rnd = new SecureRandom();
+    private final Map<String, long[]> failures = new ConcurrentHashMap<>();   // ip -> {say, son vaxt}
+
+    public PhoneHost(Screen screen, Input input, Callbacks cb, Storage storage, AuthProvider auth,
+                     String name, int port) {
+        this.screen = screen;
+        this.input = input;
+        this.cb = cb;
+        this.storage = storage;
+        this.auth = auth;
+        this.name = name;
+        this.port = port;
+    }
+
+    // ------------------------------------------------------------ başlat / dayandır
+    public void start() throws IOException {
+        ServerSocket s = new ServerSocket();
+        s.setReuseAddress(true);
+        s.bind(new InetSocketAddress((InetAddress) null, port));
+        server = s;
+        running = true;
+        Thread t = new Thread(this::acceptLoop, "phonehost-accept");
+        t.setDaemon(true);
+        t.start();
+    }
+
+    public void stop() {
+        running = false;
+        try {
+            if (server != null) server.close();
+        } catch (IOException ignored) {
+        }
+        kick();
+    }
+
+    public void kick() {
+        Session s = session;
+        if (s != null) s.close();
+    }
+
+    public String activeName() {
+        Session s = session;
+        return s != null ? s.client : null;
+    }
+
+    /** Telefondakı mətni kompüterə göndərir. */
+    public boolean sendClipboard(String text) {
+        Session s = session;
+        if (s == null || text == null) return false;
+        try {
+            s.ch.send('C', text.getBytes(StandardCharsets.UTF_8));
+            return true;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /** Səs paketi (Adpcm) göndərir — yalnız client istəyibsə. */
+    public void sendAudio(byte[] pkt) {
+        Session s = session;
+        if (s == null || !s.audioOn) return;
+        try {
+            s.ch.send('O', pkt);
+        } catch (IOException ignored) {
+        }
+    }
+
+    /**
+     * Köhnə (ölü) sessiyanı qovur ki, yenidən qoşulmaq mümkün olsun. Telefon kilidlənəndə
+     * Doze şəbəkəni dayandırır, TCP səssiz ölür — host recv()-də sonsuz bloklanır və sessiya
+     * null olmur. Eyni müştəri (eyni IP) yenidən qoşulanda, ya da sessiya çoxdan susubsa,
+     * köhnə soketi bağlayırıq; bu, bloklanmış recv()-i açır və run()-un finally-si session-u
+     * null edir, beləcə "busy" əvəzinə yeni qoşulma qəbul olunur.
+     */
+    private void evictStale(String newIp) {
+        Session cur = session;
+        if (cur == null) return;
+        long idle = System.currentTimeMillis() - cur.lastAckAt;
+        boolean sameClient = cur.ip != null && cur.ip.equals(newIp);
+        if (!sameClient && idle <= 8000) return;               // başqa müştəri və hələ canlı — toxunma
+        cur.close();                                           // soketi bağla → bloklanmış oxuma açılır
+        for (int i = 0; i < 60 && session != null; i++) {
+            try { Thread.sleep(25); } catch (InterruptedException e) { break; }
+        }
+    }
+
+    private void acceptLoop() {
+        while (running) {
+            try {
+                Socket c = server.accept();
+                Thread t = new Thread(() -> handle(c), "phonehost-conn");
+                t.setDaemon(true);
+                t.start();
+            } catch (IOException e) {
+                break;
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ kanal
+    private static final class Chan {
+        final Socket sock;
+        final DataInputStream in;
+        final OutputStream out;
+        final Object lock = new Object();
+        char kindRead;
+
+        Chan(Socket s) throws IOException { this(s, null); }
+
+        Chan(Socket s, java.io.InputStream src) throws IOException {
+            sock = s;
+            s.setTcpNoDelay(true);
+            try { s.setKeepAlive(true); } catch (Exception ignored) {}
+            in = new DataInputStream(new BufferedInputStream(src != null ? src : s.getInputStream(), 64 * 1024));
+            out = s.getOutputStream();
+        }
+
+        void send(char kind, byte[] data) throws IOException {
+            if (data == null) data = new byte[0];
+            byte[] hdr = new byte[5];
+            hdr[0] = (byte) kind;
+            ByteBuffer.wrap(hdr, 1, 4).putInt(data.length);
+            synchronized (lock) {
+                if (data.length < 65536) {
+                    byte[] all = new byte[5 + data.length];
+                    System.arraycopy(hdr, 0, all, 0, 5);
+                    System.arraycopy(data, 0, all, 5, data.length);
+                    out.write(all);
+                } else {
+                    out.write(hdr);
+                    out.write(data);
+                }
+                out.flush();
+            }
+        }
+
+        void sendJson(char kind, Object o) throws IOException {
+            send(kind, Json.bytes(o));
+        }
+
+        byte[] recv() throws IOException {
+            kindRead = (char) in.readUnsignedByte();
+            int len = in.readInt();
+            if (len < 0 || len > SERVER_MAX_MSG) throw new IOException("çox böyük mesaj");
+            byte[] d = new byte[len];
+            in.readFully(d);
+            return d;
+        }
+
+        void close() {
+            try { sock.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    // ------------------------------------------------------------ qəbul
+    private Map<String, Object> probeInfo() {
+        Map<String, Object> m = Json.obj("name", name, "busy", session != null, "phone", true);
+        try {
+            m.putAll(cb.deviceInfo());
+        } catch (Exception ignored) {
+        }
+        return m;
+    }
+
+    private void handle(Socket sock) {
+        String ip = sock.getInetAddress().getHostAddress();
+        Chan ch = null;
+        try {
+            // --- opportunistic TLS: ilk baytı yoxla (0x16 => TLS ClientHello) ---
+            sock.setSoTimeout(600);
+            java.io.InputStream raw = sock.getInputStream();
+            int b0;
+            try { b0 = raw.read(); } catch (java.net.SocketTimeoutException te) { b0 = -2; }
+            sock.setSoTimeout(120_000);
+            if (b0 == -1) return;                                  // bağlantı bağlandı
+            if (b0 == Tls.TLS_HELLO) {
+                javax.net.ssl.SSLSocket ss = Tls.wrapServer(sock, b0);
+                ss.setSoTimeout(120_000);
+                ch = new Chan(ss);
+            } else if (cb.tlsRequired()) {
+                try {
+                    Chan tmp = (b0 >= 0)
+                            ? new Chan(sock, new java.io.SequenceInputStream(
+                                  new java.io.ByteArrayInputStream(new byte[]{(byte) b0}), raw))
+                            : new Chan(sock);
+                    tmp.sendJson('X', Json.obj("code", "tls_required",
+                            "msg", "Bu telefon yalnız şifrəli (TLS) qoşulma qəbul edir. Proqramını yenilə."));
+                } catch (Exception ignore) {}
+                return;
+            } else if (b0 >= 0) {
+                ch = new Chan(sock, new java.io.SequenceInputStream(
+                        new java.io.ByteArrayInputStream(new byte[]{(byte) b0}), raw));
+            } else {
+                ch = new Chan(sock);                               // düz mətn (client əvvəl heçnə göndərməyib)
+            }
+            Auth a = auth.get();
+            boolean pw = a.password();
+            byte[] nonce = new byte[32];
+            rnd.nextBytes(nonce);
+            ch.sendJson('N', Json.obj("v", PROTO_VERSION, "nonce", Proto.hex(nonce),
+                    "salt", pw ? Proto.hex(a.salt) : "", "need_pw", pw, "ask", !pw,
+                    "name", name, "phone", true));
+            byte[] data = ch.recv();
+            if (ch.kindRead == 'P') {                              // canlı status yoxlaması
+                ch.sendJson('p', probeInfo());
+                return;
+            }
+            if (ch.kindRead != 'A') return;
+            Map<String, Object> req = Json.parseObj(data);
+            String client = Json.text(req.get("name"), ip);
+            boolean wantH264 = false;
+            Object decs = req.get("dec");
+            if (decs instanceof List) for (Object o : (List<?>) decs) if ("h264".equals(o)) wantH264 = true;
+            if (client.length() > 64) client = client.substring(0, 64);
+            if (Json.num(req.get("v"), 2) < PROTO_VERSION) {
+                ch.sendJson('X', Json.obj("code", "old_client",
+                        "msg", "Sənin SamirBeam-un köhnədir. Öz proqramını yenilə."));
+                return;
+            }
+            if (pw) {
+                if (tooManyFailures(ip)) {
+                    ch.sendJson('X', Json.obj("code", "locked",
+                            "msg", "Çox səhv cəhd. 1 dəqiqə sonra yenidən yoxla."));
+                    return;
+                }
+                String mac = Json.text(req.get("mac"), "");
+                String good = Proto.hex(Proto.hmac(a.key, nonce));
+                if (!MessageDigest.isEqual(good.getBytes(StandardCharsets.US_ASCII),
+                        mac.getBytes(StandardCharsets.US_ASCII))) {
+                    failed(ip);
+                    Thread.sleep(1500);
+                    ch.sendJson('X', Json.obj("code", "bad_pw", "msg", "Şifrə səhvdir."));
+                    return;
+                }
+                failures.remove(ip);
+            }
+            evictStale(ip);                                        // kiliddən sonra ölü sessiyanı təmizlə
+            if (session != null) {
+                ch.sendJson('X', Json.obj("code", "busy", "msg", "Bu telefon hazırda başqa bağlantıdadır."));
+                return;
+            }
+            if (!pw) {
+                ch.send('Q', Json.bytes(Collections.emptyMap()));
+                if (!cb.askApproval(client, ip)) {
+                    cb.log("Rədd edildi: " + client + " (" + ip + ")");
+                    ch.sendJson('X', Json.obj("code", "rejected", "msg", "Telefonda qoşulma rədd edildi."));
+                    return;
+                }
+            }
+            Session s;
+            synchronized (sessionLock) {
+                if (session != null) {
+                    ch.sendJson('X', Json.obj("code", "busy", "msg", "Bu telefon hazırda başqa bağlantıdadır."));
+                    return;
+                }
+                s = new Session(ch, client, ip, wantH264);
+                session = s;
+            }
+            sock.setSoTimeout(0);
+            s.run();
+        } catch (Exception ignored) {
+        } finally {
+            if (ch != null) ch.close();
+            else try { sock.close(); } catch (IOException ignored) {}
+        }
+    }
+
+    private boolean tooManyFailures(String ip) {
+        long[] f = failures.get(ip);
+        if (f == null) return false;
+        if (System.currentTimeMillis() - f[1] > 60_000) {
+            failures.remove(ip);
+            return false;
+        }
+        return f[0] >= 5;
+    }
+
+    private void failed(String ip) {
+        long[] f = failures.get(ip);
+        long now = System.currentTimeMillis();
+        if (f == null || now - f[1] > 60_000) f = new long[]{0, now};
+        f[0]++;
+        f[1] = now;
+        failures.put(ip, f);
+    }
+
+    // ------------------------------------------------------------ sessiya
+    private final class Session {
+        final Chan ch;
+        final String client, ip;
+        final boolean clientH264;
+        volatile String codec = "jpeg";
+        VideoSource vsrc;
+        volatile boolean alive = true;
+        volatile boolean audioOn;
+        volatile Object[] preset = PRESETS[0];
+        volatile int viewW, viewH;
+        volatile boolean force = true;
+        int seq;
+        int inflight;
+        long lastAckAt;
+        final Object flow = new Object();
+        final List<long[]> sentTimes = new ArrayList<>();   // {seq, zaman}
+        volatile long rttMs = -1;
+        volatile double emaRtt = -1;     // "auto" adaptasiya üçün (saniyə)
+        int autoGood = 0;
+        int autoLevel = AUTO_START;
+        int frames;
+        long bytes;
+        // fayllar
+        final Map<Long, Upload> uploads = new HashMap<>();
+        int batchCount;
+        final List<String> batchErrors = new ArrayList<>();
+        final List<String> batchPaths = new ArrayList<>();
+        final Set<Object> cancelled = Collections.synchronizedSet(new HashSet<>());
+        long fidCounter;
+
+        Session(Chan ch, String client, String ip, boolean clientH264) {
+            this.ch = ch;
+            this.client = client;
+            this.ip = ip;
+            this.clientH264 = clientH264;
+        }
+
+        void close() {
+            alive = false;
+            ch.close();
+        }
+
+        void run() {
+            lastAckAt = System.currentTimeMillis();     // "köhnəlmə" yoxlaması üçün başlanğıc
+            cb.sessionStarted(client, ip);
+            cb.log("Qoşuldu: " + client + " (" + ip + ")");
+            try {
+                int[] sz = waitSize();
+                if (clientH264) {
+                    try {
+                        VideoSource v = cb.createVideoSource();
+                        if (v != null) {
+                            vsrc = v;
+                            codec = "h264";
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+                ch.sendJson('H', info(sz));
+                Thread st = new Thread("h264".equals(codec) ? this::streamVideo : this::stream, "phonehost-stream");
+                st.setDaemon(true);
+                st.start();
+                while (true) {
+                    byte[] d = ch.recv();
+                    dispatch(ch.kindRead, d);
+                }
+            } catch (Exception ignored) {
+            } finally {
+                alive = false;
+                abortUploads();
+                if (vsrc != null) try { vsrc.stop(); } catch (Exception ignored) {}
+                try { input.release(); } catch (Exception ignored) {}
+                if (audioOn) cb.audioWanted(false);
+                session = null;
+                cb.log("Ayrıldı: " + client);
+                cb.sessionEnded(client);
+            }
+        }
+
+        int[] waitSize() throws InterruptedException {
+            for (int i = 0; i < 50; i++) {
+                int[] s = screen.size();
+                if (s != null) return s;
+                Thread.sleep(100);
+            }
+            return new int[]{1080, 1920};
+        }
+
+        Map<String, Object> info(int[] sz) {
+            List<Object> mons = new ArrayList<>();
+            mons.add(Json.obj("w", sz[0], "h", sz[1]));
+            Map<String, Object> m = Json.obj("monitors", mons, "monitor", 0, "w", sz[0], "h", sz[1],
+                    "name", name, "phone", true, "codec", codec);
+            try {
+                m.putAll(cb.deviceInfo());
+            } catch (Exception ignored) {
+            }
+            return m;
+        }
+
+        void dispatch(char kind, byte[] d) throws IOException {
+            switch (kind) {
+                case 'a': {
+                    int s = ByteBuffer.wrap(d).getInt();
+                    long now = System.currentTimeMillis();
+                    synchronized (flow) {
+                        if (inflight > 0) inflight--;
+                        lastAckAt = now;
+                        for (int i = 0; i < sentTimes.size(); i++) {
+                            if (sentTimes.get(i)[0] == s) {
+                                rttMs = now - sentTimes.get(i)[1];
+                                double r = rttMs / 1000.0;
+                                emaRtt = (emaRtt < 0) ? r : 0.7 * emaRtt + 0.3 * r;
+                                sentTimes.subList(0, i + 1).clear();
+                                break;
+                            }
+                        }
+                        flow.notifyAll();
+                    }
+                    break;
+                }
+                case 'E':
+                    apply(Json.parseObj(d));
+                    break;
+                case 'C':
+                    input.clipboard(new String(d, StandardCharsets.UTF_8));
+                    break;
+                case 'U':
+                    uploadBegin(Json.parseObj(d));
+                    break;
+                case 'u':
+                    uploadChunk(d);
+                    break;
+                case 'V':
+                    uploadEnd(Json.parseObj(d));
+                    break;
+                case 'B':
+                    batchDone(Json.parseObj(d));
+                    break;
+                case 'L':
+                    list(Json.parseObj(d));
+                    break;
+                case 'G': {
+                    Map<String, Object> r = Json.parseObj(d);
+                    Thread t = new Thread(() -> download(r), "phonehost-download");
+                    t.setDaemon(true);
+                    t.start();
+                    break;
+                }
+                case 'K':
+                    cancelled.add(norm(Json.parseObj(d).get("req")));
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        void apply(Map<String, Object> e) {
+            String t = Json.text(e.get("t"), "");
+            switch (t) {
+                case "cfg": {
+                    String p = Json.text(e.get("preset"), null);
+                    if (p != null) {
+                        for (Object[] pr : PRESETS) if (pr[0].equals(p)) preset = pr;
+                        force = true;
+                    }
+                    Object v = e.get("view");
+                    if (v instanceof List && ((List<?>) v).size() == 2) {
+                        viewW = (int) Math.max(64, Math.min(8192, Json.num(((List<?>) v).get(0), 0)));
+                        viewH = (int) Math.max(64, Math.min(8192, Json.num(((List<?>) v).get(1), 0)));
+                        force = true;
+                    }
+                    if (e.containsKey("monitor")) force = true;
+                    return;
+                }
+                case "move":
+                case "down":
+                case "up":
+                    input.pointer(t, Json.text(e.get("b"), null), dbl(e.get("x")), dbl(e.get("y")));
+                    break;
+                case "scroll":
+                    input.scroll((int) Json.num(e.get("dy"), 0));
+                    break;
+                case "kd":
+                case "ku":
+                    input.key("kd".equals(t), Json.text(e.get("special"), null), Json.text(e.get("ch"), null));
+                    break;
+                case "phone":
+                    input.phoneAction(Json.text(e.get("a"), ""));
+                    break;
+                case "audio": {
+                    boolean on = Json.bool(e.get("on"));
+                    if (on != audioOn) {
+                        audioOn = on;
+                        cb.audioWanted(on);
+                    }
+                    break;
+                }
+                default:
+                    break;
+            }
+        }
+
+        double dbl(Object o) {
+            double d = o instanceof Number ? ((Number) o).doubleValue() : 0;
+            return Math.max(0, Math.min(1, d));
+        }
+
+        // ------------------------------------------------ ekran (yalnız dəyişən hissələr)
+        void stream() {
+            long lastVersion = -1, lastStats = 0, statStart = System.currentTimeMillis(), lastFull = 0;
+            int[] lastSize = null;
+            int[] prev = null;
+            int prevW = 0, prevH = 0;
+            try {
+                while (alive) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastStats >= 1000) {
+                        double sec = Math.max(0.001, (now - statStart) / 1000.0);
+                        double fps = frames / sec, kbps = bytes / 1024.0 / sec;
+                        frames = 0;
+                        bytes = 0;
+                        statStart = now;
+                        lastStats = now;
+                        Map<String, Object> st = Json.obj("rtt", rttMs >= 0 ? (Object) rttMs : null,
+                                "fps", Math.round(fps * 10) / 10.0, "kbps", (long) kbps,
+                                "lvl", null, "lvls", 5, "cap", 0, "enc", 0);
+                        try {
+                            st.putAll(cb.deviceInfo());
+                        } catch (Exception ignored) {
+                        }
+                        ch.sendJson('S', st);
+                    }
+                    synchronized (flow) {                  // yolda 2 kadrdan çox olmasın
+                        if (inflight >= 2) {
+                            if (now - lastAckAt > 4000) inflight = 0;
+                            else {
+                                flow.wait(50);
+                                continue;
+                            }
+                        }
+                    }
+                    int[] sz = screen.size();
+                    if (sz == null) {
+                        Thread.sleep(50);
+                        continue;
+                    }
+                    if (lastSize != null && (lastSize[0] != sz[0] || lastSize[1] != sz[1])) {
+                        ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1]));
+                        force = true;
+                    }
+                    lastSize = sz;
+                    long ver = screen.version();
+                    Object[] pr = effectivePreset();
+                    int fpsCap = (Integer) pr[3];
+                    if (ver == lastVersion && !force) {
+                        Thread.sleep(15);
+                        continue;
+                    }
+                    boolean full = force || now - lastFull > 10_000;
+                    force = false;
+                    lastVersion = ver;
+                    int[] t = targetSize(sz[0], sz[1], (Integer) pr[1]);
+                    long t0 = System.currentTimeMillis();
+                    Img img = screen.scaled(t[0], t[1]);
+                    if (img == null) {
+                        Thread.sleep(30);
+                        continue;
+                    }
+                    List<int[]> rects;
+                    int[] px;
+                    try {
+                        px = img.pixels();
+                        if (full || prev == null || prevW != t[0] || prevH != t[1]) {
+                            rects = Collections.singletonList(new int[]{0, 0, t[0], t[1]});
+                            lastFull = now;
+                        } else {
+                            rects = diff(prev, px, t[0], t[1]);
+                        }
+                        if (rects.isEmpty()) {
+                            prev = px;
+                            continue;
+                        }
+                        List<byte[]> jpgs = new ArrayList<>(rects.size());
+                        int total = 0;
+                        for (int[] r : rects) {
+                            byte[] j = img.jpeg(r[0], r[1], r[2], r[3], (Integer) pr[2]);
+                            jpgs.add(j);
+                            total += j.length;
+                        }
+                        ByteBuffer b = ByteBuffer.allocate(10 + rects.size() * 8 + total);
+                        seq++;
+                        b.putInt(seq).putShort((short) t[0]).putShort((short) t[1]).putShort((short) rects.size());
+                        for (int i = 0; i < rects.size(); i++) {
+                            int[] r = rects.get(i);
+                            b.putShort((short) r[0]).putShort((short) r[1]).putInt(jpgs.get(i).length).put(jpgs.get(i));
+                        }
+                        synchronized (flow) {
+                            inflight++;
+                            if (inflight == 1) lastAckAt = System.currentTimeMillis();
+                            sentTimes.add(new long[]{seq, System.currentTimeMillis()});
+                            if (sentTimes.size() > 20) sentTimes.remove(0);
+                        }
+                        ch.send('F', b.array());
+                        frames++;
+                        bytes += total;
+                    } finally {
+                        img.release();
+                    }
+                    prev = px;
+                    prevW = t[0];
+                    prevH = t[1];
+                    long spent = System.currentTimeMillis() - t0;
+                    long wait = 1000 / fpsCap - spent;
+                    if (wait > 0) Thread.sleep(wait);
+                }
+            } catch (Exception e) {
+                close();
+            }
+        }
+
+        /** "auto" seçilibsə RTT-ə görə səviyyəni tənzimləyib effektiv preset qaytarır;
+         *  əks halda istifadəçinin seçdiyi sabit preset. */
+        Object[] effectivePreset() {
+            Object[] pr = preset;
+            if (!"auto".equals(pr[0])) return pr;
+            double e = emaRtt;
+            if (e >= 0) {
+                if (e > A_VERY_SLOW && autoLevel > 0) {           // kəskin sıçrayış — dərhal endir
+                    autoLevel--; emaRtt = -1; autoGood = 0;
+                } else if (e > A_SLOW && autoLevel > 0) {
+                    autoLevel--; emaRtt = -1; autoGood = 0;
+                } else if (e < A_FAST) {
+                    if (++autoGood >= A_UP_AFTER && autoLevel < AUTO_LEVELS.length - 1) {
+                        autoLevel++; emaRtt = -1; autoGood = 0;
+                    }
+                } else {
+                    autoGood = 0;
+                }
+            }
+            int[] L = AUTO_LEVELS[autoLevel];
+            return new Object[]{"auto", L[0], L[1], L[2]};
+        }
+
+        int[] targetSize(int w, int h, int maxLong) {
+            double k = 1.0;
+            int lg = Math.max(w, h);
+            if (maxLong > 0 && lg > maxLong) k = Math.min(k, maxLong / (double) lg);
+            if (viewW > 0 && viewH > 0) k = Math.min(k, Math.min(viewW / (double) w, viewH / (double) h));
+            int tw = Math.max(1, (int) (w * k)), th = Math.max(1, (int) (h * k));
+            return new int[]{Math.min(tw, 65535), Math.min(th, 65535)};
+        }
+
+        // ------------------------------------------------ ekran (H.264 — opt-in)
+        int vbitrate(String presetName, int w, int h, int fps) {
+            double bpp;                                  // bit / piksel / kadr (hərəkət üçün ehtiyat)
+            switch (presetName) {
+                case "low": bpp = 0.05; break;
+                case "medium": bpp = 0.08; break;
+                case "high": bpp = 0.13; break;
+                case "max": bpp = 0.20; break;
+                default: bpp = 0.09;                     // auto
+            }
+            long br = (long) ((double) w * h * fps * bpp);
+            return (int) Math.max(600_000, Math.min(16_000_000, br));
+        }
+
+        void streamVideo() {
+            long lastStats = 0, statStart = System.currentTimeMillis();
+            int startedW = 0, startedH = 0, startedFps = 0;
+            boolean started = false;
+            try {
+                while (alive) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastStats >= 1000) {
+                        double sec = Math.max(0.001, (now - statStart) / 1000.0);
+                        double fps = frames / sec, kbps = bytes / 1024.0 / sec;
+                        frames = 0;
+                        bytes = 0;
+                        statStart = now;
+                        lastStats = now;
+                        Map<String, Object> st = Json.obj("rtt", rttMs >= 0 ? (Object) rttMs : null,
+                                "fps", Math.round(fps * 10) / 10.0, "kbps", (long) kbps,
+                                "lvl", null, "lvls", 5, "cap", 0, "enc", 1, "codec", "h264");
+                        try {
+                            st.putAll(cb.deviceInfo());
+                        } catch (Exception ignored) {
+                        }
+                        ch.sendJson('S', st);
+                    }
+                    int[] sz = screen.size();
+                    if (sz == null) {
+                        Thread.sleep(50);
+                        continue;
+                    }
+                    Object[] pr = effectivePreset();
+                    int fpsCap = (Integer) pr[3];
+                    int[] t = targetSize(sz[0], sz[1], (Integer) pr[1]);
+                    int tw = t[0] & ~1, th = t[1] & ~1;   // cüt ölçü (kodek tələbi)
+                    if (tw < 2 || th < 2) { Thread.sleep(50); continue; }
+                    // ilk dəfə və ya ölçü/fps dəyişsə — kodlayıcını (yenidən) başlat
+                    if (!started || tw != startedW || th != startedH || fpsCap != startedFps) {
+                        vsrc.stop();
+                        if (!vsrc.start(tw, th, fpsCap, vbitrate((String) pr[0], tw, th, fpsCap))) {
+                            // H.264 alınmadı — bu sessiya üçün dayan (client JPEG-ə keçə bilər)
+                            ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1], "codec_fail", true));
+                            return;
+                        }
+                        started = true;
+                        startedW = tw;
+                        startedH = th;
+                        startedFps = fpsCap;
+                        force = false;
+                    } else if (force) {
+                        vsrc.requestKeyframe();
+                        force = false;
+                    }
+                    synchronized (flow) {                 // yolda 2 kadrdan çox olmasın
+                        if (inflight >= 2) {
+                            if (now - lastAckAt > 4000) inflight = 0;
+                            else { flow.wait(40); continue; }
+                        }
+                    }
+                    boolean[] key = new boolean[1];
+                    byte[] au = vsrc.poll(key, 200);
+                    if (au == null || au.length == 0) continue;
+                    int[] es = vsrc.size();
+                    int ew = es != null ? es[0] : tw, eh = es != null ? es[1] : th;
+                    ByteBuffer b = ByteBuffer.allocate(9 + au.length);
+                    seq++;
+                    b.putInt(seq).put((byte) (key[0] ? 1 : 0)).putShort((short) ew).putShort((short) eh).put(au);
+                    synchronized (flow) {
+                        inflight++;
+                        if (inflight == 1) lastAckAt = System.currentTimeMillis();
+                        sentTimes.add(new long[]{seq, System.currentTimeMillis()});
+                        if (sentTimes.size() > 20) sentTimes.remove(0);
+                    }
+                    ch.send('M', b.array());
+                    frames++;
+                    bytes += au.length;
+                }
+            } catch (Exception e) {
+                close();
+            }
+        }
+
+        // ------------------------------------------------ fayl qəbulu (client → telefon)
+        final class Upload {
+            FileOutputStream fh;
+            File part, fin;
+            long size, got;
+            String rel, err;
+        }
+
+        void uploadBegin(Map<String, Object> h) {
+            long fid = Json.num(h.get("fid"), -1);
+            Upload u = new Upload();
+            u.rel = Json.text(h.get("rel"), "");
+            try {
+                String denied = storage.deniedReason();
+                if (denied != null) throw new IOException(denied);
+                u.size = Json.num(h.get("size"), 0);
+                if (u.size < 0) throw new IOException("səhv ölçü");
+                File inbox = storage.inbox();
+                if (!inbox.isDirectory() && !inbox.mkdirs()) throw new IOException("qovluq yaradıla bilmədi: " + inbox);
+                u.fin = safeJoin(inbox, u.rel);
+                u.part = unique(new File(u.fin.getPath() + ".part"));
+                u.fh = new FileOutputStream(u.part);
+            } catch (Exception ex) {
+                u.err = ex.getMessage();
+                u.fh = null;
+            }
+            uploads.put(fid, u);
+        }
+
+        void uploadChunk(byte[] d) {
+            if (d.length < 4) return;
+            long fid = ByteBuffer.wrap(d, 0, 4).getInt() & 0xffffffffL;
+            Upload u = uploads.get(fid);
+            if (u == null || u.fh == null) return;
+            try {
+                u.got += d.length - 4;
+                if (u.got > u.size) throw new IOException("fayl gözləniləndən böyükdür");
+                u.fh.write(d, 4, d.length - 4);
+            } catch (IOException ex) {
+                uploadFail(u, ex.getMessage());
+            }
+        }
+
+        void uploadFail(Upload u, String err) {
+            u.err = err;
+            if (u.fh != null) {
+                try { u.fh.close(); } catch (IOException ignored) {}
+                u.fh = null;
+            }
+            if (u.part != null) //noinspection ResultOfMethodCallIgnored
+                u.part.delete();
+        }
+
+        void uploadEnd(Map<String, Object> h) {
+            Upload u = uploads.remove(Json.num(h.get("fid"), -1));
+            if (u == null) return;
+            boolean cancel = Json.bool(h.get("cancel"));
+            if (u.fh != null) {
+                if (cancel) uploadFail(u, "ləğv edildi");
+                else if (u.got != u.size) uploadFail(u, "fayl tam gəlmədi");
+                else {
+                    try {
+                        u.fh.close();
+                        u.fh = null;
+                        File fin = unique(u.fin);
+                        if (!u.part.renameTo(fin)) throw new IOException("adını dəyişmək olmadı");
+                        batchCount++;
+                        batchPaths.add(fin.getAbsolutePath());
+                        return;
+                    } catch (IOException ex) {
+                        uploadFail(u, ex.getMessage());
+                    }
+                }
+            }
+            if (!cancel) batchErrors.add(u.rel + ": " + u.err);
+        }
+
+        void batchDone(Map<String, Object> h) throws IOException {
+            int count = batchCount;
+            List<String> errors = new ArrayList<>(batchErrors);
+            List<String> paths = new ArrayList<>(batchPaths);
+            batchCount = 0;
+            batchErrors.clear();
+            batchPaths.clear();
+            ch.sendJson('Y', Json.obj("batch", h.get("batch"), "ok", errors.isEmpty(), "count", count,
+                    "folder", storage.inbox().getAbsolutePath(),
+                    "errors", errors.size() > 20 ? errors.subList(0, 20) : errors));
+            if (count > 0 || !errors.isEmpty()) cb.filesReceived(paths, count, errors);
+        }
+
+        void abortUploads() {
+            for (Upload u : uploads.values()) if (u.fh != null) uploadFail(u, "bağlantı kəsildi");
+            uploads.clear();
+        }
+
+        // ------------------------------------------------ fayl siyahısı
+        void list(Map<String, Object> req) throws IOException {
+            String path = Json.text(req.get("path"), "");
+            Map<String, Object> out = Json.obj("req", req.get("req"), "path", path,
+                    "entries", new ArrayList<>(), "err", null, "parent", null);
+            try {
+                String denied = storage.deniedReason();
+                if (denied != null) throw new IOException(denied);
+                List<Object> entries = new ArrayList<>();
+                if (path.isEmpty()) {
+                    for (String[] r : storage.roots()) {
+                        if (new File(r[1]).isDirectory())
+                            entries.add(Json.obj("n", r[0], "p", r[1], "d", true, "s", 0, "m", 0));
+                    }
+                } else {
+                    File dir = new File(path).getCanonicalFile();
+                    out.put("path", dir.getPath());
+                    File parent = dir.getParentFile();
+                    out.put("parent", parent != null && isUnderRoot(parent) ? parent.getPath() : "");
+                    File[] files = dir.listFiles();
+                    if (files == null) throw new IOException("qovluğu oxumaq olmadı");
+                    List<File> sorted = new ArrayList<>();
+                    Collections.addAll(sorted, files);
+                    sorted.sort((x, y) -> {
+                        if (x.isDirectory() != y.isDirectory()) return x.isDirectory() ? -1 : 1;
+                        return x.getName().compareToIgnoreCase(y.getName());
+                    });
+                    for (File f : sorted) {
+                        if (entries.size() >= MAX_LIST) break;
+                        boolean d = f.isDirectory();
+                        entries.add(Json.obj("n", f.getName(), "p", f.getPath(), "d", d,
+                                "s", d ? 0 : f.length(), "m", f.lastModified() / 1000.0));
+                    }
+                }
+                out.put("entries", entries);
+            } catch (Exception ex) {
+                out.put("err", ex.getMessage());
+            }
+            ch.sendJson('l', out);
+        }
+
+        boolean isUnderRoot(File f) {
+            try {
+                String p = f.getCanonicalPath();
+                for (String[] r : storage.roots()) {
+                    String root = new File(r[1]).getCanonicalPath();
+                    if (p.equals(root) || p.startsWith(root + File.separator)) return true;
+                }
+            } catch (IOException ignored) {
+            }
+            return false;
+        }
+
+        // ------------------------------------------------ fayl göndərmə (telefon → client)
+        void download(Map<String, Object> req) {
+            Object rid = req.get("req");
+            Object key = norm(rid);
+            int count = 0;
+            String err = null;
+            try {
+                String denied = storage.deniedReason();
+                if (denied != null) throw new IOException(denied);
+                List<Object[]> items = new ArrayList<>();        // {File, rel}
+                Object ps = req.get("paths");
+                if (ps instanceof List) for (Object o : (List<?>) ps) if (o instanceof String) walk(new File((String) o), items);
+                long total = 0;
+                for (Object[] it : items) total += ((File) it[0]).length();
+                ch.sendJson('T', Json.obj("req", rid, "total", total, "count", items.size()));
+                for (Object[] it : items) {
+                    if (!alive || cancelled.contains(key)) {
+                        err = "ləğv edildi";
+                        break;
+                    }
+                    File f = (File) it[0];
+                    long fid = nextFid();
+                    ch.sendJson('D', Json.obj("req", rid, "fid", fid, "rel", it[1], "size", f.length()));
+                    boolean ok = true;
+                    String ferr = null;
+                    try (InputStream in = new FileInputStream(f)) {
+                        byte[] buf = new byte[CHUNK];
+                        while (true) {
+                            if (cancelled.contains(key)) {
+                                ok = false;
+                                ferr = "ləğv edildi";
+                                break;
+                            }
+                            int n = in.read(buf);
+                            if (n <= 0) break;
+                            byte[] msg = new byte[4 + n];
+                            ByteBuffer.wrap(msg).putInt((int) fid);
+                            System.arraycopy(buf, 0, msg, 4, n);
+                            ch.send('d', msg);
+                        }
+                    } catch (IOException ex) {
+                        ok = false;
+                        ferr = ex.getMessage();
+                    }
+                    ch.sendJson('W', Json.obj("req", rid, "fid", fid, "ok", ok, "err", ferr));
+                    if (ok) count++;
+                }
+            } catch (Exception ex) {
+                err = ex.getMessage() != null ? ex.getMessage() : ex.toString();
+            }
+            try {
+                ch.sendJson('Z', Json.obj("req", rid, "ok", err == null, "count", count, "err", err));
+            } catch (IOException ignored) {
+            }
+            cancelled.remove(key);
+        }
+
+        synchronized long nextFid() {
+            return ++fidCounter;
+        }
+
+        void walk(File f, List<Object[]> out) throws IOException {
+            if (!isUnderRoot(f)) throw new IOException("icazə yoxdur: " + f.getPath());
+            if (f.isFile()) {
+                out.add(new Object[]{f, f.getName()});
+            } else if (f.isDirectory()) {
+                String rootName = f.getName().isEmpty() ? "qovluq" : f.getName();
+                walkDir(f, rootName, out);
+            }
+        }
+
+        void walkDir(File dir, String rel, List<Object[]> out) {
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            List<File> sorted = new ArrayList<>();
+            Collections.addAll(sorted, files);
+            sorted.sort((x, y) -> x.getName().compareToIgnoreCase(y.getName()));
+            for (File f : sorted) {
+                if (f.isDirectory()) walkDir(f, rel + "/" + f.getName(), out);
+                else if (f.isFile()) out.add(new Object[]{f, rel + "/" + f.getName()});
+            }
+        }
+    }
+
+    private static Object norm(Object o) {
+        return o instanceof Number ? (Object) ((Number) o).longValue() : o;
+    }
+
+    // ------------------------------------------------------------ dəyişən hissələr
+    /** Əvvəlki kadrla müqayisə: dəyişən 64×64 kafelləri sətir boyu birləşdirir. */
+    static List<int[]> diff(int[] a, int[] b, int w, int h) {
+        int tx = (w + TILE - 1) / TILE, ty = (h + TILE - 1) / TILE;
+        List<int[]> out = new ArrayList<>();
+        long changedArea = 0;
+        for (int r = 0; r < ty; r++) {
+            int y0 = r * TILE, y1 = Math.min(h, y0 + TILE);
+            int runStart = -1;
+            for (int c = 0; c <= tx; c++) {
+                boolean ch = false;
+                if (c < tx) {
+                    int x0 = c * TILE, x1 = Math.min(w, x0 + TILE);
+                    outer:
+                    for (int y = y0; y < y1; y++) {
+                        int o = y * w;
+                        for (int x = x0; x < x1; x++) {
+                            if (a[o + x] != b[o + x]) {
+                                ch = true;
+                                break outer;
+                            }
+                        }
+                    }
+                }
+                if (ch && runStart < 0) runStart = c;
+                if (!ch && runStart >= 0) {
+                    int x0 = runStart * TILE, x1 = Math.min(w, c * TILE);
+                    out.add(new int[]{x0, y0, x1 - x0, y1 - y0});
+                    changedArea += (long) (x1 - x0) * (y1 - y0);
+                    runStart = -1;
+                }
+            }
+        }
+        // eyni en/x olan ardıcıl sətirləri şaquli birləşdir
+        List<int[]> merged = new ArrayList<>();
+        for (int[] r : out) {
+            int[] last = null;
+            for (int i = merged.size() - 1; i >= 0; i--) {
+                int[] m = merged.get(i);
+                if (m[0] == r[0] && m[2] == r[2] && m[1] + m[3] == r[1]) {
+                    last = m;
+                    break;
+                }
+            }
+            if (last != null) last[3] += r[3];
+            else merged.add(r);
+        }
+        if (changedArea > (long) w * h * 6 / 10 || merged.size() > 200) {
+            return Collections.singletonList(new int[]{0, 0, w, h});
+        }
+        return merged;
+    }
+
+    // ------------------------------------------------------------ yollar
+    static File safeJoin(File base, String rel) throws IOException {
+        if (rel == null || rel.isEmpty() || rel.length() > 1024) throw new IOException("səhv ad");
+        File cur = base;
+        int n = 0;
+        for (String raw : rel.replace('\\', '/').split("/")) {
+            if (raw.isEmpty() || raw.equals(".")) continue;
+            if (raw.equals("..")) throw new IOException("'..' qadağandır");
+            String name = raw.replaceAll("[<>:\"|?*\\x00-\\x1f]", "_").replaceAll("[ .]+$", "");
+            if (name.isEmpty()) throw new IOException("səhv ad");
+            if (name.length() > 200) name = name.substring(0, 200);
+            cur = new File(cur, name);
+            n++;
+        }
+        if (n == 0) throw new IOException("səhv ad");
+        String b = base.getCanonicalPath(), t = cur.getCanonicalPath();
+        if (!t.startsWith(b + File.separator)) throw new IOException("qovluqdan kənara çıxmaq qadağandır");
+        File parent = cur.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("qovluq yaradıla bilmədi");
+        return unique(cur);
+    }
+
+    static File unique(File f) {
+        if (!f.exists()) return f;
+        String p = f.getPath();
+        int dot = p.lastIndexOf('.');
+        int slash = p.lastIndexOf(File.separatorChar);
+        String base = dot > slash ? p.substring(0, dot) : p, ext = dot > slash ? p.substring(dot) : "";
+        for (int i = 2; ; i++) {
+            File c = new File(base + " (" + i + ")" + ext);
+            if (!c.exists()) return c;
+        }
+    }
+
+    @SuppressWarnings("unused")
+    private static Map<String, Object> map() {
+        return new LinkedHashMap<>();
+    }
+}

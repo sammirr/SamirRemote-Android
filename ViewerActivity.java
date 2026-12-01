@@ -1,0 +1,643 @@
+package az.samir.remote;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
+import android.graphics.Color;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
+import android.text.InputType;
+import android.util.DisplayMetrics;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.Button;
+import android.widget.CheckBox;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** Uzaq ekran pəncərəsi. */
+public class ViewerActivity extends Activity implements RemoteView.Host, Proto.Listener {
+    private static final int DLG = MainActivity.DIALOG_THEME;
+    private static final String[][] QUALITY = {
+            {"auto", "Avtomatik (tövsiyə olunur)"}, {"low", "Aşağı (zəif internet)"},
+            {"medium", "Orta"}, {"high", "Yüksək"}, {"max", "Maksimum"}};
+
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService sender = Executors.newSingleThreadExecutor();
+    private String host;
+    private int port;
+    private volatile Proto proto;
+    private volatile boolean finishing;
+    private boolean userClosed;
+
+    private RemoteView view;
+    private TextView status, waitText, qualityDot;
+    private int autoRetries;
+    private View waitBox, keysRow, phoneRow;
+    private Button soundBtn;
+    private boolean soundOn = true;
+    private AudioOut audioOut;
+    private final Set<String> sticky = new LinkedHashSet<>();
+    private final List<Button> modButtons = new ArrayList<>();
+    private String lastClipFromPc = "";
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        host = getIntent().getStringExtra("host");
+        port = getIntent().getIntExtra("port", Proto.DEFAULT_PORT);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        buildUi();
+        connect(true);
+    }
+
+    // ------------------------------------------------------------ görünüş
+    private void buildUi() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.BLACK);
+
+        FrameLayout stage = new FrameLayout(this);
+        view = new RemoteView(this);
+        view.setHost(this);
+        stage.addView(view, new FrameLayout.LayoutParams(-1, -1));
+
+        LinearLayout statusBar = new LinearLayout(this);
+        statusBar.setGravity(Gravity.CENTER_VERTICAL);
+        statusBar.setBackgroundColor(0x88000000);
+        statusBar.setPadding(Ui.dp(this, 6), Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2));
+        qualityDot = Ui.text(this, "●", 12, Ui.GRAY, true);
+        qualityDot.setPadding(0, 0, Ui.dp(this, 5), 0);
+        statusBar.addView(qualityDot);
+        status = Ui.text(this, "", 11, Color.WHITE, false);
+        statusBar.addView(status);
+        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        stage.addView(statusBar, sp);
+
+        LinearLayout wb = new LinearLayout(this);
+        wb.setOrientation(LinearLayout.VERTICAL);
+        wb.setGravity(Gravity.CENTER);
+        wb.addView(new ProgressBar(this));
+        waitText = Ui.text(this, host + " — qoşulur…", 15, Ui.TEXT, false);
+        waitText.setGravity(Gravity.CENTER);
+        waitText.setPadding(Ui.dp(this, 24), Ui.dp(this, 12), Ui.dp(this, 24), 0);
+        wb.addView(waitText);
+        waitBox = wb;
+        stage.addView(wb, new FrameLayout.LayoutParams(-1, -1));
+
+        root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
+
+        // xüsusi düymələr sırası (gizli)
+        LinearLayout keys = row();
+        for (String[] m : new String[][]{{"Ctrl", "ctrl_l"}, {"Alt", "alt_l"}, {"Shift", "shift"}, {"Win", "cmd"}}) {
+            Button bt = small(m[0], () -> toggleSticky(m[1]));
+            bt.setTag(m[1]);
+            modButtons.add(bt);
+            keys.addView(bt);
+        }
+        String[][] plain = {{"Esc", "esc"}, {"Tab", "tab"}, {"Enter", "enter"}, {"⌫", "backspace"}, {"Del", "delete"},
+                {"←", "left"}, {"↑", "up"}, {"↓", "down"}, {"→", "right"}, {"Home", "home"}, {"End", "end"},
+                {"PgUp", "page_up"}, {"PgDn", "page_down"}, {"PrtSc", "print_screen"}};
+        for (String[] k : plain) keys.addView(small(k[0], () -> key(k[1], null)));
+        for (int i = 1; i <= 12; i++) {
+            final String f = "f" + i;
+            keys.addView(small("F" + i, () -> key(f, null)));
+        }
+        keys.addView(small("Alt+Tab", () -> combo("alt_l", "tab")));
+        keys.addView(small("Win+D", () -> comboCh("cmd", "d")));
+        keys.addView(small("Ctrl+C", () -> comboCh("ctrl_l", "c")));
+        keys.addView(small("Ctrl+V", () -> comboCh("ctrl_l", "v")));
+        keys.addView(small("Ctrl+Z", () -> comboCh("ctrl_l", "z")));
+        keysRow = wrap(keys);
+        keysRow.setVisibility(View.GONE);
+        root.addView(keysRow);
+
+        // telefon düymələri (qarşı tərəf telefondursa görünür)
+        LinearLayout ph = row();
+        String[][] pk = {{"☀ Ekranı yandır", "wake"}, {"◀ Geri", "back"}, {"⬤ Ana ekran", "home"},
+                {"▢ Son tətbiqlər", "recents"}, {"🔔 Bildirişlər", "notifications"}, {"🔉", "vol_down"},
+                {"🔊", "vol_up"}, {"🔒 Kilidlə", "lock"}, {"📸 Ekran şəkli", "screenshot"},
+                {"⏻ Söndür menyusu", "power"}};
+        for (String[] k : pk) ph.addView(small(k[0], () -> sendEvent(Json.obj("t", "phone", "a", k[1]))));
+        soundBtn = small("🔈 Səs: açıq", this::toggleSound);
+        ph.addView(soundBtn);
+        phoneRow = wrap(ph);
+        phoneRow.setVisibility(View.GONE);
+        root.addView(phoneRow);
+
+        // əsas alt panel
+        LinearLayout bar = row();
+        bar.addView(small("⌨ Klaviatura", this::toggleKeyboard));
+        bar.addView(small("Düymələr", () ->
+                keysRow.setVisibility(keysRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
+        bar.addView(small("📋 Mətni göndər", this::pushClipboard));
+        bar.addView(small("Tapşırıq meneceri", this::taskManager));
+        bar.addView(small("Keyfiyyət", this::chooseQuality));
+        bar.addView(small("Monitor", this::chooseMonitor));
+        bar.addView(small("⤢ Sığdır", () -> view.resetView()));
+        Button close = small("✕ Bağla", this::askClose);
+        close.setBackground(Ui.round(this, Ui.ACCENT, 6));
+        bar.addView(close);
+        root.addView(wrap(bar));
+
+        setContentView(root);
+    }
+
+    private LinearLayout row() {
+        LinearLayout r = new LinearLayout(this);
+        r.setOrientation(LinearLayout.HORIZONTAL);
+        r.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
+        return r;
+    }
+
+    private View wrap(LinearLayout r) {
+        HorizontalScrollView h = new HorizontalScrollView(this);
+        h.setBackgroundColor(Ui.PANEL);
+        h.setHorizontalScrollBarEnabled(false);
+        h.addView(r);
+        return h;
+    }
+
+    private Button small(String text, Runnable r) {
+        Button b = new Button(this);
+        b.setText(text);
+        b.setAllCaps(false);
+        b.setTextColor(Ui.TEXT);
+        b.setTextSize(13);
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
+        b.setMinHeight(0);
+        b.setMinimumHeight(0);
+        b.setStateListAnimator(null);
+        b.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
+        b.setBackground(Ui.round(this, Ui.CARD, 6));
+        b.setFocusable(false);                       // klaviatura RemoteView-da qalsın
+        b.setOnClickListener(v -> r.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
+        lp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
+        b.setLayoutParams(lp);
+        return b;
+    }
+
+    // ------------------------------------------------------------ qoşulma
+    private void connect(boolean useSaved) {
+        waitBox.setVisibility(View.VISIBLE);
+        waitText.setText(host + " — qoşulur…");
+        final boolean[] usedSaved = {false};
+        final String[] pendingSalt = {null};
+        final byte[][] pendingKey = {null};
+        final boolean[] remember = {false};
+        new Thread(() -> {
+            try {
+                Proto p = Proto.connect(host, port, (salt, name) -> {
+                    String saltHex = Proto.hex(salt);
+                    Devices.Device d = Devices.get(this, host, port);
+                    if (useSaved && d != null && saltHex.equals(d.salt) && !d.key.isEmpty()) {
+                        usedSaved[0] = true;
+                        return Proto.unhex(d.key);
+                    }
+                    String[] pw = askPassword(name);
+                    if (pw == null) return null;
+                    ui.post(() -> waitText.setText("Şifrə yoxlanılır…"));
+                    byte[] key = Proto.deriveKey(pw[0], salt);
+                    pendingSalt[0] = saltHex;
+                    pendingKey[0] = key;
+                    remember[0] = pw[1] != null;
+                    return key;
+                }, Devices.clientName(this), () -> ui.post(() ->
+                        waitText.setText("Qarşı kompüterdə \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)")), 10_000);
+
+                String pcName = Json.text(p.hello.get("name"), "");
+                Devices.update(this, host, port, d -> {
+                    if (!pcName.isEmpty() && (d.name == null || d.name.isEmpty())) d.name = pcName;
+                    d.last = System.currentTimeMillis();
+                    if (pendingKey[0] != null) {
+                        d.salt = remember[0] ? pendingSalt[0] : "";
+                        d.key = remember[0] ? Proto.hex(pendingKey[0]) : "";
+                    }
+                });
+                if (finishing) {
+                    p.close();
+                    return;
+                }
+                proto = p;
+                ui.post(() -> onConnected(p));
+                p.loop(this);
+            } catch (Proto.Cancelled c) {
+                ui.post(this::finish);
+            } catch (Proto.ConnectError e) {
+                if ("bad_pw".equals(e.code) && usedSaved[0]) {
+                    Devices.update(this, host, port, d -> {
+                        d.salt = "";
+                        d.key = "";
+                    });
+                    ui.post(() -> connect(false));      // saxlanan şifrə köhnəlib — yenidən soruş
+                } else if ("bad_pw".equals(e.code)) {
+                    ui.post(() -> {
+                        Toast.makeText(this, "Şifrə səhvdir", Toast.LENGTH_SHORT).show();
+                        connect(false);
+                    });
+                } else {
+                    fail(e.getMessage());
+                }
+            } catch (Exception e) {
+                fail(Proto.explain(e));
+            }
+        }, "connect").start();
+    }
+
+    /** Şəbəkə thread-indən çağırılır, istifadəçi cavab verənə qədər gözləyir. {şifrə, yadda saxla?null} */
+    private String[] askPassword(String pcName) throws InterruptedException {
+        final String[][] result = {null};
+        CountDownLatch latch = new CountDownLatch(1);
+        ui.post(() -> {
+            if (isFinishing()) {
+                latch.countDown();
+                return;
+            }
+            LinearLayout box = new LinearLayout(this);
+            box.setOrientation(LinearLayout.VERTICAL);
+            int p = Ui.dp(this, 20);
+            box.setPadding(p, Ui.dp(this, 8), p, 0);
+            EditText e = Ui.input(this, "Şifrə");
+            e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            box.addView(e, new LinearLayout.LayoutParams(-1, -2));
+            CheckBox cb = new CheckBox(this);
+            cb.setText("Şifrəni yadda saxla");
+            cb.setTextColor(Ui.TEXT);
+            cb.setChecked(true);
+            box.addView(cb);
+            AlertDialog dlg = new AlertDialog.Builder(this, DLG)
+                    .setTitle((pcName == null || pcName.isEmpty() ? host : pcName) + " — şifrə")
+                    .setView(box)
+                    .setPositiveButton("Qoşul", (d, w) -> {
+                        result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null};
+                        latch.countDown();
+                    })
+                    .setNegativeButton("Ləğv et", (d, w) -> latch.countDown())
+                    .setOnCancelListener(d -> latch.countDown())
+                    .create();
+            dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+            dlg.show();
+            e.requestFocus();
+        });
+        latch.await();
+        return result[0];
+    }
+
+    private void onConnected(Proto p) {
+        waitBox.setVisibility(View.GONE);
+        autoRetries = 0;
+        status.setText(Json.text(p.info.get("name"), host));
+        // ekranı telefonun ölçüsünə uyğun göndərsin (internet qənaəti); uzun tərəf hər iki istiqamətdə
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int longSide = Math.max(dm.widthPixels, dm.heightPixels);
+        sendEvent(Json.obj("t", "cfg", "view", Arrays.asList(longSide, longSide)));
+        if (Json.bool(p.info.get("phone"))) {
+            phoneRow.setVisibility(View.VISIBLE);
+            if (soundOn) startSound();
+        }
+        view.requestFocus();
+        hideSystemBars();
+    }
+
+    private void fail(String msg) {
+        ui.post(() -> {
+            if (isFinishing()) return;
+            new AlertDialog.Builder(this, DLG)
+                    .setTitle("Qoşulmaq olmadı")
+                    .setMessage(msg)
+                    .setPositiveButton("Yenidən cəhd et", (d, w) -> connect(true))
+                    .setNegativeButton("Geri", (d, w) -> finish())
+                    .setOnCancelListener(d -> finish())
+                    .show();
+        });
+    }
+
+    // ------------------------------------------------------------ Proto.Listener (şəbəkə thread-i)
+    @Override
+    public void onFrame(int fw, int fh, List<Proto.Patch> patches) {
+        view.applyFrame(fw, fh, patches);
+    }
+
+    @Override
+    public void onStats(Map<String, Object> s) {
+        long fps = Math.round(s.get("fps") instanceof Number ? ((Number) s.get("fps")).doubleValue() : 0);
+        long kb = Json.num(s.get("kbps"), 0);
+        Object rtt = s.get("rtt");
+        Object lvl = s.get("lvl");
+        StringBuilder t = new StringBuilder();
+        Proto p = proto;
+        if (p != null && p.info != null) t.append(Json.text(p.info.get("name"), host)).append("  ·  ");
+        t.append(fps).append(" kadr/san · ").append(kb).append(" KB/s");
+        if (rtt instanceof Number) t.append(" · gecikmə ").append(((Number) rtt).longValue()).append(" ms");
+        if (lvl instanceof Number) t.append(" · keyfiyyət ").append(((Number) lvl).longValue())
+                .append("/").append(Json.num(s.get("lvls"), 5));
+        final long fpsF = fps;
+        final long rttF = rtt instanceof Number ? ((Number) rtt).longValue() : -1;
+        ui.post(() -> {
+            status.setText(t.toString());
+            int col;
+            if (rttF < 0) col = Ui.GRAY;
+            else if (rttF < 90 && fpsF >= 8) col = Ui.GREEN;
+            else if (rttF < 200 && fpsF >= 3) col = Ui.ORANGE;
+            else col = Ui.ACCENT;
+            qualityDot.setTextColor(col);
+        });
+    }
+
+    @Override
+    public void onResized(Map<String, Object> info) {
+        ui.post(() -> view.resetView());
+    }
+
+    @Override
+    public void onAudio(byte[] pkt) {
+        AudioOut a = audioOut;
+        if (a != null) a.feed(pkt);
+    }
+
+    private void startSound() {
+        if (audioOut == null) audioOut = new AudioOut();
+        sendEvent(Json.obj("t", "audio", "on", true));
+    }
+
+    private void toggleSound() {
+        soundOn = !soundOn;
+        soundBtn.setText(soundOn ? "🔈 Səs: açıq" : "🔇 Səs: bağlı");
+        if (soundOn) startSound();
+        else {
+            sendEvent(Json.obj("t", "audio", "on", false));
+            if (audioOut != null) audioOut.close();
+            audioOut = null;
+        }
+    }
+
+    @Override
+    public void onClipboard(String text) {
+        ui.post(() -> {
+            try {
+                lastClipFromPc = text;
+                ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                cm.setPrimaryClip(ClipData.newPlainText("SamirBeam", text));
+            } catch (Exception ignored) {
+            }
+        });
+    }
+
+    private static final int MAX_AUTO_RETRY = 15;    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
+
+    @Override
+    public void onClosed() {
+        proto = null;
+        if (finishing || userClosed) return;
+        ui.post(() -> {
+            if (isFinishing()) return;
+            if (autoRetries < MAX_AUTO_RETRY) {
+                autoRetries++;
+                qualityDot.setTextColor(Ui.ORANGE);
+                waitBox.setVisibility(View.VISIBLE);
+                waitText.setText("Bağlantı qırıldı — avtomatik yenidən qoşulur… (" + autoRetries + "/" + MAX_AUTO_RETRY + ")");
+                ui.postDelayed(() -> {
+                    if (!isFinishing() && !userClosed) connect(true);
+                }, Math.min(5000L, 1200L * autoRetries));
+                return;
+            }
+            new AlertDialog.Builder(this, DLG)
+                    .setTitle("Bağlantı kəsildi")
+                    .setMessage("Avtomatik yenidən qoşulma alınmadı. Qarşı kompüter bağladı və ya internet itdi.")
+                    .setPositiveButton("Yenidən qoşul", (d, w) -> {
+                        autoRetries = 0;
+                        connect(true);
+                    })
+                    .setNegativeButton("Geri", (d, w) -> finish())
+                    .setOnCancelListener(d -> finish())
+                    .show();
+        });
+    }
+
+    // ------------------------------------------------------------ RemoteView.Host
+    private void sendEvent(Map<String, Object> ev) {
+        Proto p = proto;
+        if (p == null) return;
+        try {
+            sender.execute(() -> p.event(ev));        // şəbəkə UI thread-ində olmaz
+        } catch (Exception ignored) {
+        }
+    }
+
+    @Override
+    public void mouse(String type, String button, float nx, float ny) {
+        Map<String, Object> ev = Json.obj("t", type, "x", (double) nx, "y", (double) ny);
+        if (button != null) ev.put("b", button);
+        if ("down".equals(type)) pressSticky();
+        sendEvent(ev);
+        if ("up".equals(type)) releaseSticky();
+    }
+
+    @Override
+    public void scroll(int dy) {
+        sendEvent(Json.obj("t", "scroll", "dy", dy));
+    }
+
+    @Override
+    public void key(String special, String ch) {
+        pressSticky();
+        Map<String, Object> d = Json.obj("t", "kd");
+        Map<String, Object> u = Json.obj("t", "ku");
+        if (special != null) {
+            d.put("special", special);
+            u.put("special", special);
+        } else {
+            d.put("ch", ch);
+            u.put("ch", ch);
+        }
+        sendEvent(d);
+        sendEvent(u);
+        releaseSticky();
+    }
+
+    @Override
+    public void vibrate() {
+        try {
+            Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (v == null) return;
+            if (Build.VERSION.SDK_INT >= 26) v.vibrate(VibrationEffect.createOneShot(30, 120));
+            else v.vibrate(30);
+        } catch (Exception ignored) {
+        }
+    }
+
+    // ------------------------------------------------------------ Ctrl/Alt/Shift/Win (yapışqan)
+    private void toggleSticky(String k) {
+        if (!sticky.remove(k)) sticky.add(k);
+        paintMods();
+    }
+
+    private void pressSticky() {
+        for (String k : sticky) sendEvent(Json.obj("t", "kd", "special", k));
+    }
+
+    private void releaseSticky() {
+        if (sticky.isEmpty()) return;
+        List<String> ks = new ArrayList<>(sticky);
+        for (int i = ks.size() - 1; i >= 0; i--) sendEvent(Json.obj("t", "ku", "special", ks.get(i)));
+        sticky.clear();
+        ui.post(this::paintMods);
+    }
+
+    private void paintMods() {
+        for (Button b : modButtons) {
+            boolean on = sticky.contains((String) b.getTag());
+            b.setBackground(Ui.round(this, on ? Ui.ACCENT : Ui.CARD, 6));
+        }
+    }
+
+    private void combo(String mod, String special) {
+        sendEvent(Json.obj("t", "kd", "special", mod));
+        sendEvent(Json.obj("t", "kd", "special", special));
+        sendEvent(Json.obj("t", "ku", "special", special));
+        sendEvent(Json.obj("t", "ku", "special", mod));
+    }
+
+    private void comboCh(String mod, String ch) {
+        sendEvent(Json.obj("t", "kd", "special", mod));
+        sendEvent(Json.obj("t", "kd", "ch", ch));
+        sendEvent(Json.obj("t", "ku", "ch", ch));
+        sendEvent(Json.obj("t", "ku", "special", mod));
+    }
+
+    /** Ctrl+Shift+Esc (Windows Ctrl+Alt+Del-i proqramlardan qəbul etmir). */
+    private void taskManager() {
+        String[][] seq = {{"kd", "ctrl_l"}, {"kd", "shift"}, {"kd", "esc"}, {"ku", "esc"}, {"ku", "shift"}, {"ku", "ctrl_l"}};
+        for (String[] s : seq) sendEvent(Json.obj("t", s[0], "special", s[1]));
+    }
+
+    // ------------------------------------------------------------ menyular
+    private void toggleKeyboard() {
+        InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+        view.requestFocus();
+        if (getWindow().getDecorView().getRootWindowInsets() != null && Build.VERSION.SDK_INT >= 30
+                && getWindow().getDecorView().getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime())) {
+            imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
+        } else {
+            imm.restartInput(view);
+            imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
+        }
+    }
+
+    private void pushClipboard() {
+        try {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipData c = cm.getPrimaryClip();
+            CharSequence t = c != null && c.getItemCount() > 0 ? c.getItemAt(0).coerceToText(this) : null;
+            if (t == null || t.length() == 0) {
+                Toast.makeText(this, "Telefonda kopyalanmış mətn yoxdur", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String s = t.toString();
+            Proto p = proto;
+            if (p != null) sender.execute(() -> p.sendClipboard(s));
+            Toast.makeText(this, "Mətn kompüterə göndərildi — orada Ctrl+V bas", Toast.LENGTH_SHORT).show();
+        } catch (Exception e) {
+            Toast.makeText(this, "Mətni oxumaq olmadı", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void chooseQuality() {
+        String[] labels = new String[QUALITY.length];
+        for (int i = 0; i < QUALITY.length; i++) labels[i] = QUALITY[i][1];
+        new AlertDialog.Builder(this, DLG)
+                .setTitle("Keyfiyyət")
+                .setItems(labels, (d, w) -> sendEvent(Json.obj("t", "cfg", "preset", QUALITY[w][0])))
+                .show();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void chooseMonitor() {
+        Proto p = proto;
+        if (p == null || !(p.info.get("monitors") instanceof List)) return;
+        List<Object> mons = (List<Object>) p.info.get("monitors");
+        if (mons.size() <= 2) {
+            Toast.makeText(this, "Qarşıda bir monitor var", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String[] labels = new String[mons.size()];
+        for (int i = 0; i < mons.size(); i++) {
+            Map<String, Object> m = (Map<String, Object>) mons.get(i);
+            String size = Json.num(m.get("w"), 0) + "×" + Json.num(m.get("h"), 0);
+            labels[i] = (i == 0 ? "Bütün ekranlar" : "Monitor " + i) + "  (" + size + ")";
+        }
+        new AlertDialog.Builder(this, DLG)
+                .setTitle("Monitor")
+                .setItems(labels, (d, w) -> sendEvent(Json.obj("t", "cfg", "monitor", w)))
+                .show();
+    }
+
+    private void askClose() {
+        new AlertDialog.Builder(this, DLG)
+                .setTitle("Bağlantını kəs?")
+                .setPositiveButton("Bəli, kəs", (d, w) -> {
+                    userClosed = true;
+                    finish();
+                })
+                .setNegativeButton("Xeyr", null)
+                .show();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (proto == null) {
+            finish();
+            return;
+        }
+        askClose();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void hideSystemBars() {
+        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus && proto != null) hideSystemBars();
+    }
+
+    @Override
+    protected void onDestroy() {
+        finishing = true;
+        Proto p = proto;
+        proto = null;
+        if (p != null) new Thread(p::close).start();
+        sender.shutdown();
+        if (audioOut != null) audioOut.close();
+        super.onDestroy();
+    }
+}

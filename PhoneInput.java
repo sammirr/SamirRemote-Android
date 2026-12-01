@@ -226,22 +226,19 @@ final class PhoneInput implements PhoneHost.Input {
                         } else {
                             // sürətli toxunuş — tam, etibarlı TƏK jest (yarış yoxdur)
                             long dur = held >= 400 ? Math.min(held, 3000) : Math.max(80, held);
-                            Path p = new Path();
-                            p.moveTo(startX, startY);
-                            gesture(p, dur);
+                            tapAt(startX, startY, dur);
                         }
                     } else {
                         long dur = SystemClock.uptimeMillis() - downTime;
                         Path p = oldPath;
                         if (!moved) {
-                            p = new Path();
-                            p.moveTo(startX, startY);
                             dur = dur >= 450 ? Math.min(dur, 3000) : 80;
+                            tapAt(startX, startY, dur);
                         } else {
                             p.lineTo(x, y);
                             dur = Math.max(120, Math.min(dur, 3000));
+                            gesture(p, dur);
                         }
-                        gesture(p, dur);
                         oldPath = null;
                     }
                     break;
@@ -299,6 +296,70 @@ final class PhoneInput implements PhoneHost.Input {
 
     private static float clamp(float v, float a, float b) {
         return Math.max(a, Math.min(b, v));
+    }
+
+    // ------------------------------------------------------------ qorunan sistem pəncərələri
+    /** Bu paketlərdə düymələr "həssas"dır (quraşdırma, icazə, Play Protect) — toxunuş əvəzinə birbaşa basılır. */
+    private static final String[] SECURE_PKGS = {
+            "packageinstaller", "permissioncontroller", "com.android.settings", "com.samsung.android.settings",
+            "com.android.vending", "com.google.android.gms", "com.samsung.android.sm",
+            "com.samsung.android.lool", "com.android.intentresolver"};
+
+    private static boolean securePkg(CharSequence pkg) {
+        if (pkg == null) return false;
+        String p = pkg.toString();
+        for (String s : SECURE_PKGS) if (p.contains(s)) return true;
+        return false;
+    }
+
+    /** Qısa toxunuş: qorunan pəncərədə düyməni birbaşa bas (ACTION_CLICK), alınmasa adi toxunuş. */
+    private void tapAt(float x, float y, long dur) {
+        if (dur < 400 && nodeClick(x, y)) return;
+        Path p = new Path();
+        p.moveTo(x, y);
+        gesture(p, dur);
+    }
+
+    private boolean nodeClick(float x, float y) {
+        RemoteInputService s = svc();
+        if (s == null) return false;
+        try {
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = s.getWindows();
+            android.view.accessibility.AccessibilityWindowInfo top = null;
+            android.graphics.Rect r = new android.graphics.Rect();
+            for (android.view.accessibility.AccessibilityWindowInfo w : ws) {   // yuxarıdan aşağı sıralanıb
+                w.getBoundsInScreen(r);
+                if (!r.contains((int) x, (int) y)) continue;
+                if (top == null || w.getLayer() > top.getLayer()) top = w;
+            }
+            if (top == null) return false;
+            AccessibilityNodeInfo root = top.getRoot();
+            if (root == null || !securePkg(root.getPackageName())) return false;
+            AccessibilityNodeInfo hit = deepest(root, (int) x, (int) y, r);
+            AccessibilityNodeInfo n = hit;
+            while (n != null && !n.isClickable()) n = n.getParent();     // ən yaxın basıla bilən valideyn
+            if (n == null || !n.isEnabled()) return false;
+            return n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Nöqtəni ehtiva edən ən dərin görünən node. */
+    private static AccessibilityNodeInfo deepest(AccessibilityNodeInfo n, int x, int y, android.graphics.Rect r) {
+        AccessibilityNodeInfo best = n;
+        for (int depth = 0; depth < 64; depth++) {
+            AccessibilityNodeInfo next = null;
+            for (int i = best.getChildCount() - 1; i >= 0; i--) {         // üstdəki uşaq sonda olur
+                AccessibilityNodeInfo c = best.getChild(i);
+                if (c == null || !c.isVisibleToUser()) continue;
+                c.getBoundsInScreen(r);
+                if (r.contains(x, y)) { next = c; break; }
+            }
+            if (next == null) break;
+            best = next;
+        }
+        return best;
     }
 
     private void gesture(Path p, long dur) {

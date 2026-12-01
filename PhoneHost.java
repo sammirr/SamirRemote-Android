@@ -307,7 +307,7 @@ public final class PhoneHost {
         Chan ch = null;
         try {
             // --- opportunistic TLS: ilk baytı yoxla (0x16 => TLS ClientHello) ---
-            sock.setSoTimeout(600);
+            sock.setSoTimeout(3000);                               // relay gecikməsində TLS salamı gec gələ bilər
             java.io.InputStream raw = sock.getInputStream();
             int b0;
             try { b0 = raw.read(); } catch (java.net.SocketTimeoutException te) { b0 = -2; }

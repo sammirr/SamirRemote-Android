@@ -509,7 +509,16 @@ public class MainActivity extends Activity {
         android.media.projection.MediaProjectionManager mpm =
                 (android.media.projection.MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE);
         toast(L.t("Açılan pəncərədə \"Bütün ekran\" seç və \"Başla\" bas", "In the window, choose \"Entire screen\" and tap \"Start\""));
-        startActivityForResult(mpm.createScreenCaptureIntent(), REQ_PROJECTION);
+        Intent capture;
+        if (android.os.Build.VERSION.SDK_INT >= 34) {
+            // Android 14+: "Bir tətbiq" variantını bağla — yalnız BÜTÜN EKRAN. Yoxsa bildiriş paneli,
+            // sürətli ayarlar və başqa tətbiqlər kompüterdə görünmür (vivo/Samsung-da standart "bir tətbiq"dir).
+            capture = mpm.createScreenCaptureIntent(
+                    android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay());
+        } else {
+            capture = mpm.createScreenCaptureIntent();
+        }
+        startActivityForResult(capture, REQ_PROJECTION);
     }
 
     @Override

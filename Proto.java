@@ -150,13 +150,16 @@ public final class Proto {
         s.connect(new InetSocketAddress(host, port), timeoutMs);
         s.setTcpNoDelay(true);
         if (useTls) {
-            try {
-                s = Tls.wrapClient(s, host, port);          // handshake + barmaq izi pin
-            } catch (Exception tlsEx) {
-                try { s.close(); } catch (Exception ignore) {}
-                s = new Socket();                            // düz mətnə qayıt (köhnə/şifrəsiz host)
-                s.connect(new InetSocketAddress(host, port), timeoutMs);
-                s.setTcpNoDelay(true);
+            for (int attempt = 0; attempt < 2; attempt++) {  // iki dəfə TLS — keçici xəta şifrəsizə salmasın
+                try {
+                    s = Tls.wrapClient(s, host, port);      // handshake + barmaq izi pin
+                    break;
+                } catch (Exception tlsEx) {
+                    try { s.close(); } catch (Exception ignore) {}
+                    s = new Socket();                        // yenidən (sonda: düz mətn — köhnə/şifrəsiz host)
+                    s.connect(new InetSocketAddress(host, port), timeoutMs);
+                    s.setTcpNoDelay(true);
+                }
             }
         }
         s.setSoTimeout(timeoutMs);
@@ -217,11 +220,11 @@ public final class Proto {
             s.connect(new InetSocketAddress(host, port), timeoutMs);
             s.setSoTimeout(timeoutMs);
             Proto p = new Proto(s);
+            p.send('P', null);                         // dərhal göndər: host TLS salamını gözləməsin
             Msg m = p.recv();
             if (m.kind != 'N') return new String[]{"offline", "other"};
             Map<String, Object> hello = Json.parseObj(m.data);
             if (Json.num(hello.get("v"), 1) < PROTO_VERSION) return new String[]{"offline", "old"};
-            p.send('P', null);
             m = p.recv();
             if (m.kind != 'p') return new String[]{"offline", "other"};
             Map<String, Object> inf = Json.parseObj(m.data);

@@ -323,8 +323,20 @@ public final class PhoneHost {
                             ? new Chan(sock, new java.io.SequenceInputStream(
                                   new java.io.ByteArrayInputStream(new byte[]{(byte) b0}), raw))
                             : new Chan(sock);
-                    tmp.sendJson('X', Json.obj("code", "tls_required",
-                            "msg", "Bu telefon yalnız şifrəli (TLS) qoşulma qəbul edir. Proqramını yenilə."));
+                    // Şifrəsiz status yoxlamasına (P) cavab ver ki, cihaz siyahıda "oflayn" görünməsin;
+                    // qoşulmanın özünü isə rədd et.
+                    byte[] n0 = new byte[32];
+                    rnd.nextBytes(n0);
+                    tmp.sendJson('N', Json.obj("v", PROTO_VERSION, "nonce", Proto.hex(n0), "salt", "",
+                            "need_pw", false, "ask", false, "name", name, "phone", true, "tls_required", true));
+                    sock.setSoTimeout(10_000);
+                    tmp.recv();
+                    if (tmp.kindRead == 'P') {
+                        tmp.sendJson('p', probeInfo());
+                    } else {
+                        tmp.sendJson('X', Json.obj("code", "tls_required",
+                                "msg", "Bu telefon yalnız şifrəli (TLS) qoşulma qəbul edir. Proqramını yenilə."));
+                    }
                 } catch (Exception ignore) {}
                 return;
             } else if (b0 >= 0) {

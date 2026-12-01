@@ -47,7 +47,8 @@ public class MainActivity extends Activity {
         // başlıq
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, "SamirBeam", 26, Ui.TEXT, true);
+        TextView title = Ui.text(this, "", 26, Ui.TEXT, true);
+        title.setText(Ui.brand());
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         TextView lang = Ui.text(this, "  " + (L.isEn() ? "AZ" : "EN") + "  ", 15, Ui.MUTED, true);
         lang.setOnClickListener(v -> { L.setEn(this, !L.isEn()); recreate(); });
@@ -69,7 +70,7 @@ public class MainActivity extends Activity {
         // ---- BU TELEFON (AnyDesk kimi: ünvan + icazə)
         LinearLayout me = new LinearLayout(this);
         me.setOrientation(LinearLayout.VERTICAL);
-        me.setBackground(Ui.round(this, Ui.PANEL, 12));
+        me.setBackground(Ui.card(this, Ui.PANEL, 18, Ui.ACCENT_LINE));
         me.setPadding(p, p, p, p);
         wizardBtn = Ui.button(this, L.t("🧭 Quraşdırma sihirbazı", "🧭 Setup wizard"), Ui.ACCENT);
         wizardBtn.setOnClickListener(v -> startActivity(new Intent(this, SetupActivity.class)));
@@ -165,7 +166,7 @@ public class MainActivity extends Activity {
         // qoşulma paneli
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Ui.round(this, Ui.PANEL, 12));
+        panel.setBackground(Ui.card(this, Ui.PANEL, 18, Ui.BORDER));
         panel.setPadding(p, p, p, p);
         panel.addView(Ui.text(this, L.t("BAŞQA CİHAZA QOŞUL (kompüter və ya telefon)",
                 "CONNECT TO ANOTHER DEVICE (computer or phone)"), 13, Ui.MUTED, true));
@@ -607,7 +608,7 @@ public class MainActivity extends Activity {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackground(Ui.round(this, Ui.CARD, 12));
+            card.setBackground(Ui.card(this, Ui.CARD, 14, Ui.BORDER));
             int p = Ui.dp(this, 14);
             card.setPadding(p, p, p, p);
             TextView dot = Ui.text(this, "●", 22, Ui.GRAY, false);
@@ -811,12 +812,12 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(Ui.round(this, Ui.CARD, 14));
+        card.setBackground(Ui.card(this, Ui.CARD, 14, Ui.BORDER));
         int p = Ui.dp(this, 10);
         card.setPadding(p, p, p, p);
         TextView ic = Ui.text(this, emoji, 15, Ui.TEXT, false);
         ic.setGravity(Gravity.CENTER);
-        ic.setBackground(Ui.round(this, Ui.TILEICON, 18));
+        ic.setBackground(Ui.card(this, Ui.TILEICON, 18, Ui.ACCENT_LINE));
         int d = Ui.dp(this, 36);
         LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(d, d);
         il.rightMargin = Ui.dp(this, 10);

@@ -163,6 +163,11 @@ public final class Proto {
         Proto p = new Proto(s);
         try {
             Msg m = p.recv();
+            if (m.kind == 'X') {                       // dərhal rədd (məs. yalnız TLS qəbul edir)
+                Map<String, Object> d = Json.parseObj(m.data);
+                throw new ConnectError(Json.text(d.get("code"), "error"),
+                        Json.text(d.get("msg"), "Qoşulma rədd edildi."));
+            }
             if (m.kind != 'N') throw new ConnectError("proto", "Bu SamirBeam serveri deyil.");
             Map<String, Object> hello;
             try {

@@ -37,6 +37,9 @@ final class PhoneInput implements PhoneHost.Input {
 
     // sol düymə (canlı barmaq — Android 8+)
     private boolean leftDown, moved, liveStarted;
+    // ekranın yuxarı/aşağı kənarından sürüşdürmə (bildiriş paneli, ana ekran) — sistem jestləri
+    private int edge;                       // 0 = yox, 1 = yuxarı kənar, 2 = aşağı kənar
+    private long shadeOpenedAt;             // bildiriş paneli bu vaxt açılıb (ikinci sürüşdürmə = sürətli ayarlar)
     private long downTime;
     private float startX, startY, lastX, lastY;
     private float hoverX = -1, hoverY = -1;
@@ -163,7 +166,12 @@ final class PhoneInput implements PhoneHost.Input {
                     downTime = SystemClock.uptimeMillis();
                     startX = lastX = x;
                     startY = lastY = y;
-                    if (live()) {
+                    edge = y <= Math.max(s.y * 0.04f, 48) ? 1 : (y >= s.y - Math.max(s.y * 0.03f, 40) ? 2 : 0);
+                    if (edge != 0) {
+                        // Sistem kənar jestləri əlçatımlılıq toxunuşu ilə etibarlı açılmır (xüsusən Samsung) —
+                        // barmağı buraxanda istiqamətə görə sistem əmri veririk.
+                        h.removeCallbacks(beginLive);
+                    } else if (live()) {
                         h.removeCallbacks(beginLive);
                         h.postDelayed(beginLive, LIVE_DELAY_MS);   // qısa toxunuşsa heç başlamayacaq
                     } else {
@@ -174,6 +182,7 @@ final class PhoneInput implements PhoneHost.Input {
                 case "move":
                     if (!leftDown) break;
                     if (Math.hypot(x - startX, y - startY) > 12) moved = true;
+                    if (edge != 0) { lastX = x; lastY = y; break; }
                     if (live()) {
                         if (!liveStarted) {
                             if (!moved) { lastX = x; lastY = y; break; }   // hələ həqiqi hərəkət yoxdur
@@ -213,6 +222,13 @@ final class PhoneInput implements PhoneHost.Input {
                     }
                     if (!leftDown) break;
                     leftDown = false;
+                    if (edge != 0) {
+                        int e = edge;
+                        edge = 0;
+                        if (edgeSwipe(e, x, y, s)) break;
+                        tapAt(startX, startY, Math.max(80, Math.min(SystemClock.uptimeMillis() - downTime, 3000)));
+                        break;
+                    }
                     if (live()) {
                         h.removeCallbacks(beginLive);
                         long held = SystemClock.uptimeMillis() - downTime;
@@ -296,6 +312,27 @@ final class PhoneInput implements PhoneHost.Input {
 
     private static float clamp(float v, float a, float b) {
         return Math.max(a, Math.min(b, v));
+    }
+
+    /** Kənardan sürüşdürmə: yuxarıdan aşağı = bildirişlər (uzun/ikinci dəfə = sürətli ayarlar),
+     *  aşağıdan yuxarı = ana ekran (yuxarıda saxlasan = son tətbiqlər). true = jest kimi icra olundu. */
+    private boolean edgeSwipe(int e, float x, float y, Point s) {
+        float need = s.y * 0.06f;
+        long now = SystemClock.uptimeMillis();
+        if (e == 1 && y - startY > need) {
+            boolean quick = (y - startY) > s.y * 0.45f || now - shadeOpenedAt < 20_000;
+            global(quick ? AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
+                         : AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
+            shadeOpenedAt = quick ? 0 : now;
+            return true;
+        }
+        if (e == 2 && startY - y > need) {
+            boolean held = now - downTime > 900;
+            global(held ? AccessibilityService.GLOBAL_ACTION_RECENTS : AccessibilityService.GLOBAL_ACTION_HOME);
+            shadeOpenedAt = 0;
+            return true;
+        }
+        return false;
     }
 
     // ------------------------------------------------------------ qorunan sistem pəncərələri

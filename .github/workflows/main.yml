@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+env:
+  KS: ${{ secrets.SIGNING_KEY_BASE64 }}
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -22,59 +25,78 @@ jobs:
         with:
           gradle-version: "8.7"
 
-      - name: Layihə qovluğunu tap
+      - name: Layihəni tap
         id: proj
         run: |
-          DIR=$(dirname "$(find . -maxdepth 3 \( -name settings.gradle -o -name settings.gradle.kts \) -not -path './.git/*' | head -1)")
-          if [ -z "$DIR" ] || [ "$DIR" = "." ] && [ ! -f settings.gradle ] && [ ! -f settings.gradle.kts ]; then
-            echo "settings.gradle tapılmadı"; exit 1
+          echo "== Repodakı gradle faylları =="
+          find . -not -path './.git/*' \( -name '*.gradle' -o -name '*.gradle.kts' -o -name gradlew \) | sort
+          APPFILE=$(grep -rlE "com\.android\.application" --include='build.gradle' --include='build.gradle.kts' . | grep -v '/.git/' | head -1)
+          if [ -z "$APPFILE" ]; then
+            echo "::error::Repoda Android tətbiq layihəsi (com.android.application) tapılmadı. Yuxarıdakı siyahını göndər."
+            exit 1
           fi
-          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
-          echo "Layihə: $DIR"
+          APPDIR=$(dirname "$APPFILE")
+          ROOT="$APPDIR"
+          D="$APPDIR"
+          while [ "$D" != "." ] && [ "$D" != "/" ]; do
+            if [ -f "$D/settings.gradle" ] || [ -f "$D/settings.gradle.kts" ]; then ROOT="$D"; break; fi
+            D=$(dirname "$D")
+          done
+          if [ "$D" = "." ] && { [ -f settings.gradle ] || [ -f settings.gradle.kts ]; }; then ROOT="."; fi
+          if [ ! -f "$ROOT/settings.gradle" ] && [ ! -f "$ROOT/settings.gradle.kts" ]; then
+            echo "settings.gradle yoxdur — yaradılır: $ROOT"
+            printf 'pluginManagement {\n  repositories { google(); mavenCentral(); gradlePluginPortal() }\n}\nrootProject.name = "SamirBeam"\n' > "$ROOT/settings.gradle"
+          fi
+          echo "Tətbiq faylı: $APPFILE"
+          echo "Layihə kökü: $ROOT"
+          echo "root=$ROOT" >> "$GITHUB_OUTPUT"
+          echo "appfile=$APPFILE" >> "$GITHUB_OUTPUT"
 
       - name: Açar (secret varsa)
-        if: ${{ env.KS != '' }}
-        env:
-          KS: ${{ secrets.SIGNING_KEY_BASE64 }}
+        if: env.KS != ''
         run: echo "$KS" | base64 -d > "$RUNNER_TEMP/samir.jks"
 
       - name: APK yığ
-        working-directory: ${{ steps.proj.outputs.dir }}
+        working-directory: ${{ steps.proj.outputs.root }}
         run: |
           if [ -f ./gradlew ]; then chmod +x ./gradlew; G=./gradlew; else G=gradle; fi
           $G assembleRelease --no-daemon --stacktrace || $G assembleDebug --no-daemon --stacktrace
 
       - name: APK-nı götür və imzanı yoxla
-        working-directory: ${{ steps.proj.outputs.dir }}
         env:
           KS_PASS: ${{ secrets.SIGNING_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.SIGNING_KEY_PASSWORD }}
         run: |
           BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
-          APK=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | grep -v unsigned | head -1)
-          [ -z "$APK" ] && APK=$(ls app/build/outputs/apk/release/*.apk 2>/dev/null | head -1)
-          [ -z "$APK" ] && APK=$(ls app/build/outputs/apk/debug/*.apk | head -1)
-          echo "Yığılan: $APK"
+          echo "== Yaranan APK-lar =="
+          find . -path '*/build/outputs/apk/*' -name '*.apk' | tee /tmp/apks.txt
+          APK=$(grep '/release/' /tmp/apks.txt | grep -v unsigned | head -1)
+          [ -z "$APK" ] && APK=$(grep '/release/' /tmp/apks.txt | head -1)
+          [ -z "$APK" ] && APK=$(head -1 /tmp/apks.txt)
+          [ -z "$APK" ] && { echo "::error::APK yaranmadı"; exit 1; }
+          echo "Seçilən: $APK"
           if [ -f "$RUNNER_TEMP/samir.jks" ]; then
-            "$BT/zipalign" -f -p 4 "$APK" aligned.apk
+            "$BT/zipalign" -f -p 4 "$APK" /tmp/aligned.apk
             "$BT/apksigner" sign --ks "$RUNNER_TEMP/samir.jks" --ks-pass env:KS_PASS \
-              --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASS --out SamirBeam.apk aligned.apk
+              --ks-key-alias "$KEY_ALIAS" --key-pass env:KEY_PASS --out /tmp/SamirBeam.apk /tmp/aligned.apk
           else
-            cp "$APK" SamirBeam.apk
+            cp "$APK" /tmp/SamirBeam.apk
           fi
-          VER=$(grep -oE 'versionName[ =]*"[^"]+"' app/build.gradle* | head -1 | grep -oE '"[^"]+"' | tr -d '"')
-          mkdir -p "$GITHUB_WORKSPACE/out"
-          cp SamirBeam.apk "$GITHUB_WORKSPACE/out/SamirBeam-${VER:-new}.apk"
-          CERT=$("$BT/apksigner" verify --print-certs SamirBeam.apk)
+          VER=$(grep -oE 'versionName[ =(]*"[^"]+"' "${{ steps.proj.outputs.appfile }}" | head -1 | grep -oE '"[^"]+"' | tr -d '"')
+          mkdir -p out
+          cp /tmp/SamirBeam.apk "out/SamirBeam-${VER:-new}.apk"
+          CERT=$("$BT/apksigner" verify --print-certs /tmp/SamirBeam.apk || true)
           echo "$CERT"
           if ! echo "$CERT" | grep -q "Samir Remote"; then
-            echo "::error::APK 'Samir Remote' açarı ilə imzalanmayıb — telefonda 5.1-in üstünə QURULMAZ. İmza ayarını yoxla."
+            echo "::error::APK 'Samir Remote' açarı ilə imzalanmayıb — telefonda 5.1-in üstünə QURULMAZ. Bu səhifənin ekran şəklini göndər."
             exit 1
           fi
 
       - name: Yüklə
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: SamirBeam-APK
           path: out/*.apk
+          if-no-files-found: ignore

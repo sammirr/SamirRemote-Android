@@ -349,7 +349,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     public PhoneHost.VideoSource createVideoSource() {
         if (projection == null || !HostPrefs.h264Enabled(this) || Build.VERSION.SDK_INT < 21) return null;
         try {
-            return new VideoEncoder(this, projection);
+            return new VideoEncoder(this, projection, capture);
         } catch (Throwable t) {
             return null;
         }

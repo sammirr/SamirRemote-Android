@@ -805,81 +805,148 @@ public final class PhoneHost {
         }
 
         void streamVideo() {
-            long lastStats = 0, statStart = System.currentTimeMillis();
-            int startedW = 0, startedH = 0, startedFps = 0;
+            long statsAt = System.currentTimeMillis();
+            long statsFrom = statsAt;
+            int lw = 0, lh = 0, lfps = 0, lbr = 0;
             boolean started = false;
+            long lastOut = System.currentTimeMillis();
+            long lastKeyReq = 0;
+            int restarts = 0;
+            long restartWindow = System.currentTimeMillis();
             try {
                 while (alive) {
                     long now = System.currentTimeMillis();
-                    if (now - lastStats >= 1000) {
-                        double sec = Math.max(0.001, (now - statStart) / 1000.0);
-                        double fps = frames / sec, kbps = bytes / 1024.0 / sec;
+
+                    // --- hər saniyə statistika (PC bunu canlılıq siqnalı kimi də istifadə edir) ---
+                    if (now - statsAt >= 1000) {
+                        double secs = Math.max(0.25, (now - statsFrom) / 1000.0);
+                        double fpsNow = frames / secs;
+                        double kb = bytes / 1024.0 / secs;
                         frames = 0;
                         bytes = 0;
-                        statStart = now;
-                        lastStats = now;
-                        Map<String, Object> st = Json.obj("rtt", rttMs >= 0 ? (Object) rttMs : null,
-                                "fps", Math.round(fps * 10) / 10.0, "kbps", (long) kbps,
-                                "lvl", null, "lvls", 5, "cap", 0, "enc", 1, "codec", "h264");
+                        statsAt = now;
+                        statsFrom = now;
+                        java.util.Map st = Json.obj(
+                                "rtt", rttMs >= 0 ? (Object) Long.valueOf(rttMs) : null,
+                                "fps", Math.round(fpsNow * 10) / 10.0,
+                                "kbps", (long) kb,
+                                "lvl", null,
+                                "lvls", 5,
+                                "cap", 0,
+                                "enc", 1,
+                                "codec", "h264");
                         try {
-                            st.putAll(cb.deviceInfo());
+                            st.putAll(PhoneHost.this.cb.deviceInfo());
                         } catch (Exception ignored) {
                         }
                         ch.sendJson('S', st);
                     }
-                    int[] sz = screen.size();
+
+                    int[] sz = PhoneHost.this.screen.size();
                     if (sz == null) {
                         Thread.sleep(50);
                         continue;
                     }
-                    Object[] pr = effectivePreset();
-                    int fpsCap = (Integer) pr[3];
-                    int[] t = targetSize(sz[0], sz[1], (Integer) pr[1]);
-                    int tw = t[0] & ~1, th = t[1] & ~1;   // cüt ölçü (kodek tələbi)
-                    if (tw < 2 || th < 2) { Thread.sleep(50); continue; }
-                    // ilk dəfə və ya ölçü/fps dəyişsə — kodlayıcını (yenidən) başlat
-                    if (!started || tw != startedW || th != startedH || fpsCap != startedFps) {
+                    Object[] p = effectivePreset();
+                    int fps = (Integer) p[3];
+                    int[] t = targetSize(sz[0], sz[1], (Integer) p[1]);
+                    int w = t[0] & ~1, h = t[1] & ~1;
+                    if (w < 2 || h < 2) {
+                        Thread.sleep(50);
+                        continue;
+                    }
+
+                    // --- kodlayıcı ölübmü? (5.1-də bu yoxlama yox idi) ---
+                    boolean dead = started && (vsrc instanceof VideoEncoder) && !((VideoEncoder) vsrc).alive();
+
+                    if (!started || dead || w != lw || h != lh || fps != lfps) {
+                        if (dead) {
+                            if (now - restartWindow > 60000) {
+                                restartWindow = now;
+                                restarts = 0;
+                            }
+                            restarts++;
+                            PhoneHost.this.cb.log("Video kodlayıcı xəta verdi — yenidən başladılır (" + restarts + ")");
+                            if (restarts > 6) {               // dəqiqədə 6 dəfədən çox — bu cihazda H.264 işləmir
+                                ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1], "codec_fail", true));
+                                return;
+                            }
+                            Thread.sleep(150);
+                        }
                         vsrc.stop();
-                        if (!vsrc.start(tw, th, fpsCap, vbitrate((String) pr[0], tw, th, fpsCap))) {
-                            // H.264 alınmadı — bu sessiya üçün dayan (client JPEG-ə keçə bilər)
+                        int br = vbitrate((String) p[0], w, h, fps);
+                        if (!vsrc.start(w, h, fps, br)) {
+                            // PC bunu görüb JPEG rejiminə keçir və yenidən qoşulur
                             ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1], "codec_fail", true));
                             return;
                         }
+                        lw = w;
+                        lh = h;
+                        lfps = fps;
+                        lbr = br;
                         started = true;
-                        startedW = tw;
-                        startedH = th;
-                        startedFps = fpsCap;
                         force = false;
-                    } else if (force) {
-                        vsrc.requestKeyframe();
-                        force = false;
-                    }
-                    synchronized (flow) {                 // yolda 2 kadrdan çox olmasın
-                        if (inflight >= 2) {
-                            if (now - lastAckAt > 4000) inflight = 0;
-                            else { flow.wait(40); continue; }
+                        lastOut = now;
+                        lastKeyReq = now;
+                    } else {
+                        int br = vbitrate((String) p[0], w, h, fps);
+                        if (br != lbr && vsrc instanceof VideoEncoder) {
+                            ((VideoEncoder) vsrc).setBitrate(br);   // keyfiyyət dəyişdi — söndürmədən
+                            lbr = br;
+                        }
+                        if (force) {
+                            vsrc.requestKeyframe();
+                            force = false;
+                            lastKeyReq = now;
+                        } else if (now - lastOut > 2000 && now - lastKeyReq > 2000) {
+                            vsrc.requestKeyframe();                  // uzun müddət çıxış yoxdur — açar kadr istə
+                            lastKeyReq = now;
                         }
                     }
+
+                    // --- axın nəzarəti: yolda ən çox 2 kadr; 4 san təsdiq yoxdursa sıfırla ---
+                    synchronized (flow) {
+                        if (inflight >= 2) {
+                            if (now - lastAckAt > 4000) {
+                                inflight = 0;
+                            } else {
+                                flow.wait(40);
+                                continue;
+                            }
+                        }
+                    }
+
                     boolean[] key = new boolean[1];
+                    long t0 = System.currentTimeMillis();
                     byte[] au = vsrc.poll(key, 200);
-                    if (au == null || au.length == 0) continue;
-                    int[] es = vsrc.size();
-                    int ew = es != null ? es[0] : tw, eh = es != null ? es[1] : th;
-                    ByteBuffer b = ByteBuffer.allocate(9 + au.length);
+                    if (au == null || au.length == 0) {
+                        if (System.currentTimeMillis() - t0 < 5) Thread.sleep(10);   // boş fırlanma olmasın
+                        continue;
+                    }
+                    lastOut = System.currentTimeMillis();
+                    int[] vs = vsrc.size();
+                    int fw = vs != null ? vs[0] : w;
+                    int fh = vs != null ? vs[1] : h;
+                    java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(au.length + 9);
                     seq++;
-                    b.putInt(seq).put((byte) (key[0] ? 1 : 0)).putShort((short) ew).putShort((short) eh).put(au);
+                    bb.putInt(seq).put((byte) (key[0] ? 1 : 0)).putShort((short) fw).putShort((short) fh).put(au);
                     synchronized (flow) {
                         inflight++;
                         if (inflight == 1) lastAckAt = System.currentTimeMillis();
                         sentTimes.add(new long[]{seq, System.currentTimeMillis()});
                         if (sentTimes.size() > 20) sentTimes.remove(0);
                     }
-                    ch.send('M', b.array());
+                    ch.send('M', bb.array());
                     frames++;
                     bytes += au.length;
                 }
             } catch (Exception e) {
                 close();
+            } finally {
+                try {
+                    vsrc.stop();          // sessiya bitəndə VirtualDisplay mütləq ScreenCapture-a qayıtsın
+                } catch (Exception ignored) {
+                }
             }
         }
 

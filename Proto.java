@@ -204,7 +204,7 @@ public final class Proto {
             }
             if (m.kind != 'H') throw new ConnectError("proto", "Gözlənilməz cavab.");
             p.info = Json.parseObj(m.data);
-            s.setSoTimeout(0);
+            s.setSoTimeout(12_000);   // 5.2: bağlantı səssizcə ölərsə 12 san-yə bil və yenidən qoşul (PC hər saniyə "S" göndərir)
             p.alive = true;
             return p;
         } catch (Exception ex) {

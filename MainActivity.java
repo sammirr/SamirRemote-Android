@@ -35,7 +35,6 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         L.load(this);
         pendingAutoStart = getIntent() != null && getIntent().getBooleanExtra("autostart", false);
-        pendingResume = getIntent() != null && getIntent().getBooleanExtra(HostService.EXTRA_RESUME, false);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
         scroll.setFillViewport(true);
@@ -224,10 +223,6 @@ public class MainActivity extends Activity {
         refresh();
         ui.post(hostTicker);
         ui.postDelayed(this::pushClipboardToController, 400);
-        if (pendingResume) {                     // 5.4: kiliddən sonra — paylaşımı bərpa et (yalnız "Başla" lazımdır)
-            pendingResume = false;
-            if (HostService.running && HostService.paused) ui.postDelayed(this::askProjection, 300);
-        }
         if (pendingAutoStart) {                  // boot bildirişindən açılıb → paylaşımı başlat
             pendingAutoStart = false;
             if (!HostService.running) ui.postDelayed(this::toggleSharing, 300);
@@ -393,7 +388,6 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null && intent.getBooleanExtra("autostart", false)) pendingAutoStart = true;
-        if (intent != null && intent.getBooleanExtra(HostService.EXTRA_RESUME, false)) pendingResume = true;
     }
 
     @Override
@@ -412,7 +406,6 @@ public class MainActivity extends Activity {
     private boolean wizardShown;
     private boolean updateChecked;
     private boolean pendingAutoStart;
-    private boolean pendingResume;
     private TextView myAddr, myAddrNote, shareState, accState;
     private android.widget.Button shareBtn, accBtn;
     private boolean startAfterNotifPermission;

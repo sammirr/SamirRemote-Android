@@ -138,11 +138,6 @@ final class PhoneInput implements PhoneHost.Input {
         }
     }
 
-    /** 5.4: idarə edilərkən ekran sönməsin — Android 15+ kilid ekran paylaşımını dayandırır. */
-    void keepAwake() {
-        h.post(this::acquireKeepOn);
-    }
-
     private void releaseKeepOn() {
         try {
             if (keepOn != null && keepOn.isHeld()) keepOn.release();

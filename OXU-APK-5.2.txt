@@ -1,0 +1,57 @@
+SAMIRBEAM APK 5.2 — "EKRAN DONUR, 0 kadr/san 0 KB/s" DÜZƏLİŞİ
+==============================================================
+
+Bu, tam layihə deyil — GitHub-dakı layihənin (az/samir/remote qovluğu) içində
+4 faylı dəyişirsən. Workflow (.yml) dəyişmir.
+
+Fayllar adətən burdadır:  app/src/main/java/az/samir/remote/
+
+1) VideoEncoder.java   →  köhnəsini SİL, bunu qoy (tam fayl).
+2) ScreenCapture.java  →  köhnəsini SİL, bunu qoy (tam fayl).
+
+3) PhoneHost.java  →  içində  "void streamVideo() {"  sətrini tap (Session sinfinin içindədir).
+   Həmin metodu başdan sona (bağlanan "}" daxil) SİL və yerinə
+   PhoneHost_streamVideo_YENI.txt faylının içindəkini yapışdır.
+   (Metodun sonu: açılan "{" ilə bağlanan "}" cütü. GitHub redaktorunda "{"-in yanındakı
+    ox ilə metodu yığıb-açmaq olar — bütün metodu belə seçmək asandır.)
+
+4) HostService.java  →  createVideoSource() metodunda bu sətri tap:
+        return new VideoEncoder(this, projection);
+   belə et:
+        return new VideoEncoder(this, projection, capture);
+
+5) Proto.java  →  connect(...) metodunun SONUNDA, "return" sətrindən az əvvəl:
+        ....setSoTimeout(0);
+        ....alive = true;
+        return ...;
+   Oradakı  setSoTimeout(0)  →  setSoTimeout(12000)  et.
+   (Yalnız BU birini — "alive = true"-dan dərhal əvvəlkini. connect-də başqa
+    setSoTimeout(0) da ola bilər, ona toxunma.)
+   Nə edir: telefon PC-yə baxanda bağlantı səssizcə ölərsə 12 san-yə görür
+   və özü yenidən qoşulur (əvvəl əbədi donurdu).
+
+6) app/build.gradle (və ya build.gradle.kts):
+        versionCode 51  →  52
+        versionName "5.1" → "5.2"
+
+Commit et → Actions → APK hazır olanda telefona qur (5.1-in üstünə, silmədən).
+
+NƏ DÜZƏLDİ
+----------
+ • Kodlayıcı ölürdü və bir daha başlamırdı: Samsung video kodlayıcını başqa tətbiqə
+   (kamera, YouTube, Reels) verəndə və ya ekran fırlananda MediaCodec xəta verir.
+   5.1-də bundan sonra axın əbədi "0 kadr/san" qalırdı və prosessor boş fırlanırdı.
+   5.2: avtomatik yenidən başladır (dəqiqədə 6 dəfədən çox olarsa JPEG-ə keçir).
+ • Android 14+ (One UI 6, 7): eyni ekran icazəsi ilə İKİNCİ virtual ekran yaratmaq
+   qadağandır. 5.1 məhz bunu edirdi → H.264 heç işləmirdi, həmişə zəif JPEG-ə düşürdü.
+   5.2: H.264 eyni virtual ekranı "borc" götürür → Android 14/15/16-da da H.264 işləyir.
+ • Ekran dəyişməyəndə son kadrlar kodlayıcıda ilişib qalırdı (görüntü "donmuş"
+   görünürdü). 5.2: ekran dayananda da son kadr 4 dəfə/san təkrarlanır.
+ • Keyfiyyət dəyişəndə kodlayıcı söndürülmədən bitreyt dəyişir.
+ • Telefon PC-yə baxanda (viewer) ölü bağlantı 12 san-yə aşkar edilib yenidən qoşulur.
+
+UYĞUNLUQ
+--------
+ • Protokol dəyişmədi (v3). APK 5.2 ↔ WIN 4.6/4.7, APK 5.1 ↔ WIN 4.7 — hamısı işləyir.
+ • WIN 4.7 köhnə APK 5.1-in ilişən kodlayıcısını da özü "dürtüb" bərpa edir,
+   amma tam həll 5.2-dədir.

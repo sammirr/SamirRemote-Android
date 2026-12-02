@@ -46,6 +46,8 @@ final class VideoEncoder implements PhoneHost.VideoSource {
     private int w, h;
     private volatile boolean running;
     private volatile boolean failed;
+    private final long[] crashes = new long[6];          // son xətaların vaxtı (avto rejim üçün)
+    private int crashIdx;
 
     VideoEncoder(Context ctx, MediaProjection mp) {
         this(ctx, mp, null);
@@ -96,6 +98,7 @@ final class VideoEncoder implements PhoneHost.VideoSource {
             return true;
         } catch (Exception e) {
             stop();
+            HostPrefs.markH264Broken(ctx);                // avto rejim: bu telefonda H.264 alınmır → JPEG
             return false;
         }
     }
@@ -135,6 +138,12 @@ final class VideoEncoder implements PhoneHost.VideoSource {
         } catch (Exception e) {
             failed = true;                                // 5.1: burada running=false olub əbədi qalırdı
             running = false;
+            long now = System.currentTimeMillis();
+            crashes[crashIdx++ % crashes.length] = now;
+            long oldest = crashes[crashIdx % crashes.length];
+            if (crashIdx >= crashes.length && now - oldest < 60_000) {
+                HostPrefs.markH264Broken(ctx);            // dəqiqədə 6 çöküş — bu telefonda H.264 etibarsızdır
+            }
             return null;
         }
     }

@@ -52,12 +52,43 @@ final class HostPrefs {
         return p(c).getBoolean("audio", true);
     }
 
+    // ------------------------------------------------------------ video rejimi (5.3)
+    // "auto" (standart) — H.264-ü özü sınayır; bu telefonda alınmasa JPEG-ə keçir və bunu 3 gün yadda saxlayır.
+    // "h264" — həmişə H.264 sına.  "jpeg" — həmişə JPEG.
+    static final String VIDEO_AUTO = "auto", VIDEO_H264 = "h264", VIDEO_JPEG = "jpeg";
+    private static final long BROKEN_TTL = 3L * 24 * 3600 * 1000;
+
+    static String videoMode(Context c) {
+        SharedPreferences s = p(c);
+        String m = s.getString("video_mode", null);
+        if (m == null) m = s.getBoolean("h264", false) ? VIDEO_H264 : VIDEO_AUTO;   // 5.2 ayarından keçid
+        return m;
+    }
+
+    static void setVideoMode(Context c, String mode) {
+        p(c).edit().putString("video_mode", mode).remove("h264_broken_at").apply();
+    }
+
+    /** Avto rejimdə: bu telefonda H.264 son 3 gündə alınmayıbmı? */
+    static boolean h264Broken(Context c) {
+        long t = p(c).getLong("h264_broken_at", 0);
+        return t > 0 && System.currentTimeMillis() - t < BROKEN_TTL;
+    }
+
+    static void markH264Broken(Context c) {
+        p(c).edit().putLong("h264_broken_at", System.currentTimeMillis()).apply();
+    }
+
+    /** Bu sessiyada H.264 istifadə olunsunmu? */
     static boolean h264Enabled(Context c) {
-        return p(c).getBoolean("h264", false);   // opt-in; standart JPEG
+        String m = videoMode(c);
+        if (VIDEO_JPEG.equals(m)) return false;
+        if (VIDEO_H264.equals(m)) return true;
+        return !h264Broken(c);                     // avto
     }
 
     static void setH264Enabled(Context c, boolean on) {
-        p(c).edit().putBoolean("h264", on).apply();
+        setVideoMode(c, on ? VIDEO_H264 : VIDEO_JPEG);
     }
 
     static boolean tlsRequired(Context c) {

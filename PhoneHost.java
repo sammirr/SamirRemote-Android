@@ -178,6 +178,20 @@ public final class PhoneHost {
         if (s != null) s.close();
     }
 
+    // ------------------------------------------------------------ kilid rejimi (5.4)
+    /** null deyilsə: ekran paylaşımı dayanıb (Android 15+ telefon kilidlənəndə dayandırır).
+     *  Server işləməyə davam edir, qoşulana səbəbi deyir — PC gözləyir və kilid açılanda özü qoşulur. */
+    private volatile String pausedMsg;
+
+    public void setPaused(String msg) {
+        pausedMsg = msg;
+        if (msg != null) kick();
+    }
+
+    public boolean isPaused() {
+        return pausedMsg != null;
+    }
+
     public String activeName() {
         Session s = session;
         return s != null ? s.client : null;
@@ -294,7 +308,8 @@ public final class PhoneHost {
 
     // ------------------------------------------------------------ qəbul
     private Map<String, Object> probeInfo() {
-        Map<String, Object> m = Json.obj("name", name, "busy", session != null, "phone", true);
+        Map<String, Object> m = Json.obj("name", name, "busy", session != null, "phone", true,
+                "paused", pausedMsg != null);
         try {
             m.putAll(cb.deviceInfo());
         } catch (Exception ignored) {
@@ -385,6 +400,11 @@ public final class PhoneHost {
                     return;
                 }
                 failures.remove(ip);
+            }
+            String pm = pausedMsg;
+            if (pm != null) {                                      // 5.4: telefon kilidlidir — səbəbi de
+                ch.sendJson('X', Json.obj("code", "phone_locked", "msg", pm));
+                return;
             }
             evictStale(ip);                                        // kiliddən sonra ölü sessiyanı təmizlə
             if (session != null) {

@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         L.load(this);
         pendingAutoStart = getIntent() != null && getIntent().getBooleanExtra("autostart", false);
+        pendingResume = getIntent() != null && getIntent().getBooleanExtra(HostService.EXTRA_RESUME, false);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
         scroll.setFillViewport(true);
@@ -112,10 +113,16 @@ public class MainActivity extends Activity {
         });
         h264Sub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
         h264Tile = tile("🎞", L.t("Video", "Video"), h264Sub, () -> {
-            boolean on = !HostPrefs.h264Enabled(this);
-            HostPrefs.setH264Enabled(this, on);
-            if (on) toast(L.t("H.264 açıldı — sınaq rejimi. İşləməzsə yenə söndür.",
-                    "H.264 enabled — experimental. Turn it off if it doesn't work."));
+            // Avto → H.264 → JPEG → Avto
+            String m = HostPrefs.videoMode(this);
+            String next = HostPrefs.VIDEO_AUTO.equals(m) ? HostPrefs.VIDEO_H264
+                    : HostPrefs.VIDEO_H264.equals(m) ? HostPrefs.VIDEO_JPEG : HostPrefs.VIDEO_AUTO;
+            HostPrefs.setVideoMode(this, next);
+            toast(HostPrefs.VIDEO_AUTO.equals(next)
+                    ? L.t("Avto: H.264 sınanır, alınmasa özü JPEG-ə keçir.", "Auto: tries H.264, falls back to JPEG.")
+                    : HostPrefs.VIDEO_H264.equals(next)
+                    ? L.t("Həmişə H.264.", "Always H.264.")
+                    : L.t("Həmişə JPEG.", "Always JPEG."));
             refreshHost();
         });
         tlsSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
@@ -217,6 +224,10 @@ public class MainActivity extends Activity {
         refresh();
         ui.post(hostTicker);
         ui.postDelayed(this::pushClipboardToController, 400);
+        if (pendingResume) {                     // 5.4: kiliddən sonra — paylaşımı bərpa et (yalnız "Başla" lazımdır)
+            pendingResume = false;
+            if (HostService.running && HostService.paused) ui.postDelayed(this::askProjection, 300);
+        }
         if (pendingAutoStart) {                  // boot bildirişindən açılıb → paylaşımı başlat
             pendingAutoStart = false;
             if (!HostService.running) ui.postDelayed(this::toggleSharing, 300);
@@ -382,6 +393,7 @@ public class MainActivity extends Activity {
         super.onNewIntent(intent);
         setIntent(intent);
         if (intent != null && intent.getBooleanExtra("autostart", false)) pendingAutoStart = true;
+        if (intent != null && intent.getBooleanExtra(HostService.EXTRA_RESUME, false)) pendingResume = true;
     }
 
     @Override
@@ -400,6 +412,7 @@ public class MainActivity extends Activity {
     private boolean wizardShown;
     private boolean updateChecked;
     private boolean pendingAutoStart;
+    private boolean pendingResume;
     private TextView myAddr, myAddrNote, shareState, accState;
     private android.widget.Button shareBtn, accBtn;
     private boolean startAfterNotifPermission;
@@ -449,7 +462,10 @@ public class MainActivity extends Activity {
         storageTile.setVisibility(HostPrefs.storageGranted(this) ? View.GONE : View.VISIBLE);
         soundTile.setVisibility(AudioCapture.supported() ? View.VISIBLE : View.GONE);
         soundSub.setText(HostPrefs.audioEnabled(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
-        h264Sub.setText(HostPrefs.h264Enabled(this) ? "H.264" : "JPEG");
+        String vm = HostPrefs.videoMode(this);
+        h264Sub.setText(HostPrefs.VIDEO_AUTO.equals(vm)
+                ? L.t("avto", "auto") + " · " + (HostPrefs.h264Enabled(this) ? "H.264" : "JPEG")
+                : HostPrefs.VIDEO_H264.equals(vm) ? "H.264" : "JPEG");
         tlsSub.setText(HostPrefs.tlsRequired(this) ? L.t("məcburi", "required") : L.t("avtomatik", "automatic"));
         autoSub.setText(HostPrefs.autoStart(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
         if (HostService.running) {

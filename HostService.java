@@ -4,7 +4,11 @@ import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.app.KeyguardManager;
 import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
+import android.os.PowerManager;
 import android.Manifest;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -44,9 +48,14 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     static volatile int pendingAskId = -1;
     static volatile HostService instance;
     static volatile boolean audioActive;
+    static volatile boolean paused;          // 5.4: telefon kilidləndi → paylaşım dayandı, server gözləyir
+    private static final int NOTIF_PAUSED = 4;
+    static final String EXTRA_RESUME = "resume_share";
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private ScreenCapture capture;
+    private final ScreenProxy screen = new ScreenProxy();
+    private BroadcastReceiver unlockReceiver;
     private PhoneInput input;
     private PhoneHost host;
     private AudioCapture audio;
@@ -91,7 +100,10 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     // ------------------------------------------------------------ başlat / dayandır
     @SuppressWarnings("deprecation")
     private void startSharing(Intent intent) {
-        if (running) return;
+        if (running) {
+            if (paused) resumeSharing(intent);           // 5.4: kiliddən sonra yeni icazə gəldi
+            return;
+        }
         channels();
         Notification n = runNotification(null);
         if (Build.VERSION.SDK_INT >= 29) {
@@ -100,35 +112,178 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             startForeground(NOTIF_RUN, n);
         }
         try {
-            int code = intent.getIntExtra("code", 0);
-            Intent data = intent.getParcelableExtra("data");
-            MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
-            MediaProjection mp = mpm.getMediaProjection(code, data);
-            if (mp == null) throw new IllegalStateException("ekran icazəsi alınmadı");
-            projection = mp;
-            capture = new ScreenCapture(this, mp);
-            capture.start(new MediaProjection.Callback() {
-                @Override
-                public void onStop() {
-                    main.post(() -> stopSelf());      // istifadəçi sistemdən dayandırdı
-                }
-            });
+            attachProjection(intent);
             input = new PhoneInput(this);
-            host = new PhoneHost(capture, input, this, HostPrefs.storage(this), () -> HostPrefs.auth(this),
+            host = new PhoneHost(screen, input, this, HostPrefs.storage(this), () -> HostPrefs.auth(this),
                     deviceName(this), Proto.DEFAULT_PORT);
             input.setClipboardSink(this::sendText);
             host.start();
-            if (AudioCapture.supported()) audio = new AudioCapture(mp, pkt -> {
-                PhoneHost hh = host;
-                if (hh != null) hh.sendAudio(pkt);
-            });
             watchClipboard();
+            watchUnlock();
             instance = this;
             running = true;
+            paused = false;
             lastError = null;
         } catch (Exception e) {
             lastError = "Başlatmaq olmadı: " + e.getMessage();
             stopSelf();
+        }
+    }
+
+    /** Ekran icazəsindən MediaProjection, ekran tutma və səsi qurur (ilk başlanğıcda və kiliddən sonra). */
+    private void attachProjection(Intent intent) {
+        int code = intent.getIntExtra("code", 0);
+        Intent data = intent.getParcelableExtra("data");
+        MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
+        MediaProjection mp = mpm.getMediaProjection(code, data);
+        if (mp == null) throw new IllegalStateException("ekran icazəsi alınmadı");
+        projection = mp;
+        ScreenCapture c = new ScreenCapture(this, mp);
+        c.start(new MediaProjection.Callback() {
+            @Override
+            public void onStop() {
+                main.post(() -> onProjectionStopped(c));
+            }
+        });
+        capture = c;
+        screen.target = c;
+        if (AudioCapture.supported()) audio = new AudioCapture(mp, pkt -> {
+            PhoneHost hh = host;
+            if (hh != null) hh.sendAudio(pkt);
+        });
+    }
+
+    /** Sistem ekran paylaşımını dayandırdı. 5.1–5.3: bütün xidmət sönürdü → PC heç vaxt qoşula bilmirdi.
+     *  5.4: telefon kilidlənibsə server işləyir, kilid açılanda paylaşım yenidən istənir. */
+    private void onProjectionStopped(ScreenCapture which) {
+        if (!running || which != capture) return;        // köhnə (artıq əvəzlənmiş) paylaşımın siqnalı
+        if (!deviceLocked()) {                           // istifadəçi özü dayandırdı (status-bar düyməsi)
+            stopSelf();
+            return;
+        }
+        pauseSharing();
+    }
+
+    private boolean deviceLocked() {
+        try {
+            KeyguardManager km = getSystemService(KeyguardManager.class);
+            PowerManager pm = getSystemService(PowerManager.class);
+            return (km != null && km.isKeyguardLocked()) || (pm != null && !pm.isInteractive());
+        } catch (Exception e) {
+            return true;
+        }
+    }
+
+    private void pauseSharing() {
+        paused = true;
+        if (host != null) host.setPaused("Telefon kilidləndi — Android ekran paylaşımını dayandırdı. "
+                + "Telefonun kilidini aç və çıxan pəncərədə \"Başla\" bas — avtomatik qoşulacaq.");
+        releaseProjection();
+        getSystemService(NotificationManager.class).notify(NOTIF_PAUSED, pausedNotification());
+        updateRun(null);
+    }
+
+    private void releaseProjection() {
+        screen.target = null;
+        if (audio != null) {
+            try {
+                audio.stop();
+            } catch (Exception ignored) {
+            }
+            audio = null;
+        }
+        if (capture != null) {
+            try {
+                capture.stop();
+            } catch (Exception ignored) {
+            }
+            capture = null;
+        }
+        projection = null;
+    }
+
+    @SuppressWarnings("deprecation")
+    private void resumeSharing(Intent intent) {
+        try {
+            // Android 14+: yeni icazədən əvvəl xidmət yenidən "mediaProjection" ön plan xidməti kimi elan olunur
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIF_RUN, runNotification(activeClient), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+            }
+            attachProjection(intent);
+            paused = false;
+            if (host != null) host.setPaused(null);
+            getSystemService(NotificationManager.class).cancel(NOTIF_PAUSED);
+            updateRun(activeClient);
+            lastError = null;
+        } catch (Exception e) {
+            lastError = "Bərpa olmadı: " + e.getMessage();
+        }
+    }
+
+    /** Kilid açılanda "Başla" pəncərəsini özü göstər (Android icazəni hər dəfə istifadəçidən istəyir). */
+    private void watchUnlock() {
+        unlockReceiver = new BroadcastReceiver() {
+            @Override
+            public void onReceive(Context c, Intent i) {
+                if (paused && running) main.postDelayed(HostService.this::openResume, 400);
+            }
+        };
+        IntentFilter f = new IntentFilter(Intent.ACTION_USER_PRESENT);
+        try {
+            if (Build.VERSION.SDK_INT >= 33) registerReceiver(unlockReceiver, f, Context.RECEIVER_EXPORTED);
+            else registerReceiver(unlockReceiver, f);
+        } catch (Exception ignored) {
+            unlockReceiver = null;
+        }
+    }
+
+    private void openResume() {
+        if (!paused) return;
+        try {
+            startActivity(resumeIntent());               // "digər tətbiqlərin üstündə" icazəsi varsa birbaşa açılır
+        } catch (Exception ignored) {
+        }
+        getSystemService(NotificationManager.class).notify(NOTIF_PAUSED, pausedNotification());
+    }
+
+    private Intent resumeIntent() {
+        return new Intent(this, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(EXTRA_RESUME, true);
+    }
+
+    private Notification pausedNotification() {
+        PendingIntent pi = PendingIntent.getActivity(this, 77, resumeIntent(),
+                PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        return builder(CH_ASK)
+                .setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle("SamirBeam — paylaşım dayandı (telefon kilidləndi)")
+                .setContentText("Davam etmək üçün toxun və \"Başla\" bas")
+                .setContentIntent(pi)
+                .setAutoCancel(true)
+                .build();
+    }
+
+    /** PhoneHost-a verilən ekran — kiliddən sonra yeni ScreenCapture ilə əvəzlənir. */
+    static final class ScreenProxy implements PhoneHost.Screen {
+        volatile ScreenCapture target;
+
+        @Override
+        public int[] size() {
+            ScreenCapture c = target;
+            return c == null ? null : c.size();
+        }
+
+        @Override
+        public long version() {
+            ScreenCapture c = target;
+            return c == null ? 0 : c.version();
+        }
+
+        @Override
+        public PhoneHost.Img scaled(int w, int h) {
+            ScreenCapture c = target;
+            return c == null ? null : c.scaled(w, h);
         }
     }
 
@@ -146,11 +301,19 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             } catch (Exception ignored) {
             }
         }
+        paused = false;
+        if (unlockReceiver != null) {
+            try {
+                unregisterReceiver(unlockReceiver);
+            } catch (Exception ignored) {
+            }
+        }
         if (host != null) host.stop();
         if (capture != null) capture.stop();
         if (input != null) input.quit();
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.cancel(NOTIF_ASK);
+        nm.cancel(NOTIF_PAUSED);
         super.onDestroy();
     }
 
@@ -285,11 +448,24 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     @Override
     public void sessionStarted(String name, String ip) {
         activeClient = name;
+        if (input != null) input.keepAwake();           // 5.4: idarə vaxtı ekran sönüb kilidlənməsin
+        main.postDelayed(keepAwakeTick, 30 * 60 * 1000L);
         main.post(() -> updateRun(name));
     }
 
+    private final Runnable keepAwakeTick = new Runnable() {
+        @Override
+        public void run() {
+            if (activeClient != null && input != null) {
+                input.keepAwake();
+                main.postDelayed(this, 30 * 60 * 1000L);
+            }
+        }
+    };
+
     @Override
     public void sessionEnded(String name) {
+        main.removeCallbacks(keepAwakeTick);
         activeClient = null;
         main.post(() -> updateRun(null));
     }

@@ -117,6 +117,7 @@ public final class Proto {
             send(kind, data);
             return true;
         } catch (IOException e) {
+            if (closeReason == null) closeReason = "göndərmə alınmadı (" + shortReason(e) + ")";
             alive = false;
             close();
             return false;
@@ -323,11 +324,23 @@ public final class Proto {
                         break;                         // fayl mesajları və s. — telefonda istifadə olunmur
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            if (closeReason == null) closeReason = shortReason(e);   // 5.5: niyə qopdu — ekranda göstərilir
         }
         alive = false;
         close();
         l.onClosed();
+    }
+
+    /** 5.5: bağlantı niyə bağlandı (null = məlum deyil). */
+    public volatile String closeReason;
+
+    static String shortReason(Exception e) {
+        if (e instanceof java.io.EOFException) return "qarşı tərəf bağlantını bağladı";
+        if (e instanceof SocketTimeoutException) return "cavab gəlmədi (şəbəkə donub)";
+        String m = e.getMessage();
+        if (m != null && m.toLowerCase().contains("reset")) return "bağlantı qırıldı (şəbəkə dəyişdi)";
+        return e.getClass().getSimpleName() + (m != null ? ": " + m : "");
     }
 
     // ------------------------------------------------------------ şifrə

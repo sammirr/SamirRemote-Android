@@ -203,7 +203,11 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     // ------------------------------------------------------------ qoşulma
+    private volatile boolean connecting;         // 5.5: eyni anda yalnız bir qoşulma cəhdi
+
     private void connect(boolean useSaved) {
+        if (connecting || proto != null) return;     // 5.5: ikinci paralel qoşulma PC-də köhnəni qovur → sonsuz qopma
+        connecting = true;
         waitBox.setVisibility(View.VISIBLE);
         waitText.setText(host + " — qoşulur…");
         final boolean[] usedSaved = {false};
@@ -240,15 +244,19 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     }
                 });
                 if (finishing) {
+                    connecting = false;
                     p.close();
                     return;
                 }
                 proto = p;
+                connecting = false;
                 ui.post(() -> onConnected(p));
-                p.loop(this);
+                p.loop(listenerFor(p));                 // 5.5: yalnız BU bağlantının bağlanması sayılır
             } catch (Proto.Cancelled c) {
+                connecting = false;
                 ui.post(this::finish);
             } catch (Proto.ConnectError e) {
+                connecting = false;
                 if ("bad_pw".equals(e.code) && usedSaved[0]) {
                     Devices.update(this, host, port, d -> {
                         d.salt = "";
@@ -264,9 +272,27 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     fail(e.getMessage());
                 }
             } catch (Exception e) {
+                connecting = false;
                 fail(Proto.explain(e));
             }
         }, "connect").start();
+    }
+
+    /** Hər bağlantıya öz dinləyicisi: köhnə (artıq əvəzlənmiş) bağlantının gec gələn "bağlandı"
+     *  siqnalı yeni bağlantını unutdurmasın və artıq qoşulma başlatmasın (5.4-də sonsuz qopma səbəbi). */
+    private Proto.Listener listenerFor(Proto p) {
+        return new Proto.Listener() {
+            @Override public void onFrame(int fw, int fh, List<Proto.Patch> patches) { ViewerActivity.this.onFrame(fw, fh, patches); }
+            @Override public void onStats(Map<String, Object> st) { ViewerActivity.this.onStats(st); }
+            @Override public void onResized(Map<String, Object> info) { ViewerActivity.this.onResized(info); }
+            @Override public void onClipboard(String text) { ViewerActivity.this.onClipboard(text); }
+            @Override public void onAudio(byte[] pkt) { ViewerActivity.this.onAudio(pkt); }
+            @Override public void onClosed() {
+                if (proto != p) return;                 // köhnə bağlantı — nəzərə alma
+                lastCloseReason = p.closeReason;
+                ViewerActivity.this.onClosed();
+            }
+        };
     }
 
     /** Şəbəkə thread-indən çağırılır, istifadəçi cavab verənə qədər gözləyir. {şifrə, yadda saxla?null} */
@@ -356,6 +382,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (rtt instanceof Number) t.append(" · gecikmə ").append(((Number) rtt).longValue()).append(" ms");
         if (lvl instanceof Number) t.append(" · keyfiyyət ").append(((Number) lvl).longValue())
                 .append("/").append(Json.num(s.get("lvls"), 5));
+        if (Json.bool(s.get("fg_admin")))                // 5.5: PC-də ön planda admin pəncərəsi var
+            t.append("  ·  ⚠ Admin pəncərə — idarə olunmur (PC-də Administrator rejimi lazımdır)");
         final long fpsF = fps;
         final long rttF = rtt instanceof Number ? ((Number) rtt).longValue() : -1;
         ui.post(() -> {
@@ -408,7 +436,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         });
     }
 
-    private static final int MAX_AUTO_RETRY = 15;    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
+    private static final int MAX_AUTO_RETRY = 15;
+    private volatile String lastCloseReason;    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
 
     @Override
     public void onClosed() {
@@ -420,7 +449,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 autoRetries++;
                 qualityDot.setTextColor(Ui.ORANGE);
                 waitBox.setVisibility(View.VISIBLE);
-                waitText.setText("Bağlantı qırıldı — avtomatik yenidən qoşulur… (" + autoRetries + "/" + MAX_AUTO_RETRY + ")");
+                String why = lastCloseReason;
+                waitText.setText("Bağlantı qırıldı — avtomatik yenidən qoşulur… (" + autoRetries + "/" + MAX_AUTO_RETRY + ")"
+                        + (why != null ? "\nSəbəb: " + why : ""));
                 ui.postDelayed(() -> {
                     if (!isFinishing() && !userClosed) connect(true);
                 }, Math.min(5000L, 1200L * autoRetries));
@@ -530,8 +561,21 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         sendEvent(Json.obj("t", "ku", "special", mod));
     }
 
-    /** Ctrl+Shift+Esc (Windows Ctrl+Alt+Del-i proqramlardan qəbul etmir). */
+    /** Ctrl+Shift+Esc (Windows Ctrl+Alt+Del-i proqramlardan qəbul etmir).
+     *  5.5: təsadüfən basılmasın deyə əvvəlcə soruşur və admin məsələsini izah edir. */
     private void taskManager() {
+        new AlertDialog.Builder(this, DLG)
+                .setTitle("Tapşırıq meneceri (Task Manager)")
+                .setMessage("Task Manager kompüterdə ADMİN hüququ ilə açılır. SamirBeam kompüterdə adi rejimdə "
+                        + "işləyirsə, onu görəcəksən, amma klikləyə bilməyəcəksən (Windows qadağası).\n\n"
+                        + "İdarə etmək üçün kompüterdə: SamirBeam → ⚙ Ayarlar → \"Administrator rejimi\".\n\n"
+                        + "Açım?")
+                .setPositiveButton("Aç", (d, w) -> sendTaskManager())
+                .setNegativeButton("Ləğv et", null)
+                .show();
+    }
+
+    private void sendTaskManager() {
         String[][] seq = {{"kd", "ctrl_l"}, {"kd", "shift"}, {"kd", "esc"}, {"ku", "esc"}, {"ku", "shift"}, {"ku", "ctrl_l"}};
         for (String[] s : seq) sendEvent(Json.obj("t", s[0], "special", s[1]));
     }

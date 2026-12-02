@@ -145,6 +145,116 @@ final class PhoneInput implements PhoneHost.Input {
         }
     }
 
+    // ------------------------------------------------------------ 5.4: qoşulanda ekran sönməsin
+    // PC qoşulan kimi ekran açıq saxlanılır, bağlantı kəsilən kimi telefon öz normal sönmə vaxtına qayıdır.
+    // Ayarlara heç nə yazılmır: kilid 10 dəqiqəlikdir və hər 4 dəqiqədə yenilənir — proqram ilişsə/ölsə
+    // ekran ən çox 10 dəqiqə sonra özü normala qayıdır (Android ölən prosesin kilidini dərhal buraxır).
+    private static final long KEEP_MS = 10 * 60 * 1000L, RENEW_MS = 4 * 60 * 1000L;
+    private volatile boolean sessionKeep;        // PC qoşuludur
+    private volatile boolean keepPaused;         // PC-dən "Kilidlə" basılıb — ekrana toxunana qədər saxlama
+    private android.view.View keepView;          // vivo/OEM ehtiyatı: görünməz 1px pəncərə (FLAG_KEEP_SCREEN_ON)
+
+    private final Runnable keepRenew = new Runnable() {
+        @Override
+        public void run() {
+            if (!sessionKeep || keepPaused) return;
+            holdScreen(false);
+            main.postDelayed(this, RENEW_MS);
+        }
+    };
+
+    /** HostService çağırır: on=true — qoşulma başladı, on=false — bitdi. */
+    void sessionAwake(boolean on) {
+        main.post(() -> {
+            sessionKeep = on;
+            keepPaused = false;
+            main.removeCallbacks(keepRenew);
+            if (on) {
+                holdScreen(true);
+                addKeepView();
+                main.postDelayed(keepRenew, RENEW_MS);
+            } else {
+                removeKeepView();
+                releaseKeepOn();                         // ON_AFTER_RELEASE: normal sönmə vaxtı buradan sayılır
+            }
+        });
+    }
+
+    /** "Kilidlə" əmri: saxlamağı dayandır (yoxsa ekran sönməz). */
+    private void pauseKeep() {
+        main.post(() -> {
+            if (!sessionKeep) return;
+            keepPaused = true;
+            main.removeCallbacks(keepRenew);
+            removeKeepView();
+            releaseKeepOn();
+        });
+    }
+
+    /** Ekrana toxunuş və ya "Ekranı yandır": saxlamağı yenidən başlat. */
+    private void resumeKeep() {
+        main.post(() -> {
+            if (!sessionKeep || !keepPaused) return;
+            keepPaused = false;
+            holdScreen(true);
+            addKeepView();
+            main.removeCallbacks(keepRenew);
+            main.postDelayed(keepRenew, RENEW_MS);
+        });
+    }
+
+    @SuppressWarnings("deprecation")
+    private void holdScreen(boolean wakeUp) {
+        try {
+            PowerManager pm = pwr();
+            if (pm == null) return;
+            if (keepOn == null) {
+                keepOn = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE,
+                        "SamirBeam:keep");
+                keepOn.setReferenceCounted(false);
+            }
+            if (wakeUp && !pm.isInteractive()) wakeOneShot();
+            keepOn.acquire(KEEP_MS);                     // təkrar çağırış müddəti yeniləyir
+        } catch (Exception ignored) {
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void addKeepView() {
+        if (keepView != null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= 23 && !android.provider.Settings.canDrawOverlays(ctx)) return;
+            android.view.WindowManager wm = (android.view.WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+            if (wm == null) return;
+            android.view.View v = new android.view.View(ctx);
+            int type = Build.VERSION.SDK_INT >= 26
+                    ? android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+                    : android.view.WindowManager.LayoutParams.TYPE_PHONE;
+            android.view.WindowManager.LayoutParams lp = new android.view.WindowManager.LayoutParams(
+                    1, 1, type,
+                    android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | android.view.WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+                            | android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                    android.graphics.PixelFormat.TRANSPARENT);
+            lp.gravity = android.view.Gravity.TOP | android.view.Gravity.START;
+            wm.addView(v, lp);
+            keepView = v;
+        } catch (Exception ignored) {
+            keepView = null;
+        }
+    }
+
+    private void removeKeepView() {
+        android.view.View v = keepView;
+        keepView = null;
+        if (v == null) return;
+        try {
+            ((android.view.WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE)).removeView(v);
+        } catch (Exception ignored) {
+        }
+    }
+
     // ------------------------------------------------------------ siçan
     @Override
     public void pointer(String type, String button, double nx, double ny) {
@@ -159,6 +269,7 @@ final class PhoneInput implements PhoneHost.Input {
                 case "down":
                     if (!left) break;
                     if (!screenOn()) wakeOneShot();             // sönülü ekrana toxunanda yansın
+                    if (keepPaused) resumeKeep();               // 5.4: toxunuş — ekranı yenə açıq saxla
                     leftDown = true;
                     moved = false;
                     liveStarted = false;
@@ -430,9 +541,11 @@ final class PhoneInput implements PhoneHost.Input {
                 case "power": global(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG); break;
                 case "wake":                                    // ekranı yandır və açıq saxla
                     wakeOneShot();
-                    acquireKeepOn();
+                    if (sessionKeep) resumeKeep();
+                    else acquireKeepOn();
                     break;
                 case "lock":
+                    pauseKeep();                                // 5.4: qoşulma vaxtı saxlamanı da dayandır
                     releaseKeepOn();                            // açıq saxlamağı burax, sonra kilidlə
                     if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
                     break;

@@ -123,6 +123,24 @@ public final class Proto {
         }
     }
 
+    /** 5.4: hər 3 san "buradayam" — qarşı tərəf (PC 5.0+/telefon 5.4+) ölü bağlantını 20 san-yə tutur.
+     *  Köhnə versiyalar bilinməyən hadisəni sadəcə nəzərə almır. */
+    private void startPing() {
+        Thread t = new Thread(() -> {
+            byte[] ping = Json.bytes(Json.obj("t", "ping"));
+            while (alive) {
+                try {
+                    Thread.sleep(3000);
+                } catch (InterruptedException e) {
+                    return;
+                }
+                if (alive) sendQuiet('E', ping);
+            }
+        }, "proto-ping");
+        t.setDaemon(true);
+        t.start();
+    }
+
     public boolean event(Map<String, Object> ev) {
         return sendQuiet('E', Json.bytes(ev));
     }
@@ -206,6 +224,7 @@ public final class Proto {
             p.info = Json.parseObj(m.data);
             s.setSoTimeout(12_000);   // 5.2: bağlantı səssizcə ölərsə 12 san-yə bil və yenidən qoşul (PC hər saniyə "S" göndərir)
             p.alive = true;
+            p.startPing();
             return p;
         } catch (Exception ex) {
             p.close();

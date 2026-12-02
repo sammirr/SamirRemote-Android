@@ -148,7 +148,10 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         }
         if (host != null) host.stop();
         if (capture != null) capture.stop();
-        if (input != null) input.quit();
+        if (input != null) {
+            input.sessionAwake(false);                  // xidmət dayananda ekranı mütləq normala qaytar
+            input.quit();
+        }
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.cancel(NOTIF_ASK);
         super.onDestroy();
@@ -285,12 +288,16 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     @Override
     public void sessionStarted(String name, String ip) {
         activeClient = name;
+        PhoneInput in = input;
+        if (in != null) in.sessionAwake(true);          // 5.4: qoşulan kimi ekran sönməsin
         main.post(() -> updateRun(name));
     }
 
     @Override
     public void sessionEnded(String name) {
         activeClient = null;
+        PhoneInput in = input;
+        if (in != null) in.sessionAwake(false);         // 5.4: bağlantı kəsildi — normal sönmə vaxtına qayıt
         main.post(() -> updateRun(null));
     }
 

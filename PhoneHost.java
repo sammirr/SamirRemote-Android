@@ -594,6 +594,8 @@ public final class PhoneHost {
             }
         }
 
+        private boolean pingSeen;
+
         void apply(Map<String, Object> e) {
             String t = Json.text(e.get("t"), "");
             switch (t) {
@@ -626,6 +628,14 @@ public final class PhoneHost {
                     break;
                 case "phone":
                     input.phoneAction(Json.text(e.get("a"), ""));
+                    break;
+                case "ping":                             // 5.4: PC "buradayam" deyir (hər 3 san)
+                    if (!pingSeen) {
+                        pingSeen = true;
+                        // Bu client siqnal göndərir — 20 san heç nə gəlməsə bağlantı ölüdür:
+                        // sessiya bağlanır və ekran normal sönmə vaxtına qayıdır (əbədi açıq qalmasın).
+                        try { ch.sock.setSoTimeout(20_000); } catch (Exception ignored) {}
+                    }
                     break;
                 case "audio": {
                     boolean on = Json.bool(e.get("on"));

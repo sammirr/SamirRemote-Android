@@ -82,6 +82,7 @@ public final class PhoneHost {
         /** 6.4: sistem paneli açıqdırsa onun şəkli (paylaşım paneli göstərməyəndə), yoxsa null. */
         default Img overlayFrame(int tw, int th) { return null; }
         default boolean overlayHidden() { return false; }        // panel açıqdır, amma şəkil almaq mümkün olmadı
+        default void videoOut(int bytes) { }                     // 6.7: H.264 çıxışı (panel görünür? yoxlaması üçün)
     }
 
     /** Fayllar: kök qovluqlar və qəbul qovluğu. */
@@ -1008,6 +1009,7 @@ public final class PhoneHost {
                         if (sentTimes.size() > 20) sentTimes.remove(0);
                     }
                     ch.send('M', bb.array());
+                    PhoneHost.this.cb.videoOut(au.length);
                     frames++;
                     bytes += au.length;
                 }

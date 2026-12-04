@@ -52,6 +52,23 @@ final class HostPrefs {
         return p(c).getBoolean("audio", true);
     }
 
+    /** 6.7: bu telefon yuxarı paneli ekran paylaşımında göstərirmi? 0 = bilinmir, 1 = göstərir, 2 = gizlədir. */
+    static int panelMode(Context c) {
+        return p(c).getInt("panel_mode", 0);
+    }
+
+    static void setPanelMode(Context c, int mode) {
+        p(c).edit().putInt("panel_mode", mode).apply();
+    }
+
+    static int panelVisibleCount(Context c) {
+        return p(c).getInt("panel_vis", 0);
+    }
+
+    static void setPanelVisibleCount(Context c, int n) {
+        p(c).edit().putInt("panel_vis", n).apply();
+    }
+
     /** 6.4: səs kompüterə ötürüləndə telefonun öz dinamikini səssiz et (standart: bəli). */
     static boolean muteLocal(Context c) {
         return p(c).getBoolean("mute_local", true);

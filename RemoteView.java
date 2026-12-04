@@ -48,6 +48,13 @@ public class RemoteView extends View {
     private long lastTapTime;
     private float lastTapNx = -1, lastTapNy = -1, lastTapPx, lastTapPy;
     private final Runnable longPress = this::onLongPress;
+    // 6.8: qarşı tərəf telefondursa barmaq "həqiqi" ötürülür: qısa gecikmədən sonra "down" göndərilir və
+    // buraxılana qədər saxlanılır → tətbiq ikonunu basıb saxlamaq, sürükləmək, mətni seçmək işləyir.
+    private boolean remotePhone;
+    private boolean pressSent;                       // telefon rejimi: "down" artıq göndərilib
+    private static final long PHONE_PRESS_DELAY_MS = 110;   // bundan tez başlayan 2-ci barmaq (pinch) toxunuş sayılmasın
+    private static final long PHONE_LONG_MS = 760;
+    private final Runnable phonePress = this::onPhonePress;
 
     public RemoteView(Context c) {
         super(c);
@@ -59,6 +66,17 @@ public class RemoteView extends View {
 
     void setHost(Host h) {
         host = h;
+    }
+
+    void setRemotePhone(boolean phone) {
+        remotePhone = phone;
+    }
+
+    private void onPhonePress() {
+        if (!pending || multi || host == null || pressSent) return;
+        pressSent = true;
+        host.mouse("move", null, nx(downX), ny(downY));
+        host.mouse("down", "left", nx(downX), ny(downY));
     }
 
     // ------------------------------------------------------------ kadrlar (şəbəkə thread-i)
@@ -161,15 +179,20 @@ public class RemoteView extends View {
                 multi = false;
                 dragging = false;
                 pending = true;
+                pressSent = false;
                 downX = e.getX();
                 downY = e.getY();
-                postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                if (remotePhone) postDelayed(phonePress, PHONE_PRESS_DELAY_MS);
+                // telefon: titrəmə qarşı telefonda uzun basmanın HƏQİQƏTƏN işlədiyi ana yaxın olsun (gecikmə + 150 + ~500 ms)
+                postDelayed(longPress, remotePhone ? PHONE_LONG_MS : ViewConfiguration.getLongPressTimeout());
                 break;
 
             case MotionEvent.ACTION_POINTER_DOWN:
                 removeCallbacks(longPress);
-                if (dragging) host.mouse("up", "left", nx(e.getX(0)), ny(e.getY(0)));
+                removeCallbacks(phonePress);
+                if (dragging || pressSent) host.mouse("up", "left", nx(e.getX(0)), ny(e.getY(0)));
                 dragging = false;
+                pressSent = false;
                 pending = false;
                 multi = true;
                 scrollAcc = 0;
@@ -192,8 +215,12 @@ public class RemoteView extends View {
                     pending = false;
                     dragging = true;
                     removeCallbacks(longPress);
-                    host.mouse("move", null, nx(downX), ny(downY));
-                    host.mouse("down", "left", nx(downX), ny(downY));
+                    removeCallbacks(phonePress);
+                    if (!pressSent) {                  // telefon rejimində "down" artıq gedib ola bilər
+                        host.mouse("move", null, nx(downX), ny(downY));
+                        host.mouse("down", "left", nx(downX), ny(downY));
+                        pressSent = remotePhone;
+                    }
                 }
                 if (dragging) {
                     long now = SystemClock.uptimeMillis();
@@ -206,19 +233,24 @@ public class RemoteView extends View {
 
             case MotionEvent.ACTION_UP:
                 removeCallbacks(longPress);
-                if (pending) {
+                removeCallbacks(phonePress);
+                if (pressSent && !dragging) {
+                    // 6.8 telefon: barmaq yerində saxlanılıb buraxıldı — qarşı telefon özü toxunuş/uzun basma qərar verir
+                    host.mouse("up", "left", nx(downX), ny(downY));
+                } else if (pending) {
                     tap(e.getX(), e.getY());
                 } else if (dragging) {
                     host.mouse("move", null, nx(e.getX()), ny(e.getY()));
                     host.mouse("up", "left", nx(e.getX()), ny(e.getY()));
                 }
-                pending = dragging = multi = false;
+                pending = dragging = multi = pressSent = false;
                 break;
 
             case MotionEvent.ACTION_CANCEL:
                 removeCallbacks(longPress);
-                if (dragging) host.mouse("up", "left", nx(e.getX()), ny(e.getY()));
-                pending = dragging = multi = false;
+                removeCallbacks(phonePress);
+                if (dragging || pressSent) host.mouse("up", "left", nx(e.getX()), ny(e.getY()));
+                pending = dragging = multi = pressSent = false;
                 break;
         }
         return true;
@@ -244,6 +276,13 @@ public class RemoteView extends View {
 
     private void onLongPress() {
         if (!pending || host == null) return;
+        if (remotePhone) {
+            // 6.8: telefonda uzun basma = barmağı saxlamaq (sağ klik → "Geri" deyil). Barmaq hələ basılıdır,
+            // buraxanda "up" gedəcək; hərəkət etsən — sürükləmə (ikonu yerindən oynatmaq).
+            onPhonePress();
+            host.vibrate();
+            return;                                      // pending qalır: hərəkət → sürükləmə, buraxma → up
+        }
         pending = false;
         float x = nx(downX), y = ny(downY);
         host.vibrate();

@@ -40,7 +40,8 @@ public class RemoteInputService extends AccessibilityService {
     // telefonda görünür, kompüterdə görünmür. Panel açıq olanda əlçatımlılığın ekran şəkli (Android 11+) ilə
     // göstəririk (~3 kadr/san — Android 333 ms-dən tez icazə vermir).
     private volatile android.graphics.Bitmap shot;
-    private volatile long shotAt, lastReq;
+    volatile long shotAt;                       // son şəklin vaxtı (uptimeMillis)
+    private volatile long lastReq;
     private volatile boolean shotBusy;
     volatile int shotError;                     // 0 = yoxdur; >0 — Android xəta kodu (məs. icazə yoxdur)
 

@@ -63,7 +63,7 @@ public class MainActivity extends Activity {
         gear.setOnClickListener(v -> showSettings());
         head.addView(gear);
         root.addView(head);
-        TextView sub = Ui.text(this, L.t("Telefondan kompüteri idarə et", "Control a computer from your phone"), 14, Ui.MUTED, false);
+        TextView sub = Ui.text(this, L.t("Telefondan kompüteri və telefonu idarə et", "Control a computer or phone from your phone"), 14, Ui.MUTED, false);
         sub.setPadding(0, 0, 0, Ui.dp(this, 18));
         root.addView(sub);
 
@@ -616,8 +616,8 @@ public class MainActivity extends Activity {
         cards.removeAllViews();
         List<Devices.Device> list = Devices.load(this);
         if (list.isEmpty()) {
-            TextView t = Ui.text(this, L.t("Hələ cihaz yoxdur. Yuxarıda kompüterin Tailscale ünvanını yaz və \"Qoşul\" bas.",
-                    "No devices yet. Enter the computer's Tailscale address above and tap \"Connect\"."),
+            TextView t = Ui.text(this, L.t("Hələ cihaz yoxdur. Yuxarıda kompüterin və ya telefonun Tailscale ünvanını yaz və \"Qoşul\" bas.",
+                    "No devices yet. Enter the computer's or phone's Tailscale address above and tap \"Connect\"."),
                     14, Ui.MUTED, false);
             cards.addView(t);
             return;
@@ -634,12 +634,12 @@ public class MainActivity extends Activity {
             card.addView(dot);
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            TextView title = Ui.text(this, "🖥  " + d.title(), 17, Ui.TEXT, true);
+            TextView title = Ui.text(this, (d.phone ? "📱  " : "🖥  ") + d.title(), 17, Ui.TEXT, true);   // 6.8: saxlanan tip
             col.addView(title);
             TextView addr = Ui.text(this, d.address() + L.t("  ·  yoxlanılır…", "  ·  checking…"), 13, Ui.MUTED, false);
             col.addView(addr);
             card.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
-            card.setOnClickListener(v -> openViewer(d.host, d.port));
+            card.setOnClickListener(v -> openViewer(d.host, d.port, d.phone));
             card.setOnLongClickListener(v -> {
                 deviceMenu(d);
                 return true;
@@ -657,7 +657,12 @@ public class MainActivity extends Activity {
                         case "busy": {
                             boolean phone = st.length > 2 && "1".equals(st[2]);
                             String batt = st.length > 3 && !"-1".equals(st[3]) ? "  ·  🔋 " + st[3] + "%" : "";
-                            if (phone) title.setText("📱  " + d.title());
+                            boolean known = st.length > 2;           // köhnə host tip göndərmirsə — saxlananı saxla
+                            if (known) title.setText((phone ? "📱  " : "🖥  ") + d.title());
+                            if (known && phone != d.phone) {                   // 6.8: tipi yadda saxla (növbəti dəfə dərhal düz ikon)
+                                d.phone = phone;
+                                Devices.update(this, d.host, d.port, x -> x.phone = phone);
+                            }
                             boolean busy = "busy".equals(st[0]);
                             dot.setTextColor(busy ? Ui.ORANGE : Ui.GREEN);
                             addr.setText(d.address() + "  ·  " + (busy ? L.t("məşğuldur", "busy") : L.t("onlayn", "online")) + batt);
@@ -753,16 +758,18 @@ public class MainActivity extends Activity {
         String t = address.getText().toString();
         try {
             Object[] a = Devices.parseAddress(t);
-            openViewer((String) a[0], (Integer) a[1]);
+            Devices.Device known = Devices.get(this, (String) a[0], (Integer) a[1]);
+            openViewer((String) a[0], (Integer) a[1], known != null && known.phone);
         } catch (IllegalArgumentException e) {
             toast(e.getMessage());
         }
     }
 
-    private void openViewer(String host, int port) {
+    private void openViewer(String host, int port, boolean phone) {
         Intent i = new Intent(this, ViewerActivity.class);
         i.putExtra("host", host);
         i.putExtra("port", port);
+        i.putExtra("phone", phone);                  // 6.8: qarşı tərəfin tipi (şüa/mətnlər qoşulmadan əvvəl düz olsun)
         startActivity(i);
     }
 
@@ -772,8 +779,8 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         box.setPadding(p, Ui.dp(this, 8), p, 0);
-        box.addView(Ui.text(this, L.t("Bu telefonun adı (qarşı kompüterdə görünür)",
-                "This phone's name (shown on the other computer)"), 13, Ui.MUTED, false));
+        box.addView(Ui.text(this, L.t("Bu telefonun adı (qarşı cihazda görünür)",
+                "This phone's name (shown on the other device)"), 13, Ui.MUTED, false));
         EditText e = Ui.input(this, "");
         e.setText(Devices.clientName(this));
         e.setSelection(e.getText().length());

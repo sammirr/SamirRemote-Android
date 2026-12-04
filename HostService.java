@@ -381,12 +381,129 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     // ------------------------------------------------------------ 6.4: sistem paneli kompüterdə görünsün
     private volatile boolean overlayHiddenNow;
 
+    // 6.7: panel paylaşımda görünürmü? Görünürsə adi sürətli axın (30 kadr/san) qalır,
+    // yalnız gizlədən telefonlarda (vivo, Xiaomi…) ekran şəklinə (~3 kadr/san) keçilir.
+    private static final int PANEL_UNKNOWN = 0, PANEL_PROJ = 1, PANEL_SHOT = 2;
+    private int panelDecision = PANEL_UNKNOWN;
+    private boolean panelWasOpen;
+    private long panelOpenedAt;
+    private int panelOpens;
+    private final long[] vbT = new long[64];            // son H.264 çıxışları: vaxt / bayt (halqa)
+    private final int[] vbN = new int[64];
+    private int vbI;
+    private volatile long lastVideoOut;
+
+    @Override
+    public void videoOut(int bytes) {
+        synchronized (vbT) {
+            vbT[vbI] = android.os.SystemClock.uptimeMillis();
+            vbN[vbI] = bytes;
+            vbI = (vbI + 1) % vbT.length;
+        }
+        lastVideoOut = android.os.SystemClock.uptimeMillis();
+    }
+
+    /** [from, to) aralığında saniyəyə düşən H.264 baytı. */
+    private double videoRate(long from, long to) {
+        long sum = 0;
+        synchronized (vbT) {
+            for (int i = 0; i < vbT.length; i++) if (vbT[i] >= from && vbT[i] < to) sum += vbN[i];
+        }
+        return sum * 1000.0 / Math.max(1, to - from);
+    }
+
+    /** Ekran şəkli ilə paylaşım kadrını müqayisə et (48×96 boz). Çox fərqlidirsə — paylaşım paneli gizlədir. */
+    private static int lumaDiff(android.graphics.Bitmap shot, PhoneHost.Img proj) {
+        final int w = 48, h = 96;
+        android.graphics.Bitmap a = android.graphics.Bitmap.createScaledBitmap(shot, w, h, true);
+        int[] pa = new int[w * h];
+        a.getPixels(pa, 0, w, 0, 0, w, h);
+        if (a != shot) a.recycle();
+        int[] pb = proj.pixels();
+        long sum = 0;
+        for (int i = 0; i < pa.length && i < pb.length; i++) {
+            int x = pa[i], y = pb[i];
+            int la = ((x >> 16 & 255) * 3 + (x >> 8 & 255) * 6 + (x & 255)) / 10;
+            int lb = ((y >> 16 & 255) * 3 + (y >> 8 & 255) * 6 + (y & 255)) / 10;
+            sum += Math.abs(la - lb);
+        }
+        return (int) (sum / Math.max(1, Math.min(pa.length, pb.length)));
+    }
+
+    private void rememberPanel(boolean hidden) {
+        if (hidden) {
+            HostPrefs.setPanelMode(this, 2);
+            HostPrefs.setPanelVisibleCount(this, 0);
+        } else {
+            int n = HostPrefs.panelVisibleCount(this) + 1;
+            HostPrefs.setPanelVisibleCount(this, n);
+            if (n >= 2) HostPrefs.setPanelMode(this, 1);   // iki dəfə görünübsə — bu telefon göstərir
+        }
+    }
+
     @Override
     public PhoneHost.Img overlayFrame(int tw, int th) {
         RemoteInputService s = RemoteInputService.instance;
-        if (s == null || !s.systemOverlayOpen()) {
+        if (Build.VERSION.SDK_INT < 30) {                  // ekran şəkli yoxdur — paylaşım nə göstərirsə o
             overlayHiddenNow = false;
             return null;
+        }
+        boolean open = s != null && s.systemOverlayOpen();
+        long now = android.os.SystemClock.uptimeMillis();
+        if (!open) {
+            panelWasOpen = false;
+            overlayHiddenNow = false;
+            return null;
+        }
+        if (!panelWasOpen) {                               // panel indicə açıldı
+            panelWasOpen = true;
+            panelOpenedAt = now;
+            int mode = HostPrefs.panelMode(this);
+            panelOpens++;
+            if (mode == 1 && panelOpens % 5 == 0) mode = 0;    // arabir yenidən yoxla (yanlış yadda qalmasın)
+            panelDecision = mode == 1 ? PANEL_PROJ : mode == 2 ? PANEL_SHOT : PANEL_UNKNOWN;
+        }
+        if (panelDecision == PANEL_PROJ) {                 // paylaşım paneli göstərir — sürətli axın
+            overlayHiddenNow = false;
+            return null;
+        }
+        if (panelDecision == PANEL_UNKNOWN) {
+            if (now - panelOpenedAt < 450) return null;  // panel açılma animasiyası bitsin
+            boolean h264 = now - lastVideoOut < 2000;
+            if (h264) {
+                // H.264: panel açılanda paylaşım dəyişdimi? (əvvəlki 1 san ilə müqayisə)
+                double before = videoRate(panelOpenedAt - 1200, panelOpenedAt - 100);
+                double after = videoRate(panelOpenedAt + 50, panelOpenedAt + 450);
+                boolean visible = after > 60_000 && after > before * 3 + 20_000;
+                panelDecision = visible ? PANEL_PROJ : PANEL_SHOT;   // şübhədə — ekran şəkli (təhlükəsiz)
+                if (visible) rememberPanel(false);
+            } else {
+                android.graphics.Bitmap shot = s.freshShot();
+                if (shot != null && s.shotAt < panelOpenedAt + 400) shot = null;   // animasiya zamanı çəkilib — gözlə
+                if (shot == null) {
+                    if (now - panelOpenedAt > 2500) panelDecision = PANEL_SHOT;   // şəkil gəlmir — sonra baxarıq
+                    else return null;
+                } else {
+                    PhoneHost.Img proj = capture != null ? capture.scaled(48, 96) : null;
+                    if (proj == null) {
+                        panelDecision = PANEL_SHOT;
+                    } else {
+                        int d;
+                        try {
+                            d = lumaDiff(shot, proj);
+                        } finally {
+                            proj.release();
+                        }
+                        boolean hidden = d > 28;
+                        panelDecision = hidden ? PANEL_SHOT : PANEL_PROJ;
+                        rememberPanel(hidden);
+                    }
+                }
+            }
+            if (panelDecision == PANEL_PROJ) {
+                overlayHiddenNow = false;
+                return null;
+            }
         }
         android.graphics.Bitmap b = s.freshShot();
         if (b == null) {

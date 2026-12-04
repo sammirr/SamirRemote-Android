@@ -17,6 +17,7 @@ public final class Devices {
         public String salt = "";      // hex
         public String key = "";       // hex — şifrənin özü yox, ondan törəmə açar
         public long last;
+        public boolean phone;         // 6.8: qarşı tərəf telefondur (son qoşulmada / yoxlamada bilinən)
 
         public String address() {
             return port == Proto.DEFAULT_PORT ? host : host + ":" + port;
@@ -47,6 +48,7 @@ public final class Devices {
                     d.salt = Json.text(m.get("salt"), "");
                     d.key = Json.text(m.get("key"), "");
                     d.last = Json.num(m.get("last"), 0);
+                    d.phone = Json.bool(m.get("phone"));
                     if (!d.host.isEmpty()) out.add(d);
                 }
             }
@@ -59,7 +61,7 @@ public final class Devices {
         List<Object> arr = new ArrayList<>();
         for (Device d : list) {
             arr.add(Json.obj("name", d.name, "host", d.host, "port", d.port,
-                    "salt", d.salt, "key", d.key, "last", d.last));
+                    "salt", d.salt, "key", d.key, "last", d.last, "phone", d.phone));
         }
         prefs(c).edit().putString("devices", Json.str(arr)).apply();
     }

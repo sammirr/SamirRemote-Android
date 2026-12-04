@@ -70,6 +70,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         super.onCreate(b);
         host = getIntent().getStringExtra("host");
         port = getIntent().getIntExtra("port", Proto.DEFAULT_PORT);
+        lastInfoPhone = getIntent().getBooleanExtra("phone", false);   // 6.8: saxlanan tip — şüa/mətnlər əvvəldən düz
+        Proto.remotePhone = lastInfoPhone;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildUi();
         connect(true);
@@ -84,6 +86,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         FrameLayout stage = new FrameLayout(this);
         view = new RemoteView(this);
         view.setHost(this);
+        view.setRemotePhone(lastInfoPhone);              // 6.8
         stage.addView(view, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout statusBar = new LinearLayout(this);
@@ -102,6 +105,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         wb.setOrientation(LinearLayout.VERTICAL);
         wb.setGravity(Gravity.CENTER);
         beam = new BeamView(this);                       // 5.6: şüa animasiyası (ProgressBar əvəzinə)
+        beam.setDevices(true, lastInfoPhone);            // 6.8: telefon→telefon qoşulmada əvvəldən 📱→📱
         wb.addView(beam, new LinearLayout.LayoutParams(-1, Ui.dp(this, 120)));
         waitText = Ui.text(this, host + L.t(" — qoşulur…", " — connecting…"), 15, Ui.TEXT, false);
         waitText.setGravity(Gravity.CENTER);
@@ -227,6 +231,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         new Thread(() -> {
             try {
                 Proto p = Proto.connect(host, port, (salt, name) -> {
+                    final boolean ph = Proto.remotePhone;      // 6.8: salam gəldi — şüada düz ikon
+                    ui.post(() -> {
+                        if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); }
+                    });
                     String saltHex = Proto.hex(salt);
                     Devices.Device d = Devices.get(this, host, port);
                     if (useSaved && d != null && saltHex.equals(d.salt) && !d.key.isEmpty()) {
@@ -241,11 +249,18 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     pendingKey[0] = key;
                     remember[0] = pw[1] != null;
                     return key;
-                }, Devices.clientName(this), () -> ui.post(() ->
-                        waitText.setText(L.t("Qarşı kompüterdə \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other computer…\n(30 seconds)"))), 10_000);
+                }, Devices.clientName(this), () -> ui.post(() -> {
+                        boolean ph = Proto.remotePhone;           // 6.8: salamdan bilinən tip
+                        if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); }
+                        waitText.setText(ph
+                                ? L.t("Qarşı telefonda \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other phone…\n(30 seconds)")
+                                : L.t("Qarşı kompüterdə \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other computer…\n(30 seconds)"));
+                    }), 10_000);
 
                 String pcName = Json.text(p.hello.get("name"), "");
+                boolean isPhone = Json.bool(p.info.get("phone"));   // 6.8: tipi yadda saxla
                 Devices.update(this, host, port, d -> {
+                    d.phone = isPhone;
                     if (!pcName.isEmpty() && (d.name == null || d.name.isEmpty())) d.name = pcName;
                     d.last = System.currentTimeMillis();
                     if (pendingKey[0] != null) {
@@ -359,6 +374,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         autoRetries = 0;
         Fx.play(this, Fx.CONNECTED);                      // 5.6
         lastInfoPhone = Json.bool(p.info.get("phone"));
+        Proto.remotePhone = lastInfoPhone;
+        view.setRemotePhone(lastInfoPhone);                      // 6.8: uzun basma telefonda "basıb saxla" olsun
         beam.setDevices(true, lastInfoPhone);                    // 5.8: telefondan (sol) qarşı tərəfə (sağ)
         beam.setFault(BeamView.FAULT_UNKNOWN);                   // 5.9
         lastNoRoute = false;
@@ -657,7 +674,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             diagnose(false);
             new AlertDialog.Builder(this, DLG)
                     .setTitle(L.t("Bağlantı kəsildi", "Disconnected"))
-                    .setMessage(L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı kompüter bağladı və ya internet itdi.", "Automatic reconnect failed. The other computer closed or the internet dropped."))
+                    .setMessage(lastInfoPhone
+                            ? L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı telefonda paylaşım dayandı və ya internet itdi.", "Automatic reconnect failed. Sharing stopped on the other phone or the internet dropped.")
+                            : L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı kompüter bağladı və ya internet itdi.", "Automatic reconnect failed. The other computer closed or the internet dropped."))
                     .setPositiveButton(L.t("Yenidən qoşul", "Reconnect"), (d, w) -> {
                         autoRetries = 0;
                         connect(true);
@@ -807,7 +826,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             String s = t.toString();
             Proto p = proto;
             if (p != null) sender.execute(() -> p.sendClipboard(s));
-            Toast.makeText(this, L.t("Mətn kompüterə göndərildi — orada Ctrl+V bas", "Text sent to the computer — press Ctrl+V there"), Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, lastInfoPhone
+                    ? L.t("Mətn qarşı telefona göndərildi — orada basıb saxla → Yapışdır", "Text sent to the other phone — long-press → Paste there")
+                    : L.t("Mətn kompüterə göndərildi — orada Ctrl+V bas", "Text sent to the computer — press Ctrl+V there"), Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
             Toast.makeText(this, L.t("Mətni oxumaq olmadı", "Couldn't read the text"), Toast.LENGTH_SHORT).show();
         }

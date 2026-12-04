@@ -197,6 +197,7 @@ public final class Proto {
                 throw new ConnectError("proto", L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
             }
             p.hello = hello;
+            remotePhone = Json.bool(hello.get("phone"));     // 6.8: salamdan tip bilinir (PC göndərmir → kompüter)
             if (Json.num(hello.get("v"), 1) < PROTO_VERSION)
                 throw new ConnectError("proto", L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
             String mac = "";
@@ -232,6 +233,9 @@ public final class Proto {
     }
 
     /** Kompüterin vəziyyəti: {"online"|"busy"|"offline", ad və ya səbəb, telefon?"1":"", batareya}. */
+    /** 6.8: qarşı tərəf telefondursa mətnlər "kompüter" yox "telefon" desin (ViewerActivity təyin edir). */
+    public static volatile boolean remotePhone;
+
     public static String[] probe(String host, int port, int timeoutMs) {
         Socket s = new Socket();
         try {
@@ -267,12 +271,18 @@ public final class Proto {
         String srv = Json.text(d.get("msg"), L.t("Qoşulma rədd edildi.", "Connection refused."));
         String msg;
         switch (code) {
-            case "busy": msg = L.t("Bu kompüter hazırda başqa bağlantıdadır.", "This computer is busy with another connection."); break;
+            case "busy": msg = remotePhone
+                    ? L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")
+                    : L.t("Bu kompüter hazırda başqa bağlantıdadır.", "This computer is busy with another connection."); break;
             case "rejected": msg = L.t("Qarşı tərəf qoşulmanı rədd etdi.", "The other side declined the connection."); break;
             case "bad_pw": msg = L.t("Şifrə səhvdir.", "Wrong password."); break;
-            case "no_pw": msg = L.t("Qarşı kompüterdə hələ şifrə təyin edilməyib.", "No password has been set on the other computer yet."); break;
+            case "no_pw": msg = remotePhone
+                    ? L.t("Qarşı telefonda hələ şifrə təyin edilməyib.", "No password has been set on the other phone yet.")
+                    : L.t("Qarşı kompüterdə hələ şifrə təyin edilməyib.", "No password has been set on the other computer yet."); break;
             case "blocked": msg = L.t("Çox səhv cəhd edildi. 5 dəqiqə sonra yenidən yoxla.", "Too many wrong attempts. Try again in 5 minutes."); break;
-            case "tls_required": msg = L.t("Qarşı kompüter yalnız şifrəli (TLS) bağlantı qəbul edir.", "The other computer only accepts encrypted (TLS) connections."); break;
+            case "tls_required": msg = remotePhone
+                    ? L.t("Qarşı telefon yalnız şifrəli (TLS) bağlantı qəbul edir.", "The other phone only accepts encrypted (TLS) connections.")
+                    : L.t("Qarşı kompüter yalnız şifrəli (TLS) bağlantı qəbul edir.", "The other computer only accepts encrypted (TLS) connections."); break;
             case "old_client": msg = L.t("Bu tətbiq köhnədir — yenilə.", "This app is outdated — update it."); break;
             default: msg = srv;
         }
@@ -282,6 +292,16 @@ public final class Proto {
     /** 6.1: işləyən bağlantı qopandan sonrakı təkrar cəhdlərin səbəbi — ən ehtimallı səbəblər əvvəldə. */
     public static String explainRetry(Exception ex) {
         if (ex instanceof ConnectError) return ex.getMessage();
+        if (remotePhone) {                              // 6.8: qarşı tərəf telefondur
+            if (ex instanceof ConnectException)
+                return L.t("Port bağlıdır.\n\n• Qarşı telefonda SamirBeam bağlanıb və ya ekran paylaşımı dayandırılıb.",
+                        "Port closed.\n\n• SamirBeam was closed or screen sharing was stopped on the other phone.");
+            if (ex instanceof SocketTimeoutException)
+                return L.t("Cavab yoxdur.\n\n• Qarşı telefonun ekranı kilidlənib, interneti kəsilib və ya SamirBeam bağlanıb.\n"
+                        + "• Telefonda Tailscale qoşulmayıb.",
+                        "No reply.\n\n• The other phone's screen is locked, it lost internet, or SamirBeam was closed.\n"
+                        + "• Tailscale isn't connected on a phone.");
+        }
         if (ex instanceof ConnectException)
             return L.t("Port bağlıdır.\n\n• Kompüterdə SamirBeam bağlanıb və ya yenidən başlayır.\n"
                     + "• \"Uzaqdan girişə icazə\" söndürülüb.",
@@ -308,6 +328,11 @@ public final class Proto {
                     + "və ya port fərqlidir (5900 olmalıdır).",
                     "Port closed.\n\nSamirBeam isn't running on the other side, \"Allow remote access\" is off, "
                     + "or the port is different (should be 5900).");
+        if (remotePhone && ex instanceof SocketTimeoutException)       // 6.8
+            return L.t("Cavab yoxdur.\n\n• Qarşı telefonun ekranı kilidlənib, interneti kəsilib və ya SamirBeam bağlanıb.\n"
+                    + "• Qarşıda və ya bu telefonda Tailscale qoşulmayıb.",
+                    "No reply.\n\n• The other phone's screen is locked, it lost internet, or SamirBeam was closed.\n"
+                    + "• Tailscale isn't connected there or on this phone.");
         if (ex instanceof SocketTimeoutException)
             return L.t("Cavab yoxdur.\n\n• Kompüter sönülü və ya yuxudadır, ya da interneti kəsilib.\n"
                     + "• Kompüterdə SamirBeam bağlanıb.\n• Qarşıda və ya bu telefonda Tailscale qoşulmayıb.",

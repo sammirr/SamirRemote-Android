@@ -1,4 +1,4 @@
-name: APK yığ
+name: Build APK
 on:
   push:
   workflow_dispatch:
@@ -10,14 +10,14 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Faylları yerinə qoy
+      - name: Put files in place
         run: |
           set -e
           J=app/src/main/java/az/samir/remote
           mkdir -p $J app/src/main/res/values app/src/main/res/mipmap-xxhdpi app/src/main/res/xml
-          # 6.0: fayllar kökdə də, alt qovluqda da (məs. "SamirBeam APK/") ola bilər.
-          # Əvvəl kökdəkilər, sonra alt qovluqdakılar köçürülür — alt qovluqdakı (yeni yüklənən) qalib gəlir.
-          put() { # $1 = fayl, $2 = hədəf qovluq
+          # 6.0: files may be in the repo root or in a subfolder (e.g. "SamirBeam APK/").
+          # Root files are copied first, then subfolder files — the subfolder copy (newly uploaded) wins.
+          put() { # $1 = file, $2 = target folder
             mkdir -p "$2"; cp -f "$1" "$2/"; echo "  $1 -> $2/"; }
           for pass in root sub; do
             if [ $pass = root ]; then LIST=$(find . -maxdepth 1 -type f); else
@@ -34,7 +34,7 @@ jobs:
               esac
             done
           done
-          # versiya: bütün app_version.txt fayllarından ən böyüyü
+          # version: the highest of all app_version.txt files
           VC=0; VN=1.0
           for f in $(find . -name app_version.txt -not -path './app/*' -not -path './.git/*' | tr ' ' '?'); do
             f=$(echo "$f" | tr '?' ' ')
@@ -43,7 +43,7 @@ jobs:
           done
           [ "$VC" = 0 ] && VC=1
           echo "APK_VN=$VN" >> "$GITHUB_ENV"
-          echo "Versiya: code=$VC name=$VN"
+          echo "Version: code=$VC name=$VN"
           cat > settings.gradle <<'EOF'
           pluginManagement {
               repositories { google(); mavenCentral(); gradlePluginPortal() }
@@ -92,7 +92,7 @@ jobs:
           }
           EOF
           sed -i "s/__VC__/$VC/; s/__VN__/$VN/" app/build.gradle
-          echo "Java faylları: $(ls $J | wc -l)"; ls $J
+          echo "Java files: $(ls $J | wc -l)"; ls $J
 
       - uses: actions/setup-java@v4
         with:
@@ -103,7 +103,7 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: APK-nı yığ
+      - name: Build the APK
         run: gradle assembleDebug --no-daemon --stacktrace
 
       - run: cp app/build/outputs/apk/debug/app-debug.apk SamirBeam-${{ env.APK_VN }}.apk
@@ -113,7 +113,7 @@ jobs:
           name: SamirBeam-APK
           path: SamirBeam-${{ env.APK_VN }}.apk
 
-      - name: Release yarat
+      - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.APK_VN }}

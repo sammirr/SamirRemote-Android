@@ -57,6 +57,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private TextView status, waitText, qualityDot;
     private int autoRetries;
     private View waitBox, keysRow, phoneRow;
+    private BeamView beam;
     private Button soundBtn;
     private boolean soundOn = true;
     private AudioOut audioOut;
@@ -100,7 +101,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         LinearLayout wb = new LinearLayout(this);
         wb.setOrientation(LinearLayout.VERTICAL);
         wb.setGravity(Gravity.CENTER);
-        wb.addView(new ProgressBar(this));
+        beam = new BeamView(this);                       // 5.6: şüa animasiyası (ProgressBar əvəzinə)
+        wb.addView(beam, new LinearLayout.LayoutParams(-1, Ui.dp(this, 120)));
         waitText = Ui.text(this, host + " — qoşulur…", 15, Ui.TEXT, false);
         waitText.setGravity(Gravity.CENTER);
         waitText.setPadding(Ui.dp(this, 24), Ui.dp(this, 12), Ui.dp(this, 24), 0);
@@ -209,7 +211,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (connecting || proto != null) return;     // 5.5: ikinci paralel qoşulma PC-də köhnəni qovur → sonsuz qopma
         connecting = true;
         waitBox.setVisibility(View.VISIBLE);
-        waitText.setText(host + " — qoşulur…");
+        if (autoRetries == 0) {
+            waitText.setText(host + " — qoşulur…");
+            beam.play(BeamView.CONNECTING, null);
+        } else if (beam.mode() != BeamView.LOST) {
+            beam.play(BeamView.RETRY, null);
+        }
         final boolean[] usedSaved = {false};
         final String[] pendingSalt = {null};
         final byte[][] pendingKey = {null};
@@ -273,7 +280,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 }
             } catch (Exception e) {
                 connecting = false;
-                fail(Proto.explain(e));
+                if (autoRetries > 0 && !finishing && !userClosed) {
+                    lastCloseReason = Proto.explain(e);   // 5.6: avtomatik təkrar zamanı bir uğursuz cəhd
+                    retryOrGiveUp(false);                 // dövrəni qırmasın — növbəti cəhd
+                } else {
+                    fail(Proto.explain(e));
+                }
             }
         }, "connect").start();
     }
@@ -290,6 +302,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             @Override public void onClosed() {
                 if (proto != p) return;                 // köhnə bağlantı — nəzərə alma
                 lastCloseReason = p.closeReason;
+                lastKicked = p.kicked;
                 ViewerActivity.this.onClosed();
             }
         };
@@ -335,8 +348,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     private void onConnected(Proto p) {
-        waitBox.setVisibility(View.GONE);
         autoRetries = 0;
+        Fx.play(this, Fx.CONNECTED);                      // 5.6
+        beam.play(BeamView.CONNECTED, () -> {
+            if (proto == p) waitBox.setVisibility(View.GONE);
+        });
+        waitText.setText("Qoşuldu");
         status.setText(Json.text(p.info.get("name"), host));
         // ekranı telefonun ölçüsünə uyğun göndərsin (internet qənaəti); uzun tərəf hər iki istiqamətdə
         DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -353,6 +370,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private void fail(String msg) {
         ui.post(() -> {
             if (isFinishing()) return;
+            Fx.play(this, Fx.LOST);
+            beam.play(BeamView.LOST, null);
             new AlertDialog.Builder(this, DLG)
                     .setTitle("Qoşulmaq olmadı")
                     .setMessage(msg)
@@ -437,18 +456,55 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     private static final int MAX_AUTO_RETRY = 15;
-    private volatile String lastCloseReason;    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
+    private volatile String lastCloseReason;
+    private volatile boolean lastKicked;    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
 
     @Override
     public void onClosed() {
         proto = null;
         if (finishing || userClosed) return;
+        if (lastKicked) {                                 // 5.6: qarşı tərəf qəsdən kəsdi — avtomatik qayıtma yoxdur
+            lastKicked = false;
+            ui.post(() -> {
+                if (isFinishing()) return;
+                Fx.play(this, Fx.LOST);
+                qualityDot.setTextColor(Ui.ORANGE);
+                waitBox.setVisibility(View.VISIBLE);
+                beam.play(BeamView.LOST, null);
+                waitText.setText(lastCloseReason != null ? lastCloseReason : "Qarşı tərəf bağlantını kəsdi.");
+                new AlertDialog.Builder(this, DLG)
+                        .setTitle("Bağlantı kəsildi")
+                        .setMessage(lastCloseReason != null ? lastCloseReason : "Qarşı tərəf bağlantını kəsdi.")
+                        .setPositiveButton("Yenidən qoşul", (d, w) -> {
+                            autoRetries = 0;
+                            connect(true);
+                        })
+                        .setNegativeButton("Geri", (d, w) -> finish())
+                        .setOnCancelListener(d -> finish())
+                        .show();
+            });
+            return;
+        }
+        retryOrGiveUp(true);
+    }
+
+    /** Avtomatik yenidən qoşulma. justLost — bağlantı indicə qopdu (səs + qırılma animasiyası bir dəfə). */
+    private void retryOrGiveUp(boolean justLost) {
         ui.post(() -> {
-            if (isFinishing()) return;
+            if (isFinishing() || userClosed || proto != null) return;
             if (autoRetries < MAX_AUTO_RETRY) {
+                boolean first = autoRetries == 0;
                 autoRetries++;
                 qualityDot.setTextColor(Ui.ORANGE);
                 waitBox.setVisibility(View.VISIBLE);
+                if (justLost && first) {
+                    Fx.play(this, Fx.LOST);
+                    beam.play(BeamView.LOST, () -> {
+                        if (proto == null && !isFinishing()) beam.play(BeamView.RETRY, null);
+                    });
+                } else if (beam.mode() != BeamView.LOST) {
+                    beam.play(BeamView.RETRY, null);
+                }
                 String why = lastCloseReason;
                 waitText.setText("Bağlantı qırıldı — avtomatik yenidən qoşulur… (" + autoRetries + "/" + MAX_AUTO_RETRY + ")"
                         + (why != null ? "\nSəbəb: " + why : ""));
@@ -457,6 +513,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 }, Math.min(5000L, 1200L * autoRetries));
                 return;
             }
+            Fx.play(this, Fx.LOST);
             new AlertDialog.Builder(this, DLG)
                     .setTitle("Bağlantı kəsildi")
                     .setMessage("Avtomatik yenidən qoşulma alınmadı. Qarşı kompüter bağladı və ya internet itdi.")

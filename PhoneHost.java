@@ -175,7 +175,15 @@ public final class PhoneHost {
 
     public void kick() {
         Session s = session;
-        if (s != null) s.close();
+        if (s == null) return;
+        new Thread(() -> {                         // 5.6: əvvəl client-ə "kəsildi" de (avtomatik qayıtmasın)
+            try {
+                s.ch.send('X', Json.str(Json.obj("code", "kicked", "msg", "Qarşı tərəf bağlantını kəsdi."))
+                        .getBytes(StandardCharsets.UTF_8));
+            } catch (Exception ignored) {
+            }
+            s.close();
+        }, "kick").start();
     }
 
     public String activeName() {

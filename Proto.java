@@ -320,6 +320,12 @@ public final class Proto {
                     case 'O':
                         l.onAudio(m.data);
                         break;
+                    case 'X': {                        // 5.6: qarşı tərəf qəsdən kəsdi — avtomatik qayıtma
+                        Map<String, Object> d = Json.parseObj(m.data);
+                        kicked = true;
+                        closeReason = Json.text(d.get("msg"), "Qarşı tərəf bağlantını kəsdi.");
+                        throw new IOException("kicked");
+                    }
                     default:
                         break;                         // fayl mesajları və s. — telefonda istifadə olunmur
                 }
@@ -334,6 +340,7 @@ public final class Proto {
 
     /** 5.5: bağlantı niyə bağlandı (null = məlum deyil). */
     public volatile String closeReason;
+    public volatile boolean kicked;                 // 5.6: qarşı tərəf "Bağlantını kəs" basdı
 
     static String shortReason(Exception e) {
         if (e instanceof java.io.EOFException) return "qarşı tərəf bağlantını bağladı";

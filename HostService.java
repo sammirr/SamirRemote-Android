@@ -290,6 +290,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         activeClient = name;
         PhoneInput in = input;
         if (in != null) in.sessionAwake(true);          // 5.4: qoşulan kimi ekran sönməsin
+        Fx.play(this, Fx.INCOMING);                     // 5.6: kimsə bu telefona qoşuldu — səs
         main.post(() -> updateRun(name));
     }
 
@@ -298,6 +299,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         activeClient = null;
         PhoneInput in = input;
         if (in != null) in.sessionAwake(false);         // 5.4: bağlantı kəsildi — normal sönmə vaxtına qayıt
+        Fx.play(this, Fx.BYE);                          // 5.6
         main.post(() -> updateRun(null));
     }
 

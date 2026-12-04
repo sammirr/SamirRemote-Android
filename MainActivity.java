@@ -766,12 +766,68 @@ public class MainActivity extends Activity {
         startActivity(i);
     }
 
+    /** Ayarlar: telefonun adı + 5.6 səs/animasiya seçimləri. */
     private void showSettings() {
-        ask(L.t("Bu telefonun adı (qarşı kompüterdə görünür)", "This phone's name (shown on the other computer)"),
-                Devices.clientName(this), txt -> {
-            Devices.setClientName(this, txt);
-            toast(L.t("Yadda saxlandı", "Saved"));
+        int p = Ui.dp(this, 20);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(p, Ui.dp(this, 8), p, 0);
+        box.addView(Ui.text(this, L.t("Bu telefonun adı (qarşı kompüterdə görünür)",
+                "This phone's name (shown on the other computer)"), 13, Ui.MUTED, false));
+        EditText e = Ui.input(this, "");
+        e.setText(Devices.clientName(this));
+        e.setSelection(e.getText().length());
+        box.addView(e, new LinearLayout.LayoutParams(-1, -2));
+
+        android.widget.CheckBox sounds = new android.widget.CheckBox(this);
+        sounds.setText(L.t("Səslər (açılış, qoşuldu, qopdu)", "Sounds (start, connected, lost)"));
+        sounds.setTextColor(Ui.TEXT);
+        sounds.setChecked(Fx.soundsOn(this));
+        android.widget.CheckBox anim = new android.widget.CheckBox(this);
+        anim.setText(L.t("Animasiyalar", "Animations"));
+        anim.setTextColor(Ui.TEXT);
+        anim.setChecked(Fx.animOn(this));
+        TextView volLbl = Ui.text(this, "", 13, Ui.MUTED, false);
+        android.widget.SeekBar vol = new android.widget.SeekBar(this);
+        vol.setMax(100);
+        vol.setProgress(Fx.volume(this));
+        volLbl.setText(L.t("Səs səviyyəsi: ", "Volume: ") + vol.getProgress() + "%");
+        vol.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(android.widget.SeekBar sb, int v, boolean user) {
+                volLbl.setText(L.t("Səs səviyyəsi: ", "Volume: ") + v + "%");
+            }
+            @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { }
+            @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {
+                if (!sounds.isChecked()) return;
+                Fx.save(MainActivity.this, true, anim.isChecked(), sb.getProgress());   // sınaq: dərhal eşit
+                Fx.play(MainActivity.this, Fx.CONNECTED);
+            }
         });
+        LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-1, -2);
+        gap.topMargin = Ui.dp(this, 12);
+        box.addView(sounds, gap);
+        box.addView(anim, new LinearLayout.LayoutParams(-1, -2));
+        LinearLayout.LayoutParams gap2 = new LinearLayout.LayoutParams(-1, -2);
+        gap2.topMargin = Ui.dp(this, 6);
+        box.addView(volLbl, gap2);
+        box.addView(vol, new LinearLayout.LayoutParams(-1, -2));
+        TextView note = Ui.text(this, L.t("Telefon səssiz rejimdədirsə səs çalınmır.",
+                "No sound when the phone is on silent."), 11, Ui.GRAY, false);
+        note.setPadding(0, Ui.dp(this, 4), 0, 0);
+        box.addView(note);
+
+        ScrollView sv = new ScrollView(this);
+        sv.addView(box);
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(L.t("Ayarlar", "Settings"))
+                .setView(sv)
+                .setPositiveButton(L.t("Yadda saxla", "Save"), (dlg, w) -> {
+                    Devices.setClientName(this, e.getText().toString());
+                    Fx.save(this, sounds.isChecked(), anim.isChecked(), vol.getProgress());
+                    toast(L.t("Yadda saxlandı", "Saved"));
+                })
+                .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
+                .show();
     }
 
     private void showHelp() {

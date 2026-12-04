@@ -530,6 +530,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (rtt instanceof Number) t.append(L.t(" · gecikmə ", " · latency ")).append(((Number) rtt).longValue()).append(" ms");
         if (lvl instanceof Number) t.append(L.t(" · keyfiyyət ", " · quality ")).append(((Number) lvl).longValue())
                 .append("/").append(Json.num(s.get("lvls"), 5));
+        if (Json.bool(s.get("overlay_hidden")))          // 6.4: qarşı telefonun paneli paylaşımda gizlədilir
+            t.append(L.t("  ·  ⚠ Qarşı telefonun yuxarı paneli görünmür (orada Əlçatımlılığı söndürüb yenidən aç)",
+                    "  ·  ⚠ The other phone's top panel isn't visible (turn its Accessibility off and on again)"));
         if (Json.bool(s.get("fg_admin")))                // 5.5: PC-də ön planda admin pəncərəsi var
             t.append(L.t("  ·  ⚠ Admin pəncərə — idarə olunmur (PC-də Administrator rejimi lazımdır)", "  ·  ⚠ Admin window — can't control (enable Administrator mode on the PC)"));
         final long fpsF = fps;

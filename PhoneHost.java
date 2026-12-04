@@ -79,6 +79,9 @@ public final class PhoneHost {
         void log(String msg);
         default boolean tlsRequired() { return false; }        // yalnız şifrəli qoşulma qəbul et
         default void audioMute(boolean mute) { }               // 6.4: səs kompüterə gedəndə telefonun özündə səssiz
+        /** 6.4: sistem paneli açıqdırsa onun şəkli (paylaşım paneli göstərməyəndə), yoxsa null. */
+        default Img overlayFrame(int tw, int th) { return null; }
+        default boolean overlayHidden() { return false; }        // panel açıqdır, amma şəkil almaq mümkün olmadı
     }
 
     /** Fayllar: kök qovluqlar və qəbul qovluğu. */
@@ -461,6 +464,7 @@ public final class PhoneHost {
         final boolean clientH264;
         volatile String codec = "jpeg";
         VideoSource vsrc;
+        boolean overlayShown;                       // 6.4: H.264 zamanı panel şəkli göndərilir
         volatile boolean alive = true;
         volatile boolean audioOn;
         volatile Object[] preset = PRESETS[0];
@@ -692,7 +696,8 @@ public final class PhoneHost {
                         lastStats = now;
                         Map<String, Object> st = Json.obj("rtt", rttMs >= 0 ? (Object) rttMs : null,
                                 "fps", Math.round(fps * 10) / 10.0, "kbps", (long) kbps,
-                                "lvl", null, "lvls", 5, "cap", 0, "enc", 0);
+                                "lvl", null, "lvls", 5, "cap", 0, "enc", 0,
+                                "overlay_hidden", PhoneHost.this.cb.overlayHidden());
                         try {
                             st.putAll(cb.deviceInfo());
                         } catch (Exception ignored) {
@@ -721,16 +726,17 @@ public final class PhoneHost {
                     long ver = screen.version();
                     Object[] pr = effectivePreset();
                     int fpsCap = (Integer) pr[3];
-                    if (ver == lastVersion && !force) {
+                    int[] t = targetSize(sz[0], sz[1], (Integer) pr[1]);
+                    Img ov = PhoneHost.this.cb.overlayFrame(t[0], t[1]);    // 6.4: panel açıqdır — onun şəkli
+                    if (ov == null && ver == lastVersion && !force) {
                         Thread.sleep(15);
                         continue;
                     }
                     boolean full = force || now - lastFull > 10_000;
                     force = false;
                     lastVersion = ver;
-                    int[] t = targetSize(sz[0], sz[1], (Integer) pr[1]);
                     long t0 = System.currentTimeMillis();
-                    Img img = screen.scaled(t[0], t[1]);
+                    Img img = ov != null ? ov : screen.scaled(t[0], t[1]);
                     if (img == null) {
                         Thread.sleep(30);
                         continue;
@@ -779,7 +785,7 @@ public final class PhoneHost {
                     prevW = t[0];
                     prevH = t[1];
                     long spent = System.currentTimeMillis() - t0;
-                    long wait = 1000 / fpsCap - spent;
+                    long wait = (ov != null ? 340 : 1000 / fpsCap) - spent;
                     if (wait > 0) Thread.sleep(wait);
                 }
             } catch (Exception e) {
@@ -863,7 +869,8 @@ public final class PhoneHost {
                                 "lvls", 5,
                                 "cap", 0,
                                 "enc", 1,
-                                "codec", "h264");
+                                "codec", "h264",
+                                "overlay_hidden", PhoneHost.this.cb.overlayHidden());
                         try {
                             st.putAll(PhoneHost.this.cb.deviceInfo());
                         } catch (Exception ignored) {
@@ -943,6 +950,41 @@ public final class PhoneHost {
                                 continue;
                             }
                         }
+                    }
+
+                    // --- 6.4: sistem paneli açıqdır və paylaşım onu göstərmir — ekran şəklini JPEG kimi göndər ---
+                    Img ov = PhoneHost.this.cb.overlayFrame(w, h);
+                    if (ov != null) {
+                        try {
+                            byte[] j = ov.jpeg(0, 0, w, h, 70);
+                            java.nio.ByteBuffer fb = java.nio.ByteBuffer.allocate(18 + j.length);
+                            seq++;
+                            fb.putInt(seq).putShort((short) w).putShort((short) h).putShort((short) 1)
+                                    .putShort((short) 0).putShort((short) 0).putInt(j.length).put(j);
+                            synchronized (flow) {
+                                inflight++;
+                                if (inflight == 1) lastAckAt = System.currentTimeMillis();
+                                sentTimes.add(new long[]{seq, System.currentTimeMillis()});
+                                if (sentTimes.size() > 20) sentTimes.remove(0);
+                            }
+                            ch.send('F', fb.array());
+                            frames++;
+                            bytes += j.length;
+                        } finally {
+                            ov.release();
+                        }
+                        overlayShown = true;
+                        for (int k = 0; k < 10; k++) {            // kodlayıcının növbəsi dolmasın
+                            if (vsrc.poll(new boolean[1], 0) == null) break;
+                        }
+                        Thread.sleep(330);
+                        lastOut = System.currentTimeMillis();
+                        continue;
+                    }
+                    if (overlayShown) {                          // panel bağlandı — H.264 tam kadrla qayıtsın
+                        overlayShown = false;
+                        vsrc.requestKeyframe();
+                        lastKeyReq = now;
                     }
 
                     boolean[] key = new boolean[1];

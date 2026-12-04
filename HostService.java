@@ -378,6 +378,59 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         }
     }
 
+    // ------------------------------------------------------------ 6.4: sistem paneli kompüterdə görünsün
+    private volatile boolean overlayHiddenNow;
+
+    @Override
+    public PhoneHost.Img overlayFrame(int tw, int th) {
+        RemoteInputService s = RemoteInputService.instance;
+        if (s == null || !s.systemOverlayOpen()) {
+            overlayHiddenNow = false;
+            return null;
+        }
+        android.graphics.Bitmap b = s.freshShot();
+        if (b == null) {
+            overlayHiddenNow = s.shotError != 0 || Build.VERSION.SDK_INT < 30;
+            return null;
+        }
+        overlayHiddenNow = false;
+        final android.graphics.Bitmap bmp;
+        try {
+            bmp = android.graphics.Bitmap.createScaledBitmap(b, Math.max(1, tw), Math.max(1, th), true);
+        } catch (Exception e) {
+            return null;
+        }
+        return new PhoneHost.Img() {
+            @Override
+            public int[] pixels() {
+                int w = bmp.getWidth(), h = bmp.getHeight();
+                int[] px = new int[w * h];
+                bmp.getPixels(px, 0, w, 0, 0, w, h);
+                return px;
+            }
+
+            @Override
+            public byte[] jpeg(int x, int y, int w, int h, int quality) {
+                android.graphics.Bitmap part = (x == 0 && y == 0 && w == bmp.getWidth() && h == bmp.getHeight())
+                        ? bmp : android.graphics.Bitmap.createBitmap(bmp, x, y, w, h);
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(65536);
+                part.compress(android.graphics.Bitmap.CompressFormat.JPEG, quality, bo);
+                if (part != bmp) part.recycle();
+                return bo.toByteArray();
+            }
+
+            @Override
+            public void release() {
+                if (bmp != b) bmp.recycle();
+            }
+        };
+    }
+
+    @Override
+    public boolean overlayHidden() {
+        return overlayHiddenNow;
+    }
+
     @Override
     public boolean tlsRequired() {
         return HostPrefs.tlsRequired(this);

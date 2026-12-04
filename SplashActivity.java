@@ -13,9 +13,9 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Açılış ekranı (5.6): "SamirBeam" hərfləri yığılır, telefon ⇄ kompüter şüası çəkilir, 3 notlu səs. */
+/** Açılış ekranı (5.8): SplashView animasiyası. Səs yoxdur. Toxunanda dərhal keçir. */
 public class SplashActivity extends Activity {
-    private static final long SHOW_MS = 1700;
+    private static final long SHOW_MS = 1500;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean went;
@@ -31,33 +31,19 @@ public class SplashActivity extends Activity {
         root.setBackgroundColor(Ui.BG);
         root.setOnClickListener(v -> go());
 
-        // 5.6: şüa animasiyası (telefon ⇄ kompüter)
-        BeamView beam = new BeamView(this);
-        root.addView(beam, new LinearLayout.LayoutParams(-1, Ui.dp(this, 130)));
-
-        TextView title = Ui.text(this, "", 30, Ui.TEXT, true);
-        title.setText(Ui.brand());
-        title.setGravity(Gravity.CENTER);
-        title.setLetterSpacing(0.04f);
-        title.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 4));
-        root.addView(title);
-
-        TextView sub = Ui.text(this, L.t("Uzaqdan idarə, bir toxunuşla", "Remote control, one tap away"),
-                14, Ui.MUTED, false);
-        sub.setGravity(Gravity.CENTER);
-        root.addView(sub);
+        // 5.8: açılış animasiyası (hərflər düşür, işıq zolağı, parıltılı şüa, qığılcımlar) — səssiz
+        SplashView anim = new SplashView(this, L.t("Uzaqdan idarə, bir toxunuşla", "Remote control, one tap away"));
+        root.addView(anim, new LinearLayout.LayoutParams(-1, Ui.dp(this, 360)));
 
         TextView by = Ui.text(this, L.t("Samir tərəfindən hazırlanıb", "Made by Samir"), 11, Ui.GRAY, false);
         by.setGravity(Gravity.CENTER);
-        by.setPadding(0, Ui.dp(this, 36), 0, 0);
+        by.setPadding(0, Ui.dp(this, 8), 0, 0);
         root.addView(by);
 
         setContentView(root);
-        boolean anim = Fx.animOn(this);
-        animate(title, sub, by, anim);
-        beam.play(BeamView.OPEN, null);
-        Fx.play(this, Fx.OPEN);
-        ui.postDelayed(this::go, anim ? SHOW_MS : 700);
+        by.setAlpha(0f);
+        by.animate().alpha(1f).setStartDelay(2600).setDuration(500).start();
+        ui.postDelayed(this::go, Fx.animOn(this) ? SplashView.TOTAL_MS + 300 : 700);
     }
 
     private android.graphics.drawable.GradientDrawable ringDrawable(int color, int widthDp) {
@@ -66,29 +52,6 @@ public class SplashActivity extends Activity {
         g.setColor(0);
         g.setStroke(Ui.dp(this, widthDp), color);
         return g;
-    }
-
-    /** Hərflər aralı və görünməz başlayır, sonra yerinə yığılır (şüa ilə eyni anda). */
-    private void animate(TextView title, View sub, View by, boolean anim) {
-        if (!anim) return;
-        title.setAlpha(0f);
-        pulse = ValueAnimator.ofFloat(0f, 1f);
-        pulse.setDuration(900);
-        pulse.setInterpolator(new DecelerateInterpolator());
-        pulse.addUpdateListener(a -> {
-            float v = (float) a.getAnimatedValue();
-            title.setAlpha(v);
-            title.setLetterSpacing(0.04f + 0.6f * (1f - v));
-        });
-        pulse.start();
-        long delay = 500;
-        for (View v : new View[]{sub, by}) {
-            v.setAlpha(0f);
-            v.setTranslationY(Ui.dp(this, 14));
-            v.animate().alpha(1f).translationY(0).setStartDelay(delay).setDuration(450)
-                    .setInterpolator(new DecelerateInterpolator()).start();
-            delay += 150;
-        }
     }
 
     private void go() {

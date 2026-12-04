@@ -41,9 +41,9 @@ import java.util.concurrent.Executors;
 /** Uzaq ekran pəncərəsi. */
 public class ViewerActivity extends Activity implements RemoteView.Host, Proto.Listener {
     private static final int DLG = MainActivity.DIALOG_THEME;
-    private static final String[][] QUALITY = {
-            {"auto", "Avtomatik (tövsiyə olunur)"}, {"low", "Aşağı (zəif internet)"},
-            {"medium", "Orta"}, {"high", "Yüksək"}, {"max", "Maksimum"}};
+    private final String[][] QUALITY = {
+            {"auto", L.t("Avtomatik (tövsiyə olunur)", "Automatic (recommended)")}, {"low", L.t("Aşağı (zəif internet)", "Low (weak internet)")},
+            {"medium", L.t("Orta", "Medium")}, {"high", L.t("Yüksək", "High")}, {"max", L.t("Maksimum", "Maximum")}};
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService sender = Executors.newSingleThreadExecutor();
@@ -103,7 +103,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         wb.setGravity(Gravity.CENTER);
         beam = new BeamView(this);                       // 5.6: şüa animasiyası (ProgressBar əvəzinə)
         wb.addView(beam, new LinearLayout.LayoutParams(-1, Ui.dp(this, 120)));
-        waitText = Ui.text(this, host + " — qoşulur…", 15, Ui.TEXT, false);
+        waitText = Ui.text(this, host + L.t(" — qoşulur…", " — connecting…"), 15, Ui.TEXT, false);
         waitText.setGravity(Gravity.CENTER);
         waitText.setPadding(Ui.dp(this, 24), Ui.dp(this, 12), Ui.dp(this, 24), 0);
         wb.addView(waitText);
@@ -139,12 +139,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
         // telefon düymələri (qarşı tərəf telefondursa görünür)
         LinearLayout ph = row();
-        String[][] pk = {{"☀ Ekranı yandır", "wake"}, {"◀ Geri", "back"}, {"⬤ Ana ekran", "home"},
-                {"▢ Son tətbiqlər", "recents"}, {"🔔 Bildirişlər", "notifications"}, {"🔉", "vol_down"},
-                {"🔊", "vol_up"}, {"🔒 Kilidlə", "lock"}, {"📸 Ekran şəkli", "screenshot"},
-                {"⏻ Söndür menyusu", "power"}};
+        String[][] pk = {{L.t("☀ Ekranı yandır", "☀ Wake screen"), "wake"}, {L.t("◀ Geri", "◀ Back"), "back"}, {L.t("⬤ Ana ekran", "⬤ Home"), "home"},
+                {L.t("▢ Son tətbiqlər", "▢ Recents"), "recents"}, {L.t("🔔 Bildirişlər", "🔔 Notifications"), "notifications"}, {"🔉", "vol_down"},
+                {"🔊", "vol_up"}, {L.t("🔒 Kilidlə", "🔒 Lock"), "lock"}, {L.t("📸 Ekran şəkli", "📸 Screenshot"), "screenshot"},
+                {L.t("⏻ Söndür menyusu", "⏻ Power menu"), "power"}};
         for (String[] k : pk) ph.addView(small(k[0], () -> sendEvent(Json.obj("t", "phone", "a", k[1]))));
-        soundBtn = small("🔈 Səs: açıq", this::toggleSound);
+        soundBtn = small(L.t("🔈 Səs: açıq", "🔈 Sound: on"), this::toggleSound);
         ph.addView(soundBtn);
         phoneRow = wrap(ph);
         phoneRow.setVisibility(View.GONE);
@@ -153,14 +153,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         // əsas alt panel
         LinearLayout bar = row();
         bar.addView(small("⌨ Klaviatura", this::toggleKeyboard));
-        bar.addView(small("Düymələr", () ->
+        bar.addView(small(L.t("Düymələr", "Keys"), () ->
                 keysRow.setVisibility(keysRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
-        bar.addView(small("📋 Mətni göndər", this::pushClipboard));
-        bar.addView(small("Tapşırıq meneceri", this::taskManager));
-        bar.addView(small("Keyfiyyət", this::chooseQuality));
+        bar.addView(small(L.t("📋 Mətni göndər", "📋 Send text"), this::pushClipboard));
+        bar.addView(small(L.t("Tapşırıq meneceri", "Task Manager"), this::taskManager));
+        bar.addView(small(L.t("Keyfiyyət", "Quality"), this::chooseQuality));
         bar.addView(small("Monitor", this::chooseMonitor));
-        bar.addView(small("⤢ Sığdır", () -> view.resetView()));
-        Button close = small("✕ Bağla", this::askClose);
+        bar.addView(small(L.t("⤢ Sığdır", "⤢ Fit"), () -> view.resetView()));
+        Button close = small(L.t("✕ Bağla", "✕ Close"), this::askClose);
         close.setBackground(Ui.round(this, Ui.ACCENT, 6));
         bar.addView(close);
         root.addView(wrap(bar));
@@ -212,7 +212,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         connecting = true;
         waitBox.setVisibility(View.VISIBLE);
         if (autoRetries == 0) {
-            waitText.setText(host + " — qoşulur…");
+            waitBox.animate().cancel();
+            waitBox.setAlpha(1f);
+            waitBox.setBackground(null);
+            waitText.setText(host + L.t(" — qoşulur…", " — connecting…"));
             beam.play(BeamView.CONNECTING, null);
         } else if (beam.mode() != BeamView.LOST) {
             beam.play(BeamView.RETRY, null);
@@ -232,14 +235,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     }
                     String[] pw = askPassword(name);
                     if (pw == null) return null;
-                    ui.post(() -> waitText.setText("Şifrə yoxlanılır…"));
+                    ui.post(() -> waitText.setText(L.t("Şifrə yoxlanılır…", "Checking password…")));
                     byte[] key = Proto.deriveKey(pw[0], salt);
                     pendingSalt[0] = saltHex;
                     pendingKey[0] = key;
                     remember[0] = pw[1] != null;
                     return key;
                 }, Devices.clientName(this), () -> ui.post(() ->
-                        waitText.setText("Qarşı kompüterdə \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)")), 10_000);
+                        waitText.setText(L.t("Qarşı kompüterdə \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other computer…\n(30 seconds)"))), 10_000);
 
                 String pcName = Json.text(p.hello.get("name"), "");
                 Devices.update(this, host, port, d -> {
@@ -272,7 +275,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     ui.post(() -> connect(false));      // saxlanan şifrə köhnəlib — yenidən soruş
                 } else if ("bad_pw".equals(e.code)) {
                     ui.post(() -> {
-                        Toast.makeText(this, "Şifrə səhvdir", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, L.t("Şifrə səhvdir", "Wrong password"), Toast.LENGTH_SHORT).show();
                         connect(false);
                     });
                 } else {
@@ -321,22 +324,22 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             box.setOrientation(LinearLayout.VERTICAL);
             int p = Ui.dp(this, 20);
             box.setPadding(p, Ui.dp(this, 8), p, 0);
-            EditText e = Ui.input(this, "Şifrə");
+            EditText e = Ui.input(this, L.t("Şifrə", "Password"));
             e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             box.addView(e, new LinearLayout.LayoutParams(-1, -2));
             CheckBox cb = new CheckBox(this);
-            cb.setText("Şifrəni yadda saxla");
+            cb.setText(L.t("Şifrəni yadda saxla", "Remember password"));
             cb.setTextColor(Ui.TEXT);
             cb.setChecked(true);
             box.addView(cb);
             AlertDialog dlg = new AlertDialog.Builder(this, DLG)
-                    .setTitle((pcName == null || pcName.isEmpty() ? host : pcName) + " — şifrə")
+                    .setTitle((pcName == null || pcName.isEmpty() ? host : pcName) + L.t(" — şifrə", " — password"))
                     .setView(box)
-                    .setPositiveButton("Qoşul", (d, w) -> {
+                    .setPositiveButton(L.t("Qoşul", "Connect"), (d, w) -> {
                         result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null};
                         latch.countDown();
                     })
-                    .setNegativeButton("Ləğv et", (d, w) -> latch.countDown())
+                    .setNegativeButton(L.t("Ləğv et", "Cancel"), (d, w) -> latch.countDown())
                     .setOnCancelListener(d -> latch.countDown())
                     .create();
             dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
@@ -348,12 +351,21 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     private void onConnected(Proto p) {
+        boolean reconnect = autoRetries > 0;
         autoRetries = 0;
         Fx.play(this, Fx.CONNECTED);                      // 5.6
-        beam.play(BeamView.CONNECTED, () -> {
-            if (proto == p) waitBox.setVisibility(View.GONE);
-        });
-        waitText.setText("Qoşuldu");
+        beam.setDevices(true, Json.bool(p.info.get("phone")));   // 5.8: telefondan (sol) qarşı tərəfə (sağ)
+        if (reconnect) {                                  // yenidən qoşulma — qısa effekt
+            beam.play(BeamView.CONNECTED, () -> {
+                if (proto == p) waitBox.setVisibility(View.GONE);
+            });
+        } else {                                          // 5.8: 1.5 san yaşıl keçid, sonra ekran açılır
+            showLinkBackdrop();
+            beam.play(BeamView.LINK, () -> {
+                if (proto == p) hideLinkBackdrop();
+            });
+        }
+        waitText.setText(L.t("Qoşuldu", "Connected"));
         status.setText(Json.text(p.info.get("name"), host));
         // ekranı telefonun ölçüsünə uyğun göndərsin (internet qənaəti); uzun tərəf hər iki istiqamətdə
         DisplayMetrics dm = getResources().getDisplayMetrics();
@@ -367,16 +379,69 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         hideSystemBars();
     }
 
+    // ------------------------------------------------------------ 5.8: yaşıl keçid fonu
+    private android.animation.ValueAnimator linkAnim;
+
+    private void showLinkBackdrop() {
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+        g.setColors(new int[]{0xFF0F4A30, 0xFF06281A});
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        g.setGradientRadius(Math.max(dm.widthPixels, dm.heightPixels) * 0.6f);
+        g.setAlpha(0);
+        waitBox.setBackground(g);
+        waitBox.setAlpha(1f);
+        waitBox.setVisibility(View.VISIBLE);
+        if (linkAnim != null) linkAnim.cancel();
+        linkAnim = android.animation.ValueAnimator.ofInt(0, 255);
+        linkAnim.setDuration(Fx.animOn(this) ? 250 : 0);
+        linkAnim.addUpdateListener(a -> g.setAlpha((int) a.getAnimatedValue()));
+        linkAnim.start();
+    }
+
+    /** 5.8: bağlantı kəsildi — qırmızı fon (yumşaq qırmızı işıq ortada). */
+    private void showLostBackdrop() {
+        waitBox.animate().cancel();
+        if (linkAnim != null) linkAnim.cancel();
+        android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
+        g.setGradientType(android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT);
+        g.setColors(new int[]{0xFF4A1010, 0xFF1C0606});
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        g.setGradientRadius(Math.max(dm.widthPixels, dm.heightPixels) * 0.6f);
+        boolean fresh = waitBox.getVisibility() != View.VISIBLE || !(waitBox.getBackground() instanceof
+                android.graphics.drawable.GradientDrawable);
+        waitBox.setBackground(g);
+        waitBox.setAlpha(1f);
+        waitBox.setVisibility(View.VISIBLE);
+        if (fresh && Fx.animOn(this)) {
+            g.setAlpha(0);
+            linkAnim = android.animation.ValueAnimator.ofInt(0, 255);
+            linkAnim.setDuration(300);
+            linkAnim.addUpdateListener(a -> g.setAlpha((int) a.getAnimatedValue()));
+            linkAnim.start();
+        }
+    }
+
+    private void hideLinkBackdrop() {
+        if (linkAnim != null) linkAnim.cancel();
+        waitBox.animate().alpha(0f).setDuration(Fx.animOn(this) ? 300 : 0).withEndAction(() -> {
+            waitBox.setVisibility(View.GONE);
+            waitBox.setAlpha(1f);
+            waitBox.setBackground(null);
+        }).start();
+    }
+
     private void fail(String msg) {
         ui.post(() -> {
             if (isFinishing()) return;
             Fx.play(this, Fx.LOST);
+            showLostBackdrop();
             beam.play(BeamView.LOST, null);
             new AlertDialog.Builder(this, DLG)
-                    .setTitle("Qoşulmaq olmadı")
+                    .setTitle(L.t("Qoşulmaq olmadı", "Couldn't connect"))
                     .setMessage(msg)
-                    .setPositiveButton("Yenidən cəhd et", (d, w) -> connect(true))
-                    .setNegativeButton("Geri", (d, w) -> finish())
+                    .setPositiveButton(L.t("Yenidən cəhd et", "Try again"), (d, w) -> connect(true))
+                    .setNegativeButton(L.t("Geri", "Back"), (d, w) -> finish())
                     .setOnCancelListener(d -> finish())
                     .show();
         });
@@ -398,11 +463,11 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         Proto p = proto;
         if (p != null && p.info != null) t.append(Json.text(p.info.get("name"), host)).append("  ·  ");
         t.append(fps).append(" kadr/san · ").append(kb).append(" KB/s");
-        if (rtt instanceof Number) t.append(" · gecikmə ").append(((Number) rtt).longValue()).append(" ms");
-        if (lvl instanceof Number) t.append(" · keyfiyyət ").append(((Number) lvl).longValue())
+        if (rtt instanceof Number) t.append(L.t(" · gecikmə ", " · latency ")).append(((Number) rtt).longValue()).append(" ms");
+        if (lvl instanceof Number) t.append(L.t(" · keyfiyyət ", " · quality ")).append(((Number) lvl).longValue())
                 .append("/").append(Json.num(s.get("lvls"), 5));
         if (Json.bool(s.get("fg_admin")))                // 5.5: PC-də ön planda admin pəncərəsi var
-            t.append("  ·  ⚠ Admin pəncərə — idarə olunmur (PC-də Administrator rejimi lazımdır)");
+            t.append(L.t("  ·  ⚠ Admin pəncərə — idarə olunmur (PC-də Administrator rejimi lazımdır)", "  ·  ⚠ Admin window — can't control (enable Administrator mode on the PC)"));
         final long fpsF = fps;
         final long rttF = rtt instanceof Number ? ((Number) rtt).longValue() : -1;
         ui.post(() -> {
@@ -434,7 +499,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     private void toggleSound() {
         soundOn = !soundOn;
-        soundBtn.setText(soundOn ? "🔈 Səs: açıq" : "🔇 Səs: bağlı");
+        soundBtn.setText(soundOn ? L.t("🔈 Səs: açıq", "🔈 Sound: on") : L.t("🔇 Səs: bağlı", "🔇 Sound: off"));
         if (soundOn) startSound();
         else {
             sendEvent(Json.obj("t", "audio", "on", false));
@@ -469,17 +534,17 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 if (isFinishing()) return;
                 Fx.play(this, Fx.LOST);
                 qualityDot.setTextColor(Ui.ORANGE);
-                waitBox.setVisibility(View.VISIBLE);
+                showLostBackdrop();
                 beam.play(BeamView.LOST, null);
-                waitText.setText(lastCloseReason != null ? lastCloseReason : "Qarşı tərəf bağlantını kəsdi.");
+                waitText.setText(lastCloseReason != null ? lastCloseReason : L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection."));
                 new AlertDialog.Builder(this, DLG)
-                        .setTitle("Bağlantı kəsildi")
-                        .setMessage(lastCloseReason != null ? lastCloseReason : "Qarşı tərəf bağlantını kəsdi.")
-                        .setPositiveButton("Yenidən qoşul", (d, w) -> {
+                        .setTitle(L.t("Bağlantı kəsildi", "Disconnected"))
+                        .setMessage(lastCloseReason != null ? lastCloseReason : L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection."))
+                        .setPositiveButton(L.t("Yenidən qoşul", "Reconnect"), (d, w) -> {
                             autoRetries = 0;
                             connect(true);
                         })
-                        .setNegativeButton("Geri", (d, w) -> finish())
+                        .setNegativeButton(L.t("Geri", "Back"), (d, w) -> finish())
                         .setOnCancelListener(d -> finish())
                         .show();
             });
@@ -496,7 +561,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 boolean first = autoRetries == 0;
                 autoRetries++;
                 qualityDot.setTextColor(Ui.ORANGE);
-                waitBox.setVisibility(View.VISIBLE);
+                showLostBackdrop();
                 if (justLost && first) {
                     Fx.play(this, Fx.LOST);
                     beam.play(BeamView.LOST, () -> {
@@ -506,22 +571,25 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     beam.play(BeamView.RETRY, null);
                 }
                 String why = lastCloseReason;
-                waitText.setText("Bağlantı qırıldı — avtomatik yenidən qoşulur… (" + autoRetries + "/" + MAX_AUTO_RETRY + ")"
-                        + (why != null ? "\nSəbəb: " + why : ""));
+                waitText.setText(L.t("Bağlantı qırıldı — avtomatik yenidən qoşulur… (", "Connection lost — reconnecting automatically… (") + autoRetries + "/" + MAX_AUTO_RETRY + ")"
+                        + (why != null ? L.t("\nSəbəb: ", "\nReason: ") + why : ""));
                 ui.postDelayed(() -> {
                     if (!isFinishing() && !userClosed) connect(true);
                 }, Math.min(5000L, 1200L * autoRetries));
                 return;
             }
             Fx.play(this, Fx.LOST);
+            showLostBackdrop();
+            beam.play(BeamView.LOST, null);
+            waitText.setText(L.t("Bağlantı kəsildi", "Disconnected"));
             new AlertDialog.Builder(this, DLG)
-                    .setTitle("Bağlantı kəsildi")
-                    .setMessage("Avtomatik yenidən qoşulma alınmadı. Qarşı kompüter bağladı və ya internet itdi.")
-                    .setPositiveButton("Yenidən qoşul", (d, w) -> {
+                    .setTitle(L.t("Bağlantı kəsildi", "Disconnected"))
+                    .setMessage(L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı kompüter bağladı və ya internet itdi.", "Automatic reconnect failed. The other computer closed or the internet dropped."))
+                    .setPositiveButton(L.t("Yenidən qoşul", "Reconnect"), (d, w) -> {
                         autoRetries = 0;
                         connect(true);
                     })
-                    .setNegativeButton("Geri", (d, w) -> finish())
+                    .setNegativeButton(L.t("Geri", "Back"), (d, w) -> finish())
                     .setOnCancelListener(d -> finish())
                     .show();
         });
@@ -622,13 +690,17 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
      *  5.5: təsadüfən basılmasın deyə əvvəlcə soruşur və admin məsələsini izah edir. */
     private void taskManager() {
         new AlertDialog.Builder(this, DLG)
-                .setTitle("Tapşırıq meneceri (Task Manager)")
-                .setMessage("Task Manager kompüterdə ADMİN hüququ ilə açılır. SamirBeam kompüterdə adi rejimdə "
+                .setTitle(L.t("Tapşırıq meneceri (Task Manager)", "Task Manager"))
+                .setMessage(L.t("Task Manager kompüterdə ADMİN hüququ ilə açılır. SamirBeam kompüterdə adi rejimdə "
                         + "işləyirsə, onu görəcəksən, amma klikləyə bilməyəcəksən (Windows qadağası).\n\n"
                         + "İdarə etmək üçün kompüterdə: SamirBeam → ⚙ Ayarlar → \"Administrator rejimi\".\n\n"
-                        + "Açım?")
-                .setPositiveButton("Aç", (d, w) -> sendTaskManager())
-                .setNegativeButton("Ləğv et", null)
+                        + "Açım?",
+                        "Task Manager runs with ADMIN rights on the computer. If SamirBeam runs in normal mode there, "
+                        + "you'll see it but won't be able to click it (a Windows restriction).\n\n"
+                        + "To control it, on the computer: SamirBeam → ⚙ Settings → \"Administrator mode\".\n\n"
+                        + "Open it?"))
+                .setPositiveButton(L.t("Aç", "Open"), (d, w) -> sendTaskManager())
+                .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
                 .show();
     }
 
@@ -656,15 +728,15 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             ClipData c = cm.getPrimaryClip();
             CharSequence t = c != null && c.getItemCount() > 0 ? c.getItemAt(0).coerceToText(this) : null;
             if (t == null || t.length() == 0) {
-                Toast.makeText(this, "Telefonda kopyalanmış mətn yoxdur", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, L.t("Telefonda kopyalanmış mətn yoxdur", "No copied text on the phone"), Toast.LENGTH_SHORT).show();
                 return;
             }
             String s = t.toString();
             Proto p = proto;
             if (p != null) sender.execute(() -> p.sendClipboard(s));
-            Toast.makeText(this, "Mətn kompüterə göndərildi — orada Ctrl+V bas", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, L.t("Mətn kompüterə göndərildi — orada Ctrl+V bas", "Text sent to the computer — press Ctrl+V there"), Toast.LENGTH_SHORT).show();
         } catch (Exception e) {
-            Toast.makeText(this, "Mətni oxumaq olmadı", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, L.t("Mətni oxumaq olmadı", "Couldn't read the text"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -672,7 +744,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         String[] labels = new String[QUALITY.length];
         for (int i = 0; i < QUALITY.length; i++) labels[i] = QUALITY[i][1];
         new AlertDialog.Builder(this, DLG)
-                .setTitle("Keyfiyyət")
+                .setTitle(L.t("Keyfiyyət", "Quality"))
                 .setItems(labels, (d, w) -> sendEvent(Json.obj("t", "cfg", "preset", QUALITY[w][0])))
                 .show();
     }
@@ -683,14 +755,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (p == null || !(p.info.get("monitors") instanceof List)) return;
         List<Object> mons = (List<Object>) p.info.get("monitors");
         if (mons.size() <= 2) {
-            Toast.makeText(this, "Qarşıda bir monitor var", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, L.t("Qarşıda bir monitor var", "The other side has one monitor"), Toast.LENGTH_SHORT).show();
             return;
         }
         String[] labels = new String[mons.size()];
         for (int i = 0; i < mons.size(); i++) {
             Map<String, Object> m = (Map<String, Object>) mons.get(i);
             String size = Json.num(m.get("w"), 0) + "×" + Json.num(m.get("h"), 0);
-            labels[i] = (i == 0 ? "Bütün ekranlar" : "Monitor " + i) + "  (" + size + ")";
+            labels[i] = (i == 0 ? L.t("Bütün ekranlar", "All screens") : "Monitor " + i) + "  (" + size + ")";
         }
         new AlertDialog.Builder(this, DLG)
                 .setTitle("Monitor")
@@ -700,12 +772,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     private void askClose() {
         new AlertDialog.Builder(this, DLG)
-                .setTitle("Bağlantını kəs?")
-                .setPositiveButton("Bəli, kəs", (d, w) -> {
+                .setTitle(L.t("Bağlantını kəs?", "Disconnect?"))
+                .setPositiveButton(L.t("Bəli, kəs", "Yes, disconnect"), (d, w) -> {
                     userClosed = true;
                     finish();
                 })
-                .setNegativeButton("Xeyr", null)
+                .setNegativeButton(L.t("Xeyr", "No"), null)
                 .show();
     }
 

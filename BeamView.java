@@ -10,17 +10,21 @@ import android.view.View;
 
 /** 5.6: telefon ⇄ kompüter arasında yaşıl "şüa" animasiyası.
  *  OPEN — açılış; CONNECTING — radar dalğaları; CONNECTED — şüa birləşir;
- *  LOST — şüa qırılır (narıncı, titrəyir); RETRY — qırıq-qırıq şüa yanıb-sönür. */
+ *  LOST — şüa qırılır (qırmızı, titrəyir); RETRY — qırıq-qırıq qırmızı şüa yanıb-sönür. */
 final class BeamView extends View {
-    static final int IDLE = 0, OPEN = 1, CONNECTING = 2, CONNECTED = 3, LOST = 4, RETRY = 5;
+    static final int IDLE = 0, OPEN = 1, CONNECTING = 2, CONNECTED = 3, LOST = 4, RETRY = 5, LINK = 6;
+    static final long LINK_MS = 1500;               // 5.8: ilk qoşulma keçidi (yaşıl fon + istiqamətli şüa)
 
     private static final int GREEN = Ui.ACCENT;
     private static final int GREEN_DIM = 0xFF1F6B45;
     private static final int ORANGE = Ui.ORANGE;
+    private static final int RED = 0xFFFF4D4D;      // 5.8: bağlantı kəsildi — qırmızı
 
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dev = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private boolean leftPhone = true, rightPhone = false;   // solda BU cihaz, sağda qarşı tərəf
     private final DashPathEffect dash;
     private final RectF r = new RectF();
     private final float dp;
@@ -52,7 +56,7 @@ final class BeamView extends View {
         doneFired = false;
         start = SystemClock.uptimeMillis();
         anim = Fx.animOn(getContext());
-        if (!anim && done != null && (m == OPEN || m == CONNECTED || m == LOST)) {
+        if (!anim && done != null && (m == OPEN || m == CONNECTED || m == LOST || m == LINK)) {
             doneFired = true;
             post(done);                      // animasiya söndürülüb — dərhal davam et
         }
@@ -61,11 +65,19 @@ final class BeamView extends View {
 
     int mode() { return mode; }
 
+    /** Solda bu cihaz, sağda qarşı tərəf (telefon/kompüter ikonu). Şüa həmişə soldan sağa gedir. */
+    void setDevices(boolean leftIsPhone, boolean rightIsPhone) {
+        leftPhone = leftIsPhone;
+        rightPhone = rightIsPhone;
+        invalidate();
+    }
+
     private long duration(int m) {
         switch (m) {
             case OPEN: return 1500;
             case CONNECTED: return 900;
             case LOST: return 800;
+            case LINK: return LINK_MS;
             default: return -1;              // dövri rejimlər
         }
     }
@@ -121,7 +133,6 @@ final class BeamView extends View {
                     float q = ((t + i * 700) % 1400) / 1100f;
                     if (q <= 1f) ringAt(c, cx, cy, q, 100 * dp, GREEN);
                 }
-                if (anim && t < 2900 && (t % 700) < 40) Fx.play(getContext(), Fx.TICK);
                 break;
             }
             case CONNECTED: {
@@ -138,30 +149,64 @@ final class BeamView extends View {
                 break;
             }
             case LOST: {
-                rightCol = ORANGE;
+                rightCol = RED;
                 float p = Math.min(1f, Math.max(0f, (t - 150) / 600f));
-                line.setColor(ORANGE);
+                line.setColor(RED);
                 line.setAlpha((int) (255 * (1f - p)));
                 float half = (rx - lx) / 2f * (1f - p);
                 c.drawLine(lx, cy, lx + half, cy, line);            // şüa ortadan qırılır
                 c.drawLine(rx - half, cy, rx, cy, line);
-                if (t > 150) ringAt(c, cx, cy, (t - 150) / 700f, 80 * dp, ORANGE);
+                if (t > 150) ringAt(c, cx, cy, (t - 150) / 700f, 80 * dp, RED);
+                leftCol = 0xFFFF9494;
+                if (t > 450) cross(c, cx, cy, 9 * dp * ease((t - 450) / 300f), 1f);   // ortada qırıq-bağlantı ✕
+                break;
+            }
+            case LINK: {
+                // 5.8: şüa bu cihazdan qarşı tərəfə axır, ucunda parlaq "paket"; çatanda hədəf nəbz edir
+                float fo = t < LINK_MS - 300 ? 0f : Math.min(1f, (t - (LINK_MS - 300)) / 300f);
+                float p = ease(Math.min(1f, t / 750f));
+                float head = lx + (rx - lx) * p;
+                int a = (int) (255 * (1f - fo));
+                glowLine(c, lx, head, cy, a);
+                if (p < 1f) {
+                    fill.setColor(GREEN);
+                    for (int k = 0; k < 3; k++) {
+                        fill.setAlpha((int) (a * (0.18f + 0.3f * k)));
+                        c.drawCircle(head, cy, (9 - 3 * k) * dp, fill);
+                    }
+                    fill.setColor(0xFFFFFFFF);
+                    fill.setAlpha(a);
+                    c.drawCircle(head, cy, 2.2f * dp, fill);
+                }
+                float tx = rx + size / 2f;
+                if (t > 750) {
+                    float q = (t - 750) / 350f;
+                    rightScale = q < 1f ? 1f + 0.22f * (float) Math.sin(Math.PI * q) : 1f;
+                    ringFrom(c, tx, cy, (t - 750) / 600f, size * 0.6f, 120 * dp, GREEN, 1f - fo);
+                    ringFrom(c, tx, cy, (t - 920) / 550f, size * 0.6f, 90 * dp, GREEN, 1f - fo);
+                } else {
+                    rightCol = GREEN_DIM;
+                }
+                leftCol = withAlpha(GREEN, 1f - fo);
+                rightCol = withAlpha(rightCol, 1f - fo);
                 break;
             }
             case RETRY: {
-                rightCol = ORANGE;
+                rightCol = RED;
                 float blink = 0.35f + 0.65f * (float) Math.abs(Math.sin(t / 420.0));
-                line.setColor(ORANGE);
+                line.setColor(RED);
                 line.setAlpha((int) (255 * blink));
                 line.setPathEffect(dash);
                 c.drawLine(lx, cy, rx, cy, line);
                 line.setPathEffect(null);
+                leftCol = 0xFFFF9494;
+                cross(c, cx, cy, 9 * dp, 1f - 0.5f * blink);
                 break;
             }
         }
 
-        drawPhone(c, pad + size / 2f, cy, size, leftCol, 1f);
-        drawPc(c, w - pad - size / 2f, cy, size, rightCol, rightScale);
+        drawDevice(c, leftPhone, pad + size / 2f, cy, size, leftCol, 1f);
+        drawDevice(c, rightPhone, w - pad - size / 2f, cy, size, rightCol, rightScale);
         c.restore();
 
         if (dur > 0 && t >= dur) {
@@ -173,6 +218,57 @@ final class BeamView extends View {
             return;                                         // son kadrda qal
         }
         if (anim) postInvalidateOnAnimation();
+    }
+
+    /** Qırıq bağlantı işarəsi: dairə içində ✕ (arxası örtülür ki, xətt görünməsin). */
+    private void cross(Canvas c, float x, float y, float r, float a) {
+        if (r <= 0.5f) return;
+        fill.setColor(0xFF1C0606);
+        fill.setAlpha(255);
+        c.drawCircle(x, y, r * 1.9f, fill);
+        ring.setColor(RED);
+        ring.setAlpha((int) (255 * Math.max(0f, Math.min(1f, a))));
+        c.drawCircle(x, y, r * 1.9f, ring);
+        line.setColor(RED);
+        line.setAlpha((int) (255 * Math.max(0f, Math.min(1f, a))));
+        line.setPathEffect(null);
+        c.drawLine(x - r, y - r, x + r, y + r, line);
+        c.drawLine(x - r, y + r, x + r, y - r, line);
+    }
+
+    private void drawDevice(Canvas c, boolean phone, float x, float y, float s, int col, float k) {
+        if (phone) drawPhone(c, x, y, s, col, k);
+        else drawPc(c, x, y, s, col, k);
+    }
+
+    private static int withAlpha(int col, float a) {
+        int al = (int) (((col >>> 24) & 0xFF) * Math.max(0f, Math.min(1f, a)));
+        return (al << 24) | (col & 0x00FFFFFF);
+    }
+
+    /** Parıltılı xətt: altda geniş solğun qatlar, üstdə ağımtıl nüvə. */
+    private void glowLine(Canvas c, float x1, float x2, float y, int alpha) {
+        float[] wd = {11, 7, 4};
+        float[] k = {0.18f, 0.38f, 0.7f};
+        line.setColor(GREEN);
+        for (int i = 0; i < 3; i++) {
+            line.setStrokeWidth(wd[i] * dp);
+            line.setAlpha((int) (alpha * k[i]));
+            c.drawLine(x1, y, x2, y, line);
+        }
+        line.setColor(0xFFB8F5D4);
+        line.setAlpha(alpha);
+        line.setStrokeWidth(2 * dp);
+        c.drawLine(x1, y, x2, y, line);
+        line.setStrokeWidth(3 * dp);
+        line.setAlpha(255);
+    }
+
+    private void ringFrom(Canvas c, float cx, float cy, float q, float rMin, float maxR, int col, float a) {
+        if (q < 0f || q > 1f) return;
+        ring.setColor(col);
+        ring.setAlpha((int) (255 * (1f - q) * Math.max(0f, a)));
+        c.drawCircle(cx, cy, rMin + (maxR - rMin) * ease(q), ring);
     }
 
     private void ringAt(Canvas c, float cx, float cy, float q, float maxR, int col) {

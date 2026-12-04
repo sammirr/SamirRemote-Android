@@ -117,7 +117,7 @@ public final class Proto {
             send(kind, data);
             return true;
         } catch (IOException e) {
-            if (closeReason == null) closeReason = "göndərmə alınmadı (" + shortReason(e) + ")";
+            if (closeReason == null) closeReason = L.t("göndərmə alınmadı (", "send failed (") + shortReason(e) + ")";
             alive = false;
             close();
             return false;
@@ -187,19 +187,18 @@ public final class Proto {
             Msg m = p.recv();
             if (m.kind == 'X') {                       // dərhal rədd (məs. yalnız TLS qəbul edir)
                 Map<String, Object> d = Json.parseObj(m.data);
-                throw new ConnectError(Json.text(d.get("code"), "error"),
-                        Json.text(d.get("msg"), "Qoşulma rədd edildi."));
+                throw rejected(d);
             }
-            if (m.kind != 'N') throw new ConnectError("proto", "Bu SamirBeam serveri deyil.");
+            if (m.kind != 'N') throw new ConnectError("proto", L.t("Bu SamirBeam serveri deyil.", "This is not a SamirBeam server."));
             Map<String, Object> hello;
             try {
                 hello = Json.parseObj(m.data);
             } catch (RuntimeException ex) {
-                throw new ConnectError("proto", "Qarşı kompüterdə köhnə versiya var. Onu da yenilə.");
+                throw new ConnectError("proto", L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
             }
             p.hello = hello;
             if (Json.num(hello.get("v"), 1) < PROTO_VERSION)
-                throw new ConnectError("proto", "Qarşı kompüterdə köhnə versiya var. Onu da yenilə.");
+                throw new ConnectError("proto", L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
             String mac = "";
             if (Json.bool(hello.get("need_pw"))) {
                 s.setSoTimeout(0);
@@ -218,10 +217,9 @@ public final class Proto {
             }
             if (m.kind == 'X') {
                 Map<String, Object> d = Json.parseObj(m.data);
-                throw new ConnectError(Json.text(d.get("code"), "error"),
-                        Json.text(d.get("msg"), "Qoşulma rədd edildi."));
+                throw rejected(d);
             }
-            if (m.kind != 'H') throw new ConnectError("proto", "Gözlənilməz cavab.");
+            if (m.kind != 'H') throw new ConnectError("proto", L.t("Gözlənilməz cavab.", "Unexpected reply."));
             p.info = Json.parseObj(m.data);
             s.setSoTimeout(12_000);   // 5.2: bağlantı səssizcə ölərsə 12 san-yə bil və yenidən qoşul (PC hər saniyə "S" göndərir)
             p.alive = true;
@@ -263,20 +261,44 @@ public final class Proto {
         }
     }
 
+    /** 5.8: rədd mesajını kodla bu telefonun dilində göstər (qarşı tərəfin dilində yox). */
+    static ConnectError rejected(Map<String, Object> d) {
+        String code = Json.text(d.get("code"), "error");
+        String srv = Json.text(d.get("msg"), L.t("Qoşulma rədd edildi.", "Connection refused."));
+        String msg;
+        switch (code) {
+            case "busy": msg = L.t("Bu kompüter hazırda başqa bağlantıdadır.", "This computer is busy with another connection."); break;
+            case "rejected": msg = L.t("Qarşı tərəf qoşulmanı rədd etdi.", "The other side declined the connection."); break;
+            case "bad_pw": msg = L.t("Şifrə səhvdir.", "Wrong password."); break;
+            case "no_pw": msg = L.t("Qarşı kompüterdə hələ şifrə təyin edilməyib.", "No password has been set on the other computer yet."); break;
+            case "blocked": msg = L.t("Çox səhv cəhd edildi. 5 dəqiqə sonra yenidən yoxla.", "Too many wrong attempts. Try again in 5 minutes."); break;
+            case "tls_required": msg = L.t("Qarşı kompüter yalnız şifrəli (TLS) bağlantı qəbul edir.", "The other computer only accepts encrypted (TLS) connections."); break;
+            case "old_client": msg = L.t("Bu tətbiq köhnədir — yenilə.", "This app is outdated — update it."); break;
+            default: msg = srv;
+        }
+        return new ConnectError(code, msg);
+    }
+
     /** Qoşulma xətasını insan dilinə çevirir. */
     public static String explain(Exception ex) {
         if (ex instanceof ConnectError) return ex.getMessage();
         if (ex instanceof ConnectException)
-            return "Port bağlıdır.\n\nQarşıda SamirBeam açıq deyil, \"Uzaqdan girişə icazə\" bağlıdır "
-                    + "və ya port fərqlidir (5900 olmalıdır).";
+            return L.t("Port bağlıdır.\n\nQarşıda SamirBeam açıq deyil, \"Uzaqdan girişə icazə\" bağlıdır "
+                    + "və ya port fərqlidir (5900 olmalıdır).",
+                    "Port closed.\n\nSamirBeam isn't running on the other side, \"Allow remote access\" is off, "
+                    + "or the port is different (should be 5900).");
         if (ex instanceof SocketTimeoutException)
-            return "Cavab yoxdur.\n\n• Qarşı kompüterdə Windows Firewall bağlayır (QURASDIR.bat-ı yenidən işə sal).\n"
-                    + "• Qarşıda və ya bu telefonda Tailscale qoşulmayıb.\n• Kompüter sönülü və ya yuxudadır.";
+            return L.t("Cavab yoxdur.\n\n• Qarşı kompüterdə Windows Firewall bağlayır (QURASDIR.bat-ı yenidən işə sal).\n"
+                    + "• Qarşıda və ya bu telefonda Tailscale qoşulmayıb.\n• Kompüter sönülü və ya yuxudadır.",
+                    "No reply.\n\n• Windows Firewall blocks it on the other computer (run QURASDIR.bat again).\n"
+                    + "• Tailscale isn't connected there or on this phone.\n• The computer is off or asleep.");
         if (ex instanceof NoRouteToHostException || ex instanceof UnknownHostException)
-            return "Şəbəkə tapılmır.\n\n• Bu telefonda Tailscale açıq deyil və ya başqa hesabdadır.\n"
-                    + "• IP səhv yazılıb (Tailscale IP-si 100. ilə başlayır).";
+            return L.t("Şəbəkə tapılmır.\n\n• Bu telefonda Tailscale açıq deyil və ya başqa hesabdadır.\n"
+                    + "• IP səhv yazılıb (Tailscale IP-si 100. ilə başlayır).",
+                    "Network not found.\n\n• Tailscale is off on this phone or on another account.\n"
+                    + "• The IP is wrong (Tailscale IPs start with 100.).");
         String m = ex.getMessage();
-        return "Qoşulmaq olmadı: " + (m != null ? m : ex.getClass().getSimpleName());
+        return L.t("Qoşulmaq olmadı: ", "Couldn't connect: ") + (m != null ? m : ex.getClass().getSimpleName());
     }
 
     // ------------------------------------------------------------ qəbul dövrü
@@ -323,7 +345,7 @@ public final class Proto {
                     case 'X': {                        // 5.6: qarşı tərəf qəsdən kəsdi — avtomatik qayıtma
                         Map<String, Object> d = Json.parseObj(m.data);
                         kicked = true;
-                        closeReason = Json.text(d.get("msg"), "Qarşı tərəf bağlantını kəsdi.");
+                        closeReason = L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection.");
                         throw new IOException("kicked");
                     }
                     default:
@@ -343,10 +365,10 @@ public final class Proto {
     public volatile boolean kicked;                 // 5.6: qarşı tərəf "Bağlantını kəs" basdı
 
     static String shortReason(Exception e) {
-        if (e instanceof java.io.EOFException) return "qarşı tərəf bağlantını bağladı";
-        if (e instanceof SocketTimeoutException) return "cavab gəlmədi (şəbəkə donub)";
+        if (e instanceof java.io.EOFException) return L.t("qarşı tərəf bağlantını bağladı", "the other side closed the connection");
+        if (e instanceof SocketTimeoutException) return L.t("cavab gəlmədi (şəbəkə donub)", "no reply (network froze)");
         String m = e.getMessage();
-        if (m != null && m.toLowerCase().contains("reset")) return "bağlantı qırıldı (şəbəkə dəyişdi)";
+        if (m != null && m.toLowerCase().contains("reset")) return L.t("bağlantı qırıldı (şəbəkə dəyişdi)", "connection reset (network changed)");
         return e.getClass().getSimpleName() + (m != null ? ": " + m : "");
     }
 

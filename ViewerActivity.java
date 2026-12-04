@@ -354,7 +354,11 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         boolean reconnect = autoRetries > 0;
         autoRetries = 0;
         Fx.play(this, Fx.CONNECTED);                      // 5.6
-        beam.setDevices(true, Json.bool(p.info.get("phone")));   // 5.8: telefondan (sol) qarşı tərəfə (sağ)
+        lastInfoPhone = Json.bool(p.info.get("phone"));
+        beam.setDevices(true, lastInfoPhone);                    // 5.8: telefondan (sol) qarşı tərəfə (sağ)
+        beam.setFault(BeamView.FAULT_UNKNOWN);                   // 5.9
+        faultNote = "";
+        diagId++;
         if (reconnect) {                                  // yenidən qoşulma — qısa effekt
             beam.play(BeamView.CONNECTED, () -> {
                 if (proto == p) waitBox.setVisibility(View.GONE);
@@ -422,6 +426,50 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         }
     }
 
+    // ------------------------------------------------------------ 5.9: problem kimdədir?
+    private String lostBase = "";
+    private String faultNote = "";
+    private int diagId;
+
+    private void setLostText(String base) {
+        lostBase = base;
+        waitText.setText(faultNote.isEmpty() ? base : base + "\n\n" + faultNote);
+    }
+
+    /** Arxa planda: bu telefonun interneti var? Varsa problem qarşı tərəfdədir, yoxdursa bu telefondadır. */
+    private void diagnose(boolean kicked) {
+        final int id = ++diagId;
+        new Thread(() -> {
+            boolean ok = kicked || internetOk();
+            ui.post(() -> {
+                if (id != diagId || isFinishing() || proto != null) return;
+                boolean remotePhone = lastInfoPhone;
+                beam.setFault(ok ? BeamView.FAULT_RIGHT : BeamView.FAULT_LEFT);
+                if (kicked) faultNote = "";
+                else if (!ok) faultNote = L.t("⚠ Problem bu telefondadır: internet bağlantısı yoxdur.",
+                        "⚠ The problem is on this phone: no internet connection.");
+                else if (remotePhone) faultNote = L.t("⚠ Problem qarşı telefondadır: sönüb, interneti kəsilib və ya SamirBeam bağlanıb.",
+                        "⚠ The problem is on the other phone: it's off, lost internet, or SamirBeam was closed.");
+                else faultNote = L.t("⚠ Problem kompüterdədir: sönüb, interneti kəsilib və ya SamirBeam bağlanıb.",
+                        "⚠ The problem is on the computer: it's off, lost internet, or SamirBeam was closed.");
+                setLostText(lostBase);
+            });
+        }, "diagnose").start();
+    }
+
+    private static boolean internetOk() {
+        String[] hosts = {"1.1.1.1:443", "8.8.8.8:443", "1.1.1.1:53", "9.9.9.9:53"};
+        for (String hp : hosts) {
+            String[] a = hp.split(":");
+            try (java.net.Socket s = new java.net.Socket()) {
+                s.connect(new java.net.InetSocketAddress(a[0], Integer.parseInt(a[1])), 1500);
+                return true;
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
+    }
+
     private void hideLinkBackdrop() {
         if (linkAnim != null) linkAnim.cancel();
         waitBox.animate().alpha(0f).setDuration(Fx.animOn(this) ? 300 : 0).withEndAction(() -> {
@@ -437,6 +485,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             Fx.play(this, Fx.LOST);
             showLostBackdrop();
             beam.play(BeamView.LOST, null);
+            setLostText(L.t("Qoşulmaq olmadı", "Couldn't connect"));
+            diagnose(false);
             new AlertDialog.Builder(this, DLG)
                     .setTitle(L.t("Qoşulmaq olmadı", "Couldn't connect"))
                     .setMessage(msg)
@@ -522,7 +572,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     private static final int MAX_AUTO_RETRY = 15;
     private volatile String lastCloseReason;
-    private volatile boolean lastKicked;    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
+    private volatile boolean lastKicked;
+    private boolean lastInfoPhone;    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
 
     @Override
     public void onClosed() {
@@ -536,7 +587,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 qualityDot.setTextColor(Ui.ORANGE);
                 showLostBackdrop();
                 beam.play(BeamView.LOST, null);
-                waitText.setText(lastCloseReason != null ? lastCloseReason : L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection."));
+                setLostText(lastCloseReason != null ? lastCloseReason : L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection."));
+                diagnose(true);
                 new AlertDialog.Builder(this, DLG)
                         .setTitle(L.t("Bağlantı kəsildi", "Disconnected"))
                         .setMessage(lastCloseReason != null ? lastCloseReason : L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection."))
@@ -571,8 +623,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     beam.play(BeamView.RETRY, null);
                 }
                 String why = lastCloseReason;
-                waitText.setText(L.t("Bağlantı qırıldı — avtomatik yenidən qoşulur… (", "Connection lost — reconnecting automatically… (") + autoRetries + "/" + MAX_AUTO_RETRY + ")"
+                setLostText(L.t("Bağlantı qırıldı — avtomatik yenidən qoşulur… (", "Connection lost — reconnecting automatically… (") + autoRetries + "/" + MAX_AUTO_RETRY + ")"
                         + (why != null ? L.t("\nSəbəb: ", "\nReason: ") + why : ""));
+                diagnose(false);
                 ui.postDelayed(() -> {
                     if (!isFinishing() && !userClosed) connect(true);
                 }, Math.min(5000L, 1200L * autoRetries));
@@ -581,7 +634,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             Fx.play(this, Fx.LOST);
             showLostBackdrop();
             beam.play(BeamView.LOST, null);
-            waitText.setText(L.t("Bağlantı kəsildi", "Disconnected"));
+            setLostText(L.t("Bağlantı kəsildi", "Disconnected"));
+            diagnose(false);
             new AlertDialog.Builder(this, DLG)
                     .setTitle(L.t("Bağlantı kəsildi", "Disconnected"))
                     .setMessage(L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı kompüter bağladı və ya internet itdi.", "Automatic reconnect failed. The other computer closed or the internet dropped."))

@@ -149,7 +149,7 @@ final class BeamView extends View {
                 break;
             }
             case LOST: {
-                rightCol = RED;
+                leftCol = faultLeft(); rightCol = faultRight();
                 float p = Math.min(1f, Math.max(0f, (t - 150) / 600f));
                 line.setColor(RED);
                 line.setAlpha((int) (255 * (1f - p)));
@@ -157,7 +157,6 @@ final class BeamView extends View {
                 c.drawLine(lx, cy, lx + half, cy, line);            // şüa ortadan qırılır
                 c.drawLine(rx - half, cy, rx, cy, line);
                 if (t > 150) ringAt(c, cx, cy, (t - 150) / 700f, 80 * dp, RED);
-                leftCol = 0xFFFF9494;
                 if (t > 450) cross(c, cx, cy, 9 * dp * ease((t - 450) / 300f), 1f);   // ortada qırıq-bağlantı ✕
                 break;
             }
@@ -192,14 +191,13 @@ final class BeamView extends View {
                 break;
             }
             case RETRY: {
-                rightCol = RED;
+                leftCol = faultLeft(); rightCol = faultRight();
                 float blink = 0.35f + 0.65f * (float) Math.abs(Math.sin(t / 420.0));
                 line.setColor(RED);
                 line.setAlpha((int) (255 * blink));
                 line.setPathEffect(dash);
                 c.drawLine(lx, cy, rx, cy, line);
                 line.setPathEffect(null);
-                leftCol = 0xFFFF9494;
                 cross(c, cx, cy, 9 * dp, 1f - 0.5f * blink);
                 break;
             }
@@ -218,6 +216,24 @@ final class BeamView extends View {
             return;                                         // son kadrda qal
         }
         if (anim) postInvalidateOnAnimation();
+    }
+
+    // ------------------------------------------------------------ 5.9: problem kimdədir?
+    static final int FAULT_UNKNOWN = 0, FAULT_LEFT = 1, FAULT_RIGHT = 2;
+    private int fault = FAULT_UNKNOWN;
+
+    /** Problemli tərəf qırmızı, sağlam tərəf yaşıl; bu cihazda internet yoxdursa qarşı tərəf boz (bilinmir). */
+    void setFault(int f) {
+        fault = f;
+        invalidate();
+    }
+
+    private int faultLeft() {
+        return fault == FAULT_LEFT ? RED : fault == FAULT_RIGHT ? GREEN : 0xFFFF9494;
+    }
+
+    private int faultRight() {
+        return fault == FAULT_LEFT ? 0xFF8A8A8A : RED;
     }
 
     /** Qırıq bağlantı işarəsi: dairə içində ✕ (arxası örtülür ki, xətt görünməsin). */

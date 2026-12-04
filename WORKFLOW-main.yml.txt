@@ -15,15 +15,33 @@ jobs:
           set -e
           J=app/src/main/java/az/samir/remote
           mkdir -p $J app/src/main/res/values app/src/main/res/mipmap-xxhdpi app/src/main/res/xml
-          for f in *.java; do [ -f "$f" ] && mv "$f" $J/; done
-          [ -f AndroidManifest.xml ] && mv AndroidManifest.xml app/src/main/
-          [ -f styles.xml ] && mv styles.xml app/src/main/res/values/
-          [ -f strings.xml ] && mv strings.xml app/src/main/res/values/
-          [ -f accessibility.xml ] && mv accessibility.xml app/src/main/res/xml/
-          [ -f ic_launcher.png ] && mv ic_launcher.png app/src/main/res/mipmap-xxhdpi/
-          rm -f apk.yml
-          VC=$(sed -n 1p app_version.txt 2>/dev/null | tr -dc '0-9'); [ -z "$VC" ] && VC=1
-          VN=$(sed -n 2p app_version.txt 2>/dev/null | tr -dc '0-9.'); [ -z "$VN" ] && VN=1.0
+          # 6.0: fayllar kökdə də, alt qovluqda da (məs. "SamirBeam APK/") ola bilər.
+          # Əvvəl kökdəkilər, sonra alt qovluqdakılar köçürülür — alt qovluqdakı (yeni yüklənən) qalib gəlir.
+          put() { # $1 = fayl, $2 = hədəf qovluq
+            mkdir -p "$2"; cp -f "$1" "$2/"; echo "  $1 -> $2/"; }
+          for pass in root sub; do
+            if [ $pass = root ]; then LIST=$(find . -maxdepth 1 -type f); else
+              LIST=$(find . -mindepth 2 -type f -not -path './app/*' -not -path './.git/*' -not -path './.github/*'); fi
+            echo "$LIST" | while IFS= read -r f; do
+              [ -z "$f" ] && continue
+              case "$(basename "$f")" in
+                *.java) put "$f" $J ;;
+                AndroidManifest.xml) put "$f" app/src/main ;;
+                styles.xml|strings.xml) put "$f" app/src/main/res/values ;;
+                accessibility.xml) put "$f" app/src/main/res/xml ;;
+                ic_launcher.png) put "$f" app/src/main/res/mipmap-xxhdpi ;;
+                samir-release.jks) [ "$f" != "./samir-release.jks" ] && cp -f "$f" ./samir-release.jks || true ;;
+              esac
+            done
+          done
+          # versiya: bütün app_version.txt fayllarından ən böyüyü
+          VC=0; VN=1.0
+          for f in $(find . -name app_version.txt -not -path './app/*' -not -path './.git/*' | tr ' ' '?'); do
+            f=$(echo "$f" | tr '?' ' ')
+            c=$(sed -n 1p "$f" | tr -dc '0-9'); n=$(sed -n 2p "$f" | tr -dc '0-9.')
+            [ -n "$c" ] && [ "$c" -gt "$VC" ] && { VC=$c; VN=${n:-1.0}; }
+          done
+          [ "$VC" = 0 ] && VC=1
           echo "APK_VN=$VN" >> "$GITHUB_ENV"
           echo "Versiya: code=$VC name=$VN"
           cat > settings.gradle <<'EOF'
@@ -74,7 +92,7 @@ jobs:
           }
           EOF
           sed -i "s/__VC__/$VC/; s/__VN__/$VN/" app/build.gradle
-          find app -type f
+          echo "Java faylları: $(ls $J | wc -l)"; ls $J
 
       - uses: actions/setup-java@v4
         with:

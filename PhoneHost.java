@@ -527,7 +527,12 @@ public final class PhoneHost {
                 st.start();
                 while (true) {
                     byte[] d = ch.recv();
-                    dispatch(ch.kindRead, d);
+                    try {
+                        dispatch(ch.kindRead, d);
+                    } catch (RuntimeException badMsg) {
+                        // 7.1: one bad message (malformed JSON, input/gesture error) used to close the WHOLE session
+                        if (++badMsgs <= 5) cb.log("Message error (" + ch.kindRead + "): " + badMsg);
+                    }
                 }
             } catch (Exception ignored) {
             } finally {
@@ -621,6 +626,8 @@ public final class PhoneHost {
         }
 
         private boolean pingSeen;
+        private int badMsgs;                           // 7.1
+        private int frameErrors;                       // 7.1: non-fatal frame errors in this session
 
         void apply(Map<String, Object> e) {
             String t = Json.text(e.get("t"), "");
@@ -690,107 +697,116 @@ public final class PhoneHost {
             int prevW = 0, prevH = 0;
             try {
                 while (alive) {
-                    long now = System.currentTimeMillis();
-                    if (now - lastStats >= 1000) {
-                        double sec = Math.max(0.001, (now - statStart) / 1000.0);
-                        double fps = frames / sec, kbps = bytes / 1024.0 / sec;
-                        frames = 0;
-                        bytes = 0;
-                        statStart = now;
-                        lastStats = now;
-                        Map<String, Object> st = Json.obj("rtt", rttMs >= 0 ? (Object) rttMs : null,
-                                "fps", Math.round(fps * 10) / 10.0, "kbps", (long) kbps,
-                                "lvl", null, "lvls", 5, "cap", 0, "enc", 0,
-                                "overlay_hidden", PhoneHost.this.cb.overlayHidden());
-                        try {
-                            st.putAll(cb.deviceInfo());
-                        } catch (Exception ignored) {
+                    try {
+                        long now = System.currentTimeMillis();
+                        if (now - lastStats >= 1000) {
+                            double sec = Math.max(0.001, (now - statStart) / 1000.0);
+                            double fps = frames / sec, kbps = bytes / 1024.0 / sec;
+                            frames = 0;
+                            bytes = 0;
+                            statStart = now;
+                            lastStats = now;
+                            Map<String, Object> st = Json.obj("rtt", rttMs >= 0 ? (Object) rttMs : null,
+                                    "fps", Math.round(fps * 10) / 10.0, "kbps", (long) kbps,
+                                    "lvl", null, "lvls", 5, "cap", 0, "enc", 0,
+                                    "overlay_hidden", PhoneHost.this.cb.overlayHidden());
+                            try {
+                                st.putAll(cb.deviceInfo());
+                            } catch (Exception ignored) {
+                            }
+                            ch.sendJson('S', st);
                         }
-                        ch.sendJson('S', st);
-                    }
-                    synchronized (flow) {                  // no more than 2 frames in flight
-                        if (inflight >= 2) {
-                            if (now - lastAckAt > 4000) inflight = 0;
-                            else {
-                                flow.wait(50);
-                                continue;
+                        synchronized (flow) {                  // no more than 2 frames in flight
+                            if (inflight >= 2) {
+                                if (now - lastAckAt > 4000) inflight = 0;
+                                else {
+                                    flow.wait(50);
+                                    continue;
+                                }
                             }
                         }
-                    }
-                    int[] sz = screen.size();
-                    if (sz == null) {
-                        Thread.sleep(50);
-                        continue;
-                    }
-                    if (lastSize != null && (lastSize[0] != sz[0] || lastSize[1] != sz[1])) {
-                        ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1]));
-                        force = true;
-                    }
-                    lastSize = sz;
-                    long ver = screen.version();
-                    Object[] pr = effectivePreset();
-                    int fpsCap = (Integer) pr[3];
-                    int[] t = targetSize(sz[0], sz[1], (Integer) pr[1]);
-                    Img ov = PhoneHost.this.cb.overlayFrame(t[0], t[1]);    // 6.4: the panel is open — its screenshot
-                    if (ov == null && ver == lastVersion && !force) {
-                        Thread.sleep(15);
-                        continue;
-                    }
-                    boolean full = force || now - lastFull > 10_000;
-                    force = false;
-                    lastVersion = ver;
-                    long t0 = System.currentTimeMillis();
-                    Img img = ov != null ? ov : screen.scaled(t[0], t[1]);
-                    if (img == null) {
-                        Thread.sleep(30);
-                        continue;
-                    }
-                    List<int[]> rects;
-                    int[] px;
-                    try {
-                        px = img.pixels();
-                        if (full || prev == null || prevW != t[0] || prevH != t[1]) {
-                            rects = Collections.singletonList(new int[]{0, 0, t[0], t[1]});
-                            lastFull = now;
-                        } else {
-                            rects = diff(prev, px, t[0], t[1]);
-                        }
-                        if (rects.isEmpty()) {
-                            prev = px;
+                        int[] sz = screen.size();
+                        if (sz == null) {
+                            Thread.sleep(50);
                             continue;
                         }
-                        List<byte[]> jpgs = new ArrayList<>(rects.size());
-                        int total = 0;
-                        for (int[] r : rects) {
-                            byte[] j = img.jpeg(r[0], r[1], r[2], r[3], (Integer) pr[2]);
-                            jpgs.add(j);
-                            total += j.length;
+                        if (lastSize != null && (lastSize[0] != sz[0] || lastSize[1] != sz[1])) {
+                            ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1]));
+                            force = true;
                         }
-                        ByteBuffer b = ByteBuffer.allocate(10 + rects.size() * 8 + total);
-                        seq++;
-                        b.putInt(seq).putShort((short) t[0]).putShort((short) t[1]).putShort((short) rects.size());
-                        for (int i = 0; i < rects.size(); i++) {
-                            int[] r = rects.get(i);
-                            b.putShort((short) r[0]).putShort((short) r[1]).putInt(jpgs.get(i).length).put(jpgs.get(i));
+                        lastSize = sz;
+                        long ver = screen.version();
+                        Object[] pr = effectivePreset();
+                        int fpsCap = (Integer) pr[3];
+                        int[] t = targetSize(sz[0], sz[1], (Integer) pr[1]);
+                        Img ov = PhoneHost.this.cb.overlayFrame(t[0], t[1]);    // 6.4: the panel is open — its screenshot
+                        if (ov == null && ver == lastVersion && !force) {
+                            Thread.sleep(15);
+                            continue;
                         }
-                        synchronized (flow) {
-                            inflight++;
-                            if (inflight == 1) lastAckAt = System.currentTimeMillis();
-                            sentTimes.add(new long[]{seq, System.currentTimeMillis()});
-                            if (sentTimes.size() > 20) sentTimes.remove(0);
+                        boolean full = force || now - lastFull > 10_000;
+                        force = false;
+                        lastVersion = ver;
+                        long t0 = System.currentTimeMillis();
+                        Img img = ov != null ? ov : screen.scaled(t[0], t[1]);
+                        if (img == null) {
+                            Thread.sleep(30);
+                            continue;
                         }
-                        ch.send('F', b.array());
-                        frames++;
-                        bytes += total;
-                    } finally {
-                        img.release();
+                        List<int[]> rects;
+                        int[] px;
+                        try {
+                            px = img.pixels();
+                            if (full || prev == null || prevW != t[0] || prevH != t[1]) {
+                                rects = Collections.singletonList(new int[]{0, 0, t[0], t[1]});
+                                lastFull = now;
+                            } else {
+                                rects = diff(prev, px, t[0], t[1]);
+                            }
+                            if (rects.isEmpty()) {
+                                prev = px;
+                                continue;
+                            }
+                            List<byte[]> jpgs = new ArrayList<>(rects.size());
+                            int total = 0;
+                            for (int[] r : rects) {
+                                byte[] j = img.jpeg(r[0], r[1], r[2], r[3], (Integer) pr[2]);
+                                jpgs.add(j);
+                                total += j.length;
+                            }
+                            ByteBuffer b = ByteBuffer.allocate(10 + rects.size() * 8 + total);
+                            seq++;
+                            b.putInt(seq).putShort((short) t[0]).putShort((short) t[1]).putShort((short) rects.size());
+                            for (int i = 0; i < rects.size(); i++) {
+                                int[] r = rects.get(i);
+                                b.putShort((short) r[0]).putShort((short) r[1]).putInt(jpgs.get(i).length).put(jpgs.get(i));
+                            }
+                            synchronized (flow) {
+                                inflight++;
+                                if (inflight == 1) lastAckAt = System.currentTimeMillis();
+                                sentTimes.add(new long[]{seq, System.currentTimeMillis()});
+                                if (sentTimes.size() > 20) sentTimes.remove(0);
+                            }
+                            ch.send('F', b.array());
+                            frames++;
+                            bytes += total;
+                        } finally {
+                            img.release();
+                        }
+                        prev = px;
+                        prevW = t[0];
+                        prevH = t[1];
+                        long spent = System.currentTimeMillis() - t0;
+                        long wait = (ov != null ? 340 : 1000 / fpsCap) - spent;
+                        if (wait > 0) Thread.sleep(wait);
+                    } catch (IOException | InterruptedException fatal) {
+                        throw fatal;                              // network / stop — the session ends
+                    } catch (RuntimeException frameErr) {
+                        // 7.1: one bad frame (image/encoder error, screen rotation race) must NOT drop the whole connection
+                        if (++frameErrors > 40) throw frameErr;   // keeps failing — give up
+                        force = true;
+                        Thread.sleep(100);
                     }
-                    prev = px;
-                    prevW = t[0];
-                    prevH = t[1];
-                    long spent = System.currentTimeMillis() - t0;
-                    long wait = (ov != null ? 340 : 1000 / fpsCap) - spent;
-                    if (wait > 0) Thread.sleep(wait);
                 }
             } catch (Exception e) {
                 close();
@@ -854,167 +870,176 @@ public final class PhoneHost {
             long restartWindow = System.currentTimeMillis();
             try {
                 while (alive) {
-                    long now = System.currentTimeMillis();
-
-                    // --- stats every second (the PC also uses this as a heartbeat) ---
-                    if (now - statsAt >= 1000) {
-                        double secs = Math.max(0.25, (now - statsFrom) / 1000.0);
-                        double fpsNow = frames / secs;
-                        double kb = bytes / 1024.0 / secs;
-                        frames = 0;
-                        bytes = 0;
-                        statsAt = now;
-                        statsFrom = now;
-                        java.util.Map st = Json.obj(
-                                "rtt", rttMs >= 0 ? (Object) Long.valueOf(rttMs) : null,
-                                "fps", Math.round(fpsNow * 10) / 10.0,
-                                "kbps", (long) kb,
-                                "lvl", null,
-                                "lvls", 5,
-                                "cap", 0,
-                                "enc", 1,
-                                "codec", "h264",
-                                "overlay_hidden", PhoneHost.this.cb.overlayHidden());
-                        try {
-                            st.putAll(PhoneHost.this.cb.deviceInfo());
-                        } catch (Exception ignored) {
-                        }
-                        ch.sendJson('S', st);
-                    }
-
-                    int[] sz = PhoneHost.this.screen.size();
-                    if (sz == null) {
-                        Thread.sleep(50);
-                        continue;
-                    }
-                    Object[] p = effectivePreset();
-                    int fps = (Integer) p[3];
-                    int[] t = targetSize(sz[0], sz[1], (Integer) p[1]);
-                    int w = t[0] & ~1, h = t[1] & ~1;
-                    if (w < 2 || h < 2) {
-                        Thread.sleep(50);
-                        continue;
-                    }
-
-                    // --- has the encoder died? (5.1 had no such check) ---
-                    boolean dead = started && (vsrc instanceof VideoEncoder) && !((VideoEncoder) vsrc).alive();
-
-                    if (!started || dead || w != lw || h != lh || fps != lfps) {
-                        if (dead) {
-                            if (now - restartWindow > 60000) {
-                                restartWindow = now;
-                                restarts = 0;
+                    try {
+                        long now = System.currentTimeMillis();
+    
+                        // --- stats every second (the PC also uses this as a heartbeat) ---
+                        if (now - statsAt >= 1000) {
+                            double secs = Math.max(0.25, (now - statsFrom) / 1000.0);
+                            double fpsNow = frames / secs;
+                            double kb = bytes / 1024.0 / secs;
+                            frames = 0;
+                            bytes = 0;
+                            statsAt = now;
+                            statsFrom = now;
+                            java.util.Map st = Json.obj(
+                                    "rtt", rttMs >= 0 ? (Object) Long.valueOf(rttMs) : null,
+                                    "fps", Math.round(fpsNow * 10) / 10.0,
+                                    "kbps", (long) kb,
+                                    "lvl", null,
+                                    "lvls", 5,
+                                    "cap", 0,
+                                    "enc", 1,
+                                    "codec", "h264",
+                                    "overlay_hidden", PhoneHost.this.cb.overlayHidden());
+                            try {
+                                st.putAll(PhoneHost.this.cb.deviceInfo());
+                            } catch (Exception ignored) {
                             }
-                            restarts++;
-                            PhoneHost.this.cb.log("Video encoder failed — restarting (" + restarts + ")");
-                            if (restarts > 6) {               // more than 6 times a minute — H.264 doesn't work on this device
+                            ch.sendJson('S', st);
+                        }
+    
+                        int[] sz = PhoneHost.this.screen.size();
+                        if (sz == null) {
+                            Thread.sleep(50);
+                            continue;
+                        }
+                        Object[] p = effectivePreset();
+                        int fps = (Integer) p[3];
+                        int[] t = targetSize(sz[0], sz[1], (Integer) p[1]);
+                        int w = t[0] & ~1, h = t[1] & ~1;
+                        if (w < 2 || h < 2) {
+                            Thread.sleep(50);
+                            continue;
+                        }
+    
+                        // --- has the encoder died? (5.1 had no such check) ---
+                        boolean dead = started && (vsrc instanceof VideoEncoder) && !((VideoEncoder) vsrc).alive();
+    
+                        if (!started || dead || w != lw || h != lh || fps != lfps) {
+                            if (dead) {
+                                if (now - restartWindow > 60000) {
+                                    restartWindow = now;
+                                    restarts = 0;
+                                }
+                                restarts++;
+                                PhoneHost.this.cb.log("Video encoder failed — restarting (" + restarts + ")");
+                                if (restarts > 6) {               // more than 6 times a minute — H.264 doesn't work on this device
+                                    ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1], "codec_fail", true));
+                                    return;
+                                }
+                                Thread.sleep(150);
+                            }
+                            vsrc.stop();
+                            int br = vbitrate((String) p[0], w, h, fps);
+                            if (!vsrc.start(w, h, fps, br)) {
+                                // the PC sees this, switches to JPEG mode and reconnects
                                 ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1], "codec_fail", true));
                                 return;
                             }
-                            Thread.sleep(150);
-                        }
-                        vsrc.stop();
-                        int br = vbitrate((String) p[0], w, h, fps);
-                        if (!vsrc.start(w, h, fps, br)) {
-                            // the PC sees this, switches to JPEG mode and reconnects
-                            ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1], "codec_fail", true));
-                            return;
-                        }
-                        lw = w;
-                        lh = h;
-                        lfps = fps;
-                        lbr = br;
-                        started = true;
-                        force = false;
-                        lastOut = now;
-                        lastKeyReq = now;
-                    } else {
-                        int br = vbitrate((String) p[0], w, h, fps);
-                        if (br != lbr && vsrc instanceof VideoEncoder) {
-                            ((VideoEncoder) vsrc).setBitrate(br);   // quality changed — without stopping
+                            lw = w;
+                            lh = h;
+                            lfps = fps;
                             lbr = br;
-                        }
-                        if (force) {
-                            vsrc.requestKeyframe();
+                            started = true;
                             force = false;
+                            lastOut = now;
                             lastKeyReq = now;
-                        } else if (now - lastOut > 2000 && now - lastKeyReq > 2000) {
-                            vsrc.requestKeyframe();                  // no output for a long time — request a key frame
-                            lastKeyReq = now;
-                        }
-                    }
-
-                    // --- flow control: at most 2 frames in flight; reset if no ack for 4 s ---
-                    synchronized (flow) {
-                        if (inflight >= 2) {
-                            if (now - lastAckAt > 4000) {
-                                inflight = 0;
-                            } else {
-                                flow.wait(40);
-                                continue;
+                        } else {
+                            int br = vbitrate((String) p[0], w, h, fps);
+                            if (br != lbr && vsrc instanceof VideoEncoder) {
+                                ((VideoEncoder) vsrc).setBitrate(br);   // quality changed — without stopping
+                                lbr = br;
+                            }
+                            if (force) {
+                                vsrc.requestKeyframe();
+                                force = false;
+                                lastKeyReq = now;
+                            } else if (now - lastOut > 2000 && now - lastKeyReq > 2000) {
+                                vsrc.requestKeyframe();                  // no output for a long time — request a key frame
+                                lastKeyReq = now;
                             }
                         }
-                    }
-
-                    // --- 6.4: the system panel is open and sharing doesn't show it — send the screenshot as JPEG ---
-                    Img ov = PhoneHost.this.cb.overlayFrame(w, h);
-                    if (ov != null) {
-                        try {
-                            byte[] j = ov.jpeg(0, 0, w, h, 70);
-                            java.nio.ByteBuffer fb = java.nio.ByteBuffer.allocate(18 + j.length);
-                            seq++;
-                            fb.putInt(seq).putShort((short) w).putShort((short) h).putShort((short) 1)
-                                    .putShort((short) 0).putShort((short) 0).putInt(j.length).put(j);
-                            synchronized (flow) {
-                                inflight++;
-                                if (inflight == 1) lastAckAt = System.currentTimeMillis();
-                                sentTimes.add(new long[]{seq, System.currentTimeMillis()});
-                                if (sentTimes.size() > 20) sentTimes.remove(0);
+    
+                        // --- flow control: at most 2 frames in flight; reset if no ack for 4 s ---
+                        synchronized (flow) {
+                            if (inflight >= 2) {
+                                if (now - lastAckAt > 4000) {
+                                    inflight = 0;
+                                } else {
+                                    flow.wait(40);
+                                    continue;
+                                }
                             }
-                            ch.send('F', fb.array());
-                            frames++;
-                            bytes += j.length;
-                        } finally {
-                            ov.release();
                         }
-                        overlayShown = true;
-                        for (int k = 0; k < 10; k++) {            // don't let the encoder queue fill up
-                            if (vsrc.poll(new boolean[1], 0) == null) break;
+    
+                        // --- 6.4: the system panel is open and sharing doesn't show it — send the screenshot as JPEG ---
+                        Img ov = PhoneHost.this.cb.overlayFrame(w, h);
+                        if (ov != null) {
+                            try {
+                                byte[] j = ov.jpeg(0, 0, w, h, 70);
+                                java.nio.ByteBuffer fb = java.nio.ByteBuffer.allocate(18 + j.length);
+                                seq++;
+                                fb.putInt(seq).putShort((short) w).putShort((short) h).putShort((short) 1)
+                                        .putShort((short) 0).putShort((short) 0).putInt(j.length).put(j);
+                                synchronized (flow) {
+                                    inflight++;
+                                    if (inflight == 1) lastAckAt = System.currentTimeMillis();
+                                    sentTimes.add(new long[]{seq, System.currentTimeMillis()});
+                                    if (sentTimes.size() > 20) sentTimes.remove(0);
+                                }
+                                ch.send('F', fb.array());
+                                frames++;
+                                bytes += j.length;
+                            } finally {
+                                ov.release();
+                            }
+                            overlayShown = true;
+                            for (int k = 0; k < 10; k++) {            // don't let the encoder queue fill up
+                                if (vsrc.poll(new boolean[1], 0) == null) break;
+                            }
+                            Thread.sleep(330);
+                            lastOut = System.currentTimeMillis();
+                            continue;
                         }
-                        Thread.sleep(330);
+                        if (overlayShown) {                          // the panel closed — H.264 resumes with a full frame
+                            overlayShown = false;
+                            vsrc.requestKeyframe();
+                            lastKeyReq = now;
+                        }
+    
+                        boolean[] key = new boolean[1];
+                        long t0 = System.currentTimeMillis();
+                        byte[] au = vsrc.poll(key, 200);
+                        if (au == null || au.length == 0) {
+                            if (System.currentTimeMillis() - t0 < 5) Thread.sleep(10);   // no busy spinning
+                            continue;
+                        }
                         lastOut = System.currentTimeMillis();
-                        continue;
+                        int[] vs = vsrc.size();
+                        int fw = vs != null ? vs[0] : w;
+                        int fh = vs != null ? vs[1] : h;
+                        java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(au.length + 9);
+                        seq++;
+                        bb.putInt(seq).put((byte) (key[0] ? 1 : 0)).putShort((short) fw).putShort((short) fh).put(au);
+                        synchronized (flow) {
+                            inflight++;
+                            if (inflight == 1) lastAckAt = System.currentTimeMillis();
+                            sentTimes.add(new long[]{seq, System.currentTimeMillis()});
+                            if (sentTimes.size() > 20) sentTimes.remove(0);
+                        }
+                        ch.send('M', bb.array());
+                        PhoneHost.this.cb.videoOut(au.length);
+                        frames++;
+                        bytes += au.length;
+                    } catch (IOException | InterruptedException fatal) {
+                        throw fatal;                              // network / stop — the session ends
+                    } catch (RuntimeException frameErr) {
+                        // 7.1: one bad frame (image/encoder error, screen rotation race) must NOT drop the whole connection
+                        if (++frameErrors > 40) throw frameErr;   // keeps failing — give up
+                        force = true;
+                        Thread.sleep(100);
                     }
-                    if (overlayShown) {                          // the panel closed — H.264 resumes with a full frame
-                        overlayShown = false;
-                        vsrc.requestKeyframe();
-                        lastKeyReq = now;
-                    }
-
-                    boolean[] key = new boolean[1];
-                    long t0 = System.currentTimeMillis();
-                    byte[] au = vsrc.poll(key, 200);
-                    if (au == null || au.length == 0) {
-                        if (System.currentTimeMillis() - t0 < 5) Thread.sleep(10);   // no busy spinning
-                        continue;
-                    }
-                    lastOut = System.currentTimeMillis();
-                    int[] vs = vsrc.size();
-                    int fw = vs != null ? vs[0] : w;
-                    int fh = vs != null ? vs[1] : h;
-                    java.nio.ByteBuffer bb = java.nio.ByteBuffer.allocate(au.length + 9);
-                    seq++;
-                    bb.putInt(seq).put((byte) (key[0] ? 1 : 0)).putShort((short) fw).putShort((short) fh).put(au);
-                    synchronized (flow) {
-                        inflight++;
-                        if (inflight == 1) lastAckAt = System.currentTimeMillis();
-                        sentTimes.add(new long[]{seq, System.currentTimeMillis()});
-                        if (sentTimes.size() > 20) sentTimes.remove(0);
-                    }
-                    ch.send('M', bb.array());
-                    PhoneHost.this.cb.videoOut(au.length);
-                    frames++;
-                    bytes += au.length;
                 }
             } catch (Exception e) {
                 close();

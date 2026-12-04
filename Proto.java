@@ -359,50 +359,55 @@ public final class Proto {
         try {
             while (true) {
                 Msg m = recv();
-                switch (m.kind) {
-                    case 'F': {
-                        rxBytes += m.data.length;
-                        ByteBuffer b = ByteBuffer.wrap(m.data);
-                        int seq = b.getInt();
-                        int fw = b.getShort() & 0xffff;
-                        int fh = b.getShort() & 0xffff;
-                        int n = b.getShort() & 0xffff;
-                        List<Patch> patches = new ArrayList<>(n);
-                        for (int i = 0; i < n; i++) {
-                            int x = b.getShort() & 0xffff;
-                            int y = b.getShort() & 0xffff;
-                            int ln = b.getInt();
-                            patches.add(new Patch(x, y, m.data, b.position(), ln));
-                            b.position(b.position() + ln);
+                try {
+                    switch (m.kind) {
+                        case 'F': {
+                            rxBytes += m.data.length;
+                            ByteBuffer b = ByteBuffer.wrap(m.data);
+                            int seq = b.getInt();
+                            int fw = b.getShort() & 0xffff;
+                            int fh = b.getShort() & 0xffff;
+                            int n = b.getShort() & 0xffff;
+                            List<Patch> patches = new ArrayList<>(n);
+                            for (int i = 0; i < n; i++) {
+                                int x = b.getShort() & 0xffff;
+                                int y = b.getShort() & 0xffff;
+                                int ln = b.getInt();
+                                patches.add(new Patch(x, y, m.data, b.position(), ln));
+                                b.position(b.position() + ln);
+                            }
+                            try {
+                                l.onFrame(fw, fh, patches);
+                            } finally {                    // you may send the next frame
+                                sendQuiet('a', ByteBuffer.allocate(4).putInt(seq).array());
+                            }
+                            break;
                         }
-                        try {
-                            l.onFrame(fw, fh, patches);
-                        } finally {                    // you may send the next frame
-                            sendQuiet('a', ByteBuffer.allocate(4).putInt(seq).array());
+                        case 'S':
+                            l.onStats(Json.parseObj(m.data));
+                            break;
+                        case 'R':
+                            info.putAll(Json.parseObj(m.data));
+                            l.onResized(info);
+                            break;
+                        case 'C':
+                            l.onClipboard(new String(m.data, StandardCharsets.UTF_8));
+                            break;
+                        case 'O':
+                            l.onAudio(m.data);
+                            break;
+                        case 'X': {                        // 5.6: the remote disconnected on purpose — don't auto-reconnect
+                            Map<String, Object> d = Json.parseObj(m.data);
+                            kicked = true;
+                            closeReason = L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection.");
+                            throw new IOException("kicked");
                         }
-                        break;
+                        default:
+                            break;                         // file messages etc. — not used on the phone
                     }
-                    case 'S':
-                        l.onStats(Json.parseObj(m.data));
-                        break;
-                    case 'R':
-                        info.putAll(Json.parseObj(m.data));
-                        l.onResized(info);
-                        break;
-                    case 'C':
-                        l.onClipboard(new String(m.data, StandardCharsets.UTF_8));
-                        break;
-                    case 'O':
-                        l.onAudio(m.data);
-                        break;
-                    case 'X': {                        // 5.6: the remote disconnected on purpose — don't auto-reconnect
-                        Map<String, Object> d = Json.parseObj(m.data);
-                        kicked = true;
-                        closeReason = L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection.");
-                        throw new IOException("kicked");
-                    }
-                    default:
-                        break;                         // file messages etc. — not used on the phone
+                } catch (RuntimeException badMsg) {
+                    // 7.1: one bad message (decode error, unexpected field type) must NOT drop the whole connection
+                    if (++badMsgs > 50) throw badMsg;
                 }
             }
         } catch (Exception e) {
@@ -412,6 +417,8 @@ public final class Proto {
         close();
         l.onClosed();
     }
+
+    private int badMsgs;                               // 7.1
 
     /** 5.5: why the connection closed (null = unknown). */
     public volatile String closeReason;

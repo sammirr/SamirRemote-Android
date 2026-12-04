@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.os.SystemClock;
 import android.text.InputType;
 import android.view.KeyEvent;
@@ -56,12 +57,43 @@ public class RemoteView extends View {
     private static final long PHONE_LONG_MS = 760;
     private final Runnable phonePress = this::onPhonePress;
 
+    // 7.2: touchpad mode (computer remotes only): the phone works like a laptop touchpad —
+    // sliding a finger moves the cursor, a tap clicks where the cursor is, so small targets are easy to hit.
+    private boolean touchpad;
+    private float curX = 0.5f, curY = 0.5f;          // cursor, 0..1 of the remote screen
+    private float tpLastX, tpLastY;
+    private long tpLastT, tpLastTapUp;
+    private boolean tpDragArmed, tpDragging;          // double-tap and hold → drag with the left button held
+    private boolean twoMoved;                         // two-finger tap (no movement) = right click
+    private long twoDownAt;
+    private final Path arrow = new Path();
+    private final Paint curFill = new Paint(Paint.ANTI_ALIAS_FLAG), curEdge = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     public RemoteView(Context c) {
         super(c);
         setBackgroundColor(Color.BLACK);
         setFocusable(true);
         setFocusableInTouchMode(true);
         slop = ViewConfiguration.get(c).getScaledTouchSlop() * 2;
+        curFill.setColor(Color.WHITE);
+        curEdge.setColor(Color.BLACK);
+        curEdge.setStyle(Paint.Style.STROKE);
+        curEdge.setStrokeWidth(Math.max(2f, getResources().getDisplayMetrics().density * 1.2f));
+        curEdge.setStrokeJoin(Paint.Join.ROUND);
+    }
+
+    /** 7.2: touchpad mode on/off (ignored while the remote is a phone — there a finger is a finger). */
+    void setTouchpad(boolean on) {
+        touchpad = on;
+        invalidate();
+    }
+
+    boolean isTouchpad() {
+        return touchpad;
+    }
+
+    private boolean tpActive() {
+        return touchpad && !remotePhone;
     }
 
     void setHost(Host h) {
@@ -157,7 +189,24 @@ public class RemoteView extends View {
             canvas.scale(s, s);
             canvas.drawBitmap(screen, 0, 0, paint);
             canvas.restore();
+            if (tpActive()) drawCursor(canvas, tx + curX * fw * s, ty + curY * fh * s);
         }
+    }
+
+    /** 7.2: the remote's screenshot has no mouse pointer — draw our own arrow where the cursor is. */
+    private void drawCursor(Canvas c, float x, float y) {
+        float d = getResources().getDisplayMetrics().density * 1.6f;
+        arrow.reset();
+        arrow.moveTo(x, y);
+        arrow.lineTo(x, y + 16 * d);
+        arrow.lineTo(x + 4.2f * d, y + 12.2f * d);
+        arrow.lineTo(x + 7.2f * d, y + 18.5f * d);
+        arrow.lineTo(x + 9.6f * d, y + 17.4f * d);
+        arrow.lineTo(x + 6.7f * d, y + 11.2f * d);
+        arrow.lineTo(x + 12 * d, y + 11.2f * d);
+        arrow.close();
+        c.drawPath(arrow, curFill);
+        c.drawPath(arrow, curEdge);
     }
 
     private float nx(float px) {
@@ -174,6 +223,7 @@ public class RemoteView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (host == null) return true;
+        if (tpActive()) return touchpadEvent(e);
         switch (e.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 multi = false;
@@ -256,6 +306,121 @@ public class RemoteView extends View {
         return true;
     }
 
+    // ------------------------------------------------------------ 7.2: touchpad mode
+    private boolean touchpadEvent(MotionEvent e) {
+        long now = SystemClock.uptimeMillis();
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                multi = false;
+                pending = true;
+                tpDragging = false;
+                tpDragArmed = now - tpLastTapUp < 280;     // second finger-down right after a tap
+                downX = tpLastX = e.getX();
+                downY = tpLastY = e.getY();
+                tpLastT = now;
+                postDelayed(longPress, ViewConfiguration.getLongPressTimeout());
+                break;
+
+            case MotionEvent.ACTION_POINTER_DOWN:
+                removeCallbacks(longPress);
+                if (tpDragging) host.mouse("up", "left", curX, curY);
+                tpDragging = tpDragArmed = false;
+                pending = false;
+                multi = true;
+                twoMoved = false;
+                twoDownAt = now;
+                scrollAcc = 0;
+                twoFinger(e, true);
+                break;
+
+            case MotionEvent.ACTION_POINTER_UP:
+                if (e.getPointerCount() == 3) twoFinger(e, true);
+                break;
+
+            case MotionEvent.ACTION_MOVE:
+                if (multi) {
+                    if (e.getPointerCount() >= 2) {
+                        float before = prevCy, dBefore = prevDist;
+                        twoFinger(e, false);
+                        if (Math.abs(prevCy - before) > 2 || Math.abs(prevDist - dBefore) > 4) twoMoved = true;
+                    }
+                    break;
+                }
+                float x = e.getX(), y = e.getY();
+                if (pending && Math.hypot(x - downX, y - downY) > slop / 2f) {
+                    pending = false;
+                    removeCallbacks(longPress);
+                    if (tpDragArmed) {                      // double-tap and hold → drag
+                        tpDragging = true;
+                        host.vibrate();
+                        host.mouse("move", null, curX, curY);
+                        host.mouse("down", "left", curX, curY);
+                    }
+                }
+                if (!pending) moveCursor(x - tpLastX, y - tpLastY, Math.max(1, now - tpLastT));
+                tpLastX = x;
+                tpLastY = y;
+                tpLastT = now;
+                break;
+
+            case MotionEvent.ACTION_UP:
+                removeCallbacks(longPress);
+                if (multi) {
+                    // two-finger tap (no scroll / zoom) = right click
+                    if (!twoMoved && now - twoDownAt < 350) clickAt("right");
+                } else if (tpDragging) {
+                    host.mouse("up", "left", curX, curY);
+                } else if (pending) {
+                    clickAt("left");                        // a quick second tap = double click on the PC
+                    tpLastTapUp = now;
+                }
+                pending = multi = tpDragging = tpDragArmed = false;
+                break;
+
+            case MotionEvent.ACTION_CANCEL:
+                removeCallbacks(longPress);
+                if (tpDragging) host.mouse("up", "left", curX, curY);
+                pending = multi = tpDragging = tpDragArmed = false;
+                break;
+        }
+        return true;
+    }
+
+    /** Moves the cursor by a finger delta (px) with pointer acceleration: slow = precise, fast = far. */
+    private void moveCursor(float dx, float dy, long dtMs) {
+        if (fw == 0 || fh == 0) return;
+        float speed = (float) Math.hypot(dx, dy) / dtMs;              // px per ms
+        float accel = Math.max(0.6f, Math.min(2.2f, 0.6f + speed * 0.8f));
+        float s = scale();
+        curX = Math.max(0f, Math.min(1f, curX + dx * accel / (fw * s)));
+        curY = Math.max(0f, Math.min(1f, curY + dy * accel / (fh * s)));
+        followCursor();
+        long now = SystemClock.uptimeMillis();
+        if (now - lastMoveSent >= 15) {
+            lastMoveSent = now;
+            host.mouse("move", null, curX, curY);
+        }
+        invalidate();
+    }
+
+    /** When zoomed in, pan so the cursor stays on screen. */
+    private void followCursor() {
+        if (zoom <= 1.02f) return;
+        float s = scale(), m = getWidth() * 0.12f;
+        float px = tx + curX * fw * s, py = ty + curY * fh * s;
+        if (px < m) tx += m - px;
+        else if (px > getWidth() - m) tx -= px - (getWidth() - m);
+        if (py < m) ty += m - py;
+        else if (py > getHeight() - m) ty -= py - (getHeight() - m);
+        clamp();
+    }
+
+    private void clickAt(String button) {
+        host.mouse("move", null, curX, curY);
+        host.mouse("down", button, curX, curY);
+        host.mouse("up", button, curX, curY);
+    }
+
     private void tap(float px, float py) {
         float x = nx(px), y = ny(py);
         long now = SystemClock.uptimeMillis();
@@ -276,6 +441,12 @@ public class RemoteView extends View {
 
     private void onLongPress() {
         if (!pending || host == null) return;
+        if (tpActive()) {                                 // touchpad: long press = right click at the cursor
+            pending = false;
+            host.vibrate();
+            clickAt("right");
+            return;
+        }
         if (remotePhone) {
             // 6.8: on a phone a long press = keep the finger down (not right click → "Back"). The finger is still down,
             // "up" is sent on release; if you move — it's a drag (moving the icon).

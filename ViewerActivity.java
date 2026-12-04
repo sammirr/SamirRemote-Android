@@ -157,6 +157,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         // main bottom bar
         LinearLayout bar = row();
         bar.addView(small(L.t("⌨ Klaviatura", "⌨ Keyboard"), this::toggleKeyboard));
+        tpBtn = small("", this::toggleTouchpad);              // 7.2: touchpad mode (computer remotes)
+        bar.addView(tpBtn);
+        view.setTouchpad(getSharedPreferences("samir_remote", MODE_PRIVATE).getBoolean("touchpad", false));
+        updateTouchpadBtn();
         bar.addView(small(L.t("Düymələr", "Keys"), () ->
                 keysRow.setVisibility(keysRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
         bar.addView(small(L.t("📋 Mətni göndər", "📋 Send text"), this::pushClipboard));
@@ -170,6 +174,31 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         root.addView(wrap(bar));
 
         setContentView(root);
+    }
+
+    // ------------------------------------------------------------ 7.2: touchpad mode
+    private Button tpBtn;
+
+    private void toggleTouchpad() {
+        boolean on = !view.isTouchpad();
+        view.setTouchpad(on);
+        getSharedPreferences("samir_remote", MODE_PRIVATE).edit().putBoolean("touchpad", on).apply();
+        updateTouchpadBtn();
+        Toast.makeText(this, on
+                ? L.t("Touchpad: barmağı sürüşdür — kursor gedir · toxun — klik · iki barmaqla toxun — sağ klik · "
+                        + "iki dəfə toxunub saxla — sürüklə",
+                        "Touchpad: slide a finger — the cursor moves · tap — click · two-finger tap — right click · "
+                        + "double-tap and hold — drag")
+                : L.t("Toxunuş rejimi: barmaq toxunduğun yerə klik edir", "Touch mode: your finger clicks where you touch"),
+                Toast.LENGTH_LONG).show();
+    }
+
+    private void updateTouchpadBtn() {
+        if (tpBtn == null) return;
+        tpBtn.setText(view.isTouchpad() ? L.t("🖱 Touchpad: açıq", "🖱 Touchpad: on")
+                                        : L.t("🖱 Touchpad: bağlı", "🖱 Touchpad: off"));
+        tpBtn.setBackground(Ui.round(this, view.isTouchpad() ? Ui.GREEN : Ui.CARD, 6));
+        tpBtn.setVisibility(lastInfoPhone ? View.GONE : View.VISIBLE);   // a phone remote: a finger is a finger
     }
 
     private LinearLayout row() {
@@ -233,7 +262,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 Proto p = Proto.connect(host, port, (salt, name) -> {
                     final boolean ph = Proto.remotePhone;      // 6.8: hello arrived — correct icon in the beam
                     ui.post(() -> {
-                        if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); }
+                        if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); updateTouchpadBtn(); }
                     });
                     String saltHex = Proto.hex(salt);
                     Devices.Device d = Devices.get(this, host, port);
@@ -251,7 +280,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     return key;
                 }, Devices.clientName(this), () -> ui.post(() -> {
                         boolean ph = Proto.remotePhone;           // 6.8: type known from the hello
-                        if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); }
+                        if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); updateTouchpadBtn(); }
                         waitText.setText(ph
                                 ? L.t("Qarşı telefonda \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other phone…\n(30 seconds)")
                                 : L.t("Qarşı kompüterdə \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other computer…\n(30 seconds)"));
@@ -376,6 +405,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         lastInfoPhone = Json.bool(p.info.get("phone"));
         Proto.remotePhone = lastInfoPhone;
         view.setRemotePhone(lastInfoPhone);                      // 6.8: a long press on a phone = "press and hold"
+        updateTouchpadBtn();
         beam.setDevices(true, lastInfoPhone);                    // 5.8: from the phone (left) to the remote (right)
         beam.setFault(BeamView.FAULT_UNKNOWN);                   // 5.9
         lastNoRoute = false;

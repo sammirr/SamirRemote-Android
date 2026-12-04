@@ -41,6 +41,7 @@ public class SplashActivity extends Activity {
         root.addView(by);
 
         setContentView(root);
+        Fx.play(this, Fx.OPEN);                            // 6.3: açılış səsi ("Kosmik qapı ailəsi")
         by.setAlpha(0f);
         by.animate().alpha(1f).setStartDelay(2600).setDuration(500).start();
         ui.postDelayed(this::go, Fx.animOn(this) ? SplashView.TOTAL_MS + 300 : 700);

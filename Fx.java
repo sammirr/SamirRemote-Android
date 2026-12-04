@@ -14,7 +14,7 @@ final class Fx {
     static final int OPEN = 0, TICK = 1, CONNECTED = 2, LOST = 3, INCOMING = 4, BYE = 5;
 
     static final int RATE = 44100;
-    private static final short[][] cache = new short[2][];
+    private static final short[][] cache = new short[3][];
 
     private Fx() {}
 
@@ -39,7 +39,7 @@ final class Fx {
             if (!soundsOn(c)) return;
             AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
             if (am != null && am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) return;
-            if (which == OPEN || which == TICK) return;   // açılış və "qoşulur" səssizdir
+            if (which == TICK) return;                    // "qoşulur" səssizdir (6.3: açılış səsi var)
         } catch (Exception e) {
             return;
         }
@@ -89,18 +89,29 @@ final class Fx {
             {1, 0.36, 0.20, 0.35, 0, 400, 100},
             {0, 1, 0.37, 500, 0, 0.001, 0.04, 0.10},
     };
-    private static final double SEND_OPEN = 0.45, SEND_CLOSE = 0.50, TAIL = 1.3;
+    // 6.3: açılış səsi — "Kosmik qapı ailəsi" (fx.py INTRO ilə eyni)
+    private static final double[][] INTRO = {
+            {1, 0.00, 0.90, 0.16, 1, 800, 4500},
+            {0, 1, 0.85, 1100, 0, 0.001, 0.03, 0.08},
+            {2, 0.90, 1318.5, 0.90, 0.05, 3.0, 1.0},
+            {2, 1.55, 1568.0, 0.35, 0.035, 3.0, 1.0},
+            {2, 2.45, 1175.0, 0.35, 0.035, 3.0, 1.0},
+            {0, 1, 3.15, 900, 0, 0.001, 0.03, 0.06},
+    };
+    private static final double SEND_OPEN = 0.45, SEND_CLOSE = 0.50, SEND_INTRO = 0.50, TAIL = 1.3;
 
     static synchronized short[] pcm(int which) {
-        int idx = (which == LOST || which == BYE) ? 1 : 0;
+        int idx = which == OPEN ? 2 : (which == LOST || which == BYE) ? 1 : 0;
         if (cache[idx] != null) return cache[idx];
-        double[] mix = idx == 1 ? render(DOOR_CLOSE, SEND_CLOSE) : render(DOOR_OPEN, SEND_OPEN);
+        double[] mix = idx == 2 ? render(INTRO, SEND_INTRO)
+                : idx == 1 ? render(DOOR_CLOSE, SEND_CLOSE) : render(DOOR_OPEN, SEND_OPEN);
+        double target = idx == 2 ? 0.6 : 0.85;            // açılış daha sakit
         double peak = 0;
         for (double v : mix) peak = Math.max(peak, Math.abs(v));
         if (peak <= 0) peak = 1;
         short[] out = new short[mix.length];
         for (int i = 0; i < mix.length; i++) {
-            double v = Math.max(-1.0, Math.min(1.0, mix[i] * 0.85 / peak));
+            double v = Math.max(-1.0, Math.min(1.0, mix[i] * target / peak));
             out[i] = (short) (int) (v * 32767);
         }
         cache[idx] = out;

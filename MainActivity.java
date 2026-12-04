@@ -780,7 +780,7 @@ public class MainActivity extends Activity {
         box.addView(e, new LinearLayout.LayoutParams(-1, -2));
 
         android.widget.CheckBox sounds = new android.widget.CheckBox(this);
-        sounds.setText(L.t("Səslər (qoşuldu, qopdu — \"Kosmik qapı\")", "Sounds (connected, lost — \"Space door\")"));
+        sounds.setText(L.t("Səslər — \"Kosmik qapı\" (açılış, qoşuldu, qopdu)", "Sounds — \"Space door\" (start, connected, lost)"));
         sounds.setTextColor(Ui.TEXT);
         sounds.setChecked(Fx.soundsOn(this));
         android.widget.CheckBox anim = new android.widget.CheckBox(this);

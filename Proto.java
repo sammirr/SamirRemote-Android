@@ -279,6 +279,27 @@ public final class Proto {
         return new ConnectError(code, msg);
     }
 
+    /** 6.1: işləyən bağlantı qopandan sonrakı təkrar cəhdlərin səbəbi — ən ehtimallı səbəblər əvvəldə. */
+    public static String explainRetry(Exception ex) {
+        if (ex instanceof ConnectError) return ex.getMessage();
+        if (ex instanceof ConnectException)
+            return L.t("Port bağlıdır.\n\n• Kompüterdə SamirBeam bağlanıb və ya yenidən başlayır.\n"
+                    + "• \"Uzaqdan girişə icazə\" söndürülüb.",
+                    "Port closed.\n\n• SamirBeam was closed or is restarting on the computer.\n"
+                    + "• \"Allow remote access\" was turned off.");
+        if (ex instanceof SocketTimeoutException)
+            return L.t("Cavab yoxdur.\n\n• Kompüter sönüb, yuxuya gedib və ya interneti kəsilib.\n"
+                    + "• Kompüterdə və ya bu telefonda Tailscale qoşulmayıb.\n"
+                    + "• Telefonun interneti dəyişdi (Wi-Fi ↔ mobil) — bir neçə saniyə gözlə.",
+                    "No reply.\n\n• The computer is off, asleep, or lost its internet.\n"
+                    + "• Tailscale isn't connected on the computer or this phone.\n"
+                    + "• The phone switched networks (Wi-Fi ↔ mobile) — wait a few seconds.");
+        if (ex instanceof NoRouteToHostException || ex instanceof UnknownHostException)
+            return L.t("Şəbəkə tapılmır.\n\n• Bu telefonda internet və ya Tailscale yoxdur.",
+                    "Network not found.\n\n• This phone has no internet or Tailscale.");
+        return explain(ex);
+    }
+
     /** Qoşulma xətasını insan dilinə çevirir. */
     public static String explain(Exception ex) {
         if (ex instanceof ConnectError) return ex.getMessage();
@@ -288,10 +309,10 @@ public final class Proto {
                     "Port closed.\n\nSamirBeam isn't running on the other side, \"Allow remote access\" is off, "
                     + "or the port is different (should be 5900).");
         if (ex instanceof SocketTimeoutException)
-            return L.t("Cavab yoxdur.\n\n• Qarşı kompüterdə Windows Firewall bağlayır (QURASDIR.bat-ı yenidən işə sal).\n"
-                    + "• Qarşıda və ya bu telefonda Tailscale qoşulmayıb.\n• Kompüter sönülü və ya yuxudadır.",
-                    "No reply.\n\n• Windows Firewall blocks it on the other computer (run QURASDIR.bat again).\n"
-                    + "• Tailscale isn't connected there or on this phone.\n• The computer is off or asleep.");
+            return L.t("Cavab yoxdur.\n\n• Kompüter sönülü və ya yuxudadır, ya da interneti kəsilib.\n"
+                    + "• Kompüterdə SamirBeam bağlanıb.\n• Qarşıda və ya bu telefonda Tailscale qoşulmayıb.",
+                    "No reply.\n\n• The computer is off or asleep, or lost its internet.\n"
+                    + "• SamirBeam was closed on the computer.\n• Tailscale isn't connected there or on this phone.");
         if (ex instanceof NoRouteToHostException || ex instanceof UnknownHostException)
             return L.t("Şəbəkə tapılmır.\n\n• Bu telefonda Tailscale açıq deyil və ya başqa hesabdadır.\n"
                     + "• IP səhv yazılıb (Tailscale IP-si 100. ilə başlayır).",

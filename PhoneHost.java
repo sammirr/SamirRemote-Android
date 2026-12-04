@@ -170,12 +170,21 @@ public final class PhoneHost {
             if (server != null) server.close();
         } catch (IOException ignored) {
         }
-        kick();
+        kick(false);                               // 6.1: paylaşım dayandı (məs. kilid) — PC özü yenidən qoşulsun
     }
 
     public void kick() {
+        kick(true);
+    }
+
+    /** notify=true: istifadəçi "Bağlantını kəs" basdı — client-ə "qəsdən kəsildi" deyilir, avtomatik qayıtmır. */
+    public void kick(boolean notify) {
         Session s = session;
         if (s == null) return;
+        if (!notify) {
+            new Thread(s::close, "kick").start();
+            return;
+        }
         new Thread(() -> {                         // 5.6: əvvəl client-ə "kəsildi" de (avtomatik qayıtmasın)
             try {
                 s.ch.send('X', Json.str(Json.obj("code", "kicked", "msg", "Qarşı tərəf bağlantını kəsdi."))

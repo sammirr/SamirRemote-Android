@@ -284,7 +284,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             } catch (Exception e) {
                 connecting = false;
                 if (autoRetries > 0 && !finishing && !userClosed) {
-                    lastCloseReason = Proto.explain(e);   // 5.6: avtomatik təkrar zamanı bir uğursuz cəhd
+                    lastCloseReason = Proto.explainRetry(e);
+                    lastReasonNetwork = !(e instanceof Proto.ConnectError);
+                    lastNoRoute = e instanceof java.net.NoRouteToHostException
+                            || e instanceof java.net.UnknownHostException;   // 6.1: təkrar cəhd səbəbi (ən ehtimallısı əvvəldə)
                     retryOrGiveUp(false);                 // dövrəni qırmasın — növbəti cəhd
                 } else {
                     fail(Proto.explain(e));
@@ -306,6 +309,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 if (proto != p) return;                 // köhnə bağlantı — nəzərə alma
                 lastCloseReason = p.closeReason;
                 lastKicked = p.kicked;
+                lastReasonNetwork = true;
                 ViewerActivity.this.onClosed();
             }
         };
@@ -357,6 +361,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         lastInfoPhone = Json.bool(p.info.get("phone"));
         beam.setDevices(true, lastInfoPhone);                    // 5.8: telefondan (sol) qarşı tərəfə (sağ)
         beam.setFault(BeamView.FAULT_UNKNOWN);                   // 5.9
+        lastNoRoute = false;
         faultNote = "";
         diagId++;
         if (reconnect) {                                  // yenidən qoşulma — qısa effekt
@@ -433,14 +438,23 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     private void setLostText(String base) {
         lostBase = base;
-        waitText.setText(faultNote.isEmpty() ? base : base + "\n\n" + faultNote);
+        if (faultNote.isEmpty()) {
+            waitText.setText(base);
+            return;
+        }
+        // 6.2: ⚠ sətir sarı və qalın — problem kimdədir dərhal görünsün
+        android.text.SpannableString sp = new android.text.SpannableString(base + "\n\n" + faultNote);
+        int st = base.length() + 2;
+        sp.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFD27A), st, sp.length(), 0);
+        sp.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), st, sp.length(), 0);
+        waitText.setText(sp);
     }
 
     /** Arxa planda: bu telefonun interneti var? Varsa problem qarşı tərəfdədir, yoxdursa bu telefondadır. */
     private void diagnose(boolean kicked) {
         final int id = ++diagId;
         new Thread(() -> {
-            boolean ok = kicked || internetOk();
+            boolean ok = kicked || (!lastNoRoute && internetOk());
             ui.post(() -> {
                 if (id != diagId || isFinishing() || proto != null) return;
                 boolean remotePhone = lastInfoPhone;
@@ -448,10 +462,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 if (kicked) faultNote = "";
                 else if (!ok) faultNote = L.t("⚠ Problem bu telefondadır: internet bağlantısı yoxdur.",
                         "⚠ The problem is on this phone: no internet connection.");
-                else if (remotePhone) faultNote = L.t("⚠ Problem qarşı telefondadır: sönüb, interneti kəsilib və ya SamirBeam bağlanıb.",
-                        "⚠ The problem is on the other phone: it's off, lost internet, or SamirBeam was closed.");
-                else faultNote = L.t("⚠ Problem kompüterdədir: sönüb, interneti kəsilib və ya SamirBeam bağlanıb.",
-                        "⚠ The problem is on the computer: it's off, lost internet, or SamirBeam was closed.");
+                else if (remotePhone) faultNote = L.t("⚠ Problem qarşı telefondadır: ekran kilidlənib və ya ekran paylaşımı dayandı, internet kəsilib, SamirBeam bağlanıb.",
+                        "⚠ The problem is on the other phone: the screen was locked or screen sharing stopped, the internet dropped, or SamirBeam was closed.");
+                else faultNote = L.t("⚠ Problem kompüterdədir: kompüter sönülü və ya yuxudadır, SamirBeam bağlanıb və ya internet kəsilib.",
+                        "⚠ The problem is on the computer: it's off or asleep, SamirBeam was closed, or the internet dropped.");
                 setLostText(lostBase);
             });
         }, "diagnose").start();
@@ -573,7 +587,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private static final int MAX_AUTO_RETRY = 15;
     private volatile String lastCloseReason;
     private volatile boolean lastKicked;
-    private boolean lastInfoPhone;    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
+    private boolean lastInfoPhone;
+    private volatile boolean lastNoRoute;
+    private volatile boolean lastReasonNetwork = true;   // 6.2: şəbəkə səbəbi — ayrıca yazılmır, ⚠ sətir kifayətdir      // 6.1: bu telefonda şəbəkə/Tailscale yoxdur → problem bu telefondadır    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
 
     @Override
     public void onClosed() {
@@ -624,7 +640,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 }
                 String why = lastCloseReason;
                 setLostText(L.t("Bağlantı qırıldı — avtomatik yenidən qoşulur… (", "Connection lost — reconnecting automatically… (") + autoRetries + "/" + MAX_AUTO_RETRY + ")"
-                        + (why != null ? L.t("\nSəbəb: ", "\nReason: ") + why : ""));
+                        + (why != null && !lastReasonNetwork ? "\n" + why : ""));   // 6.2: şəbəkə səbəbi ⚠ sətirdədir
                 diagnose(false);
                 ui.postDelayed(() -> {
                     if (!isFinishing() && !userClosed) connect(true);

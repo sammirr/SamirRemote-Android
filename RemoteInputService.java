@@ -7,8 +7,8 @@ import android.provider.Settings;
 import android.view.accessibility.AccessibilityEvent;
 
 /**
- * Uzaqdan gələn toxunuşları telefona ötürmək üçün Əlçatımlılıq (Accessibility) xidməti.
- * İstifadəçi onu Ayarlar → Əlçatımlılıq-da özü açmalıdır.
+ * Accessibility service used to inject remote touches into the phone.
+ * The user has to enable it in Settings → Accessibility.
  */
 public class RemoteInputService extends AccessibilityService {
     static volatile RemoteInputService instance;
@@ -35,26 +35,26 @@ public class RemoteInputService extends AccessibilityService {
     public void onAccessibilityEvent(AccessibilityEvent event) {
     }
 
-    // ------------------------------------------------------------ 6.4: sistem paneli (bildirişlər / idarə mərkəzi)
-    // Bəzi telefonlar (vivo, Xiaomi…) yuxarıdan açılan paneli ekran paylaşımından (MediaProjection) gizlədir:
-    // telefonda görünür, kompüterdə görünmür. Panel açıq olanda əlçatımlılığın ekran şəkli (Android 11+) ilə
-    // göstəririk (~3 kadr/san — Android 333 ms-dən tez icazə vermir).
+    // ------------------------------------------------------------ 6.4: system panel (notifications / control center)
+    // Some phones (vivo, Xiaomi…) hide the pull-down panel from screen sharing (MediaProjection):
+    // visible on the phone, not on the computer. While the panel is open we show it via the accessibility screenshot
+    // (Android 11+) (~3 fps — Android doesn't allow more often than every 333 ms).
     private volatile android.graphics.Bitmap shot;
-    volatile long shotAt;                       // son şəklin vaxtı (uptimeMillis)
+    volatile long shotAt;                       // time of the last screenshot (uptimeMillis)
     private volatile long lastReq;
     private volatile boolean shotBusy;
-    volatile int shotError;                     // 0 = yoxdur; >0 — Android xəta kodu (məs. icazə yoxdur)
+    volatile int shotError;                     // 0 = none; >0 — Android error code (e.g. no permission)
 
-    /** Ekranın böyük hissəsini örtən sistem pəncərəsi (panel, idarə mərkəzi, kilid ekranı) açıqdırmı? */
+    /** Is a system window covering most of the screen open (panel, control center, lock screen)? */
     private volatile long ovCheckedAt;
     private volatile boolean ovOpen;
 
     boolean systemOverlayOpen() {
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - ovCheckedAt < 250) return ovOpen;          // tez-tez soruşulur — 250 ms keş
+        if (now - ovCheckedAt < 250) return ovOpen;          // asked often — 250 ms cache
         ovCheckedAt = now;
         ovOpen = checkOverlay();
-        if (!ovOpen) shot = null;                            // panel bağlandı — köhnə şəkil qalmasın
+        if (!ovOpen) shot = null;                            // panel closed — drop the old screenshot
         return ovOpen;
     }
 
@@ -76,7 +76,7 @@ public class RemoteInputService extends AccessibilityService {
         return false;
     }
 
-    /** Ən son ekran şəkli (1.5 san-dən köhnə deyilsə); lazım olsa yenisini istəyir. Android 11-dən aşağı — null. */
+    /** Latest screenshot (if not older than 1.5 s); requests a new one if needed. Below Android 11 — null. */
     android.graphics.Bitmap freshShot() {
         if (android.os.Build.VERSION.SDK_INT < 30) return null;
         long now = android.os.SystemClock.uptimeMillis();
@@ -93,7 +93,7 @@ public class RemoteInputService extends AccessibilityService {
                             android.graphics.Bitmap sw = hw != null ? hw.copy(android.graphics.Bitmap.Config.ARGB_8888, false) : null;
                             hb.close();
                             if (sw != null) {
-                                shot = sw;                 // köhnəni recycle etmirik — başqa thread hələ oxuya bilər
+                                shot = sw;                 // don't recycle the old one — another thread may still be reading it
                                 shotAt = android.os.SystemClock.uptimeMillis();
                                 shotError = 0;
                             }
@@ -123,7 +123,7 @@ public class RemoteInputService extends AccessibilityService {
     public void onInterrupt() {
     }
 
-    /** Ayarlarda açılıbmı? */
+    /** Enabled in Settings? */
     static boolean isEnabled(Context c) {
         try {
             String list = Settings.Secure.getString(c.getContentResolver(),

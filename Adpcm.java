@@ -3,8 +3,8 @@ package az.samir.remote;
 import java.nio.ByteBuffer;
 
 /**
- * IMA ADPCM (4 bit) — səsi 4 dəfə sıxır, kompüterdə Python ilə də asan açılır.
- * Paket ('O' mesajı):  codec u8 (1) · kanal u8 · tezlik u32 · başlanğıc i16 · indeks u8 · nümunə sayı u16 · məlumat
+ * IMA ADPCM (4 bit) — compresses audio 4x, also easy to decode with Python on the computer.
+ * Packet ('O' message):  codec u8 (1) · channels u8 · rate u32 · start i16 · index u8 · sample count u16 · data
  */
 public final class Adpcm {
     private static final int[] INDEX = {-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8};
@@ -17,7 +17,7 @@ public final class Adpcm {
 
     private int pred, index;
 
-    /** Mono 16-bit nümunələri paketə çevirir. */
+    /** Turns mono 16-bit samples into a packet. */
     public byte[] encode(short[] s, int n, int rate) {
         ByteBuffer b = ByteBuffer.allocate(11 + (n + 1) / 2);
         b.put((byte) 1).put((byte) 1).putInt(rate).putShort((short) pred).put((byte) index).putShort((short) n);
@@ -54,7 +54,7 @@ public final class Adpcm {
         return code;
     }
 
-    /** Paketi açır; {tezlik, nümunələr} — nümunələr short[] kimi. */
+    /** Decodes a packet; {rate, samples} — samples as short[]. */
     public static short[] decode(byte[] pkt, int[] outRate) {
         ByteBuffer b = ByteBuffer.wrap(pkt);
         int codec = b.get() & 0xff;

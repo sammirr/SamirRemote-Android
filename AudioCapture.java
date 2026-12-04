@@ -11,8 +11,8 @@ import android.os.Build;
 import java.util.function.Consumer;
 
 /**
- * Telefonda çalan səsi (video, musiqi, oyun) tutur — Android 10+.
- * Zəng səsini Android buraxmır. Səs ADPCM ilə 4 dəfə sıxılıb göndərilir (~16 KB/san).
+ * Captures sound playing on the phone (video, music, games) — Android 10+.
+ * Android doesn't allow call audio. Sound is compressed 4x with ADPCM and sent (~16 KB/s).
  */
 final class AudioCapture {
     static final int RATE = 32000;

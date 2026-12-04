@@ -8,16 +8,17 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** Saxlanan kompüterlər (ad, ünvan, port, istəyə görə şifrə açarı). */
+/** Saved computers (name, address, port, optional password key). */
 public final class Devices {
     public static final class Device {
         public String name = "";
         public String host = "";
         public int port = Proto.DEFAULT_PORT;
         public String salt = "";      // hex
-        public String key = "";       // hex — şifrənin özü yox, ondan törəmə açar
+        public String key = "";       // hex — not the password itself, a key derived from it
         public long last;
-        public boolean phone;         // 6.8: qarşı tərəf telefondur (son qoşulmada / yoxlamada bilinən)
+        public boolean phone;         // 6.8 (legacy): the remote is a phone — 6.8 saved false for "unknown" too
+        public String kind = "";      // 6.9: "phone" / "pc" (learned or set by the user), "" = unknown         // 6.8: the remote is a phone (known from the last connection / probe)
 
         public String address() {
             return port == Proto.DEFAULT_PORT ? host : host + ":" + port;
@@ -25,6 +26,19 @@ public final class Devices {
 
         public String title() {
             return name == null || name.isEmpty() ? host : name;
+        }
+
+        /** 6.9: is the remote a phone? Learned type first, otherwise a guess from the name
+         *  (devices saved before 6.8 — or never seen online since — have no stored type). */
+        public boolean isPhone() {
+            if ("phone".equals(kind)) return true;
+            if ("pc".equals(kind)) return false;
+            return phone || looksLikePhone(name);
+        }
+
+        public void setPhone(boolean p) {
+            phone = p;
+            kind = p ? "phone" : "pc";
         }
     }
 
@@ -49,6 +63,7 @@ public final class Devices {
                     d.key = Json.text(m.get("key"), "");
                     d.last = Json.num(m.get("last"), 0);
                     d.phone = Json.bool(m.get("phone"));
+                    d.kind = Json.text(m.get("kind"), "");
                     if (!d.host.isEmpty()) out.add(d);
                 }
             }
@@ -61,7 +76,7 @@ public final class Devices {
         List<Object> arr = new ArrayList<>();
         for (Device d : list) {
             arr.add(Json.obj("name", d.name, "host", d.host, "port", d.port,
-                    "salt", d.salt, "key", d.key, "last", d.last, "phone", d.phone));
+                    "salt", d.salt, "key", d.key, "last", d.last, "phone", d.phone, "kind", d.kind));
         }
         prefs(c).edit().putString("devices", Json.str(arr)).apply();
     }
@@ -71,7 +86,7 @@ public final class Devices {
         return null;
     }
 
-    /** Cihazı tapır və ya yenisini əlavə edir; dəyişikliyi saxlayır. */
+    /** Finds the device or adds a new one; saves the change. */
     public interface Edit {
         void apply(Device d);
     }
@@ -102,7 +117,21 @@ public final class Devices {
         return find(load(c), host, port);
     }
 
-    // ------------------------------------------------------------ bu telefonun adı
+    private static final java.util.regex.Pattern PHONE_NAME = java.util.regex.Pattern.compile(
+            "(phone|telefon|galaxy|iphone|ipad|redmi|xiaomi|poco|vivo|oppo|realme|huawei|honor|pixel|oneplus|"
+            + "samsung|nokia|motorola|moto |infinix|tecno|\\bitel\\b|\\bzte\\b|nothing phone|sm-[a-z]\\d|\\bv2\\d{3}|"
+            + "\\b[asmz]\\d{2}\\b|\\bnote ?\\d+|\\bultra\\b|\\bpro max\\b|\\bfold|\\bflip)",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** 6.9: does a device name look like a phone? ("Vuqar-nin S24 Ultra", "samsung SM-S928B", "vivo V2352A") */
+    public static boolean looksLikePhone(String name) {
+        if (name == null || name.isEmpty()) return false;
+        String n = name.toLowerCase(java.util.Locale.ROOT);
+        if (n.startsWith("desktop-") || n.startsWith("laptop-") || n.contains("kompüter") || n.contains("computer")) return false;
+        return PHONE_NAME.matcher(n).find();
+    }
+
+    // ------------------------------------------------------------ this phone's name
     public static String clientName(Context c) {
         String n = prefs(c).getString("client_name", "");
         if (n == null || n.trim().isEmpty()) n = "Telefon (" + Build.MODEL + ")";
@@ -113,7 +142,7 @@ public final class Devices {
         prefs(c).edit().putString("client_name", name.trim()).apply();
     }
 
-    /** "100.1.2.3" və ya "100.1.2.3:5901" → {host, port}. Səhvdirsə IllegalArgumentException. */
+    /** "100.1.2.3" or "100.1.2.3:5901" → {host, port}. IllegalArgumentException if invalid. */
     public static Object[] parseAddress(String text) {
         String t = text.trim();
         int port = Proto.DEFAULT_PORT;
@@ -123,12 +152,12 @@ public final class Devices {
             try {
                 port = Integer.parseInt(t.substring(i + 1).trim());
             } catch (NumberFormatException e) {
-                throw new IllegalArgumentException("Port səhvdir");
+                throw new IllegalArgumentException(L.t("Port səhvdir", "Invalid port"));
             }
-            if (port <= 0 || port >= 65536) throw new IllegalArgumentException("Port səhvdir");
+            if (port <= 0 || port >= 65536) throw new IllegalArgumentException(L.t("Port səhvdir", "Invalid port"));
             t = t.substring(0, i).trim();
         }
-        if (t.isEmpty()) throw new IllegalArgumentException("Ünvan boşdur");
+        if (t.isEmpty()) throw new IllegalArgumentException(L.t("Ünvan boşdur", "Address is empty"));
         return new Object[]{t, port};
     }
 }

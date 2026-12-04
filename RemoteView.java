@@ -19,10 +19,10 @@ import android.view.inputmethod.InputConnection;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Uzaq ekranı çəkir; toxunuşları siçana, klaviaturanı düymələrə çevirir. */
+/** Draws the remote screen; turns touches into mouse input and the keyboard into key presses. */
 public class RemoteView extends View {
 
-    /** ViewerActivity bunu həyata keçirir. */
+    /** Implemented by ViewerActivity. */
     interface Host {
         void mouse(String type, String button, float nx, float ny);
         void scroll(int dy);
@@ -36,10 +36,10 @@ public class RemoteView extends View {
     private int fw, fh;
     private final Paint paint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
 
-    // görünüş: S = əsas miqyas * zoom; tx, ty = sürüşmə
+    // view: S = base scale * zoom; tx, ty = pan offset
     private float zoom = 1f, tx, ty;
 
-    // toxunuş vəziyyəti
+    // touch state
     private final int slop;
     private boolean pending, dragging, multi;
     private float downX, downY;
@@ -48,11 +48,11 @@ public class RemoteView extends View {
     private long lastTapTime;
     private float lastTapNx = -1, lastTapNy = -1, lastTapPx, lastTapPy;
     private final Runnable longPress = this::onLongPress;
-    // 6.8: qarşı tərəf telefondursa barmaq "həqiqi" ötürülür: qısa gecikmədən sonra "down" göndərilir və
-    // buraxılana qədər saxlanılır → tətbiq ikonunu basıb saxlamaq, sürükləmək, mətni seçmək işləyir.
+    // 6.8: if the remote is a phone the finger is forwarded "for real": "down" is sent after a short delay and
+    // held until release → long-pressing app icons, dragging and selecting text work.
     private boolean remotePhone;
-    private boolean pressSent;                       // telefon rejimi: "down" artıq göndərilib
-    private static final long PHONE_PRESS_DELAY_MS = 110;   // bundan tez başlayan 2-ci barmaq (pinch) toxunuş sayılmasın
+    private boolean pressSent;                       // phone mode: "down" has already been sent
+    private static final long PHONE_PRESS_DELAY_MS = 110;   // a 2nd finger (pinch) starting sooner than this must not count as a touch
     private static final long PHONE_LONG_MS = 760;
     private final Runnable phonePress = this::onPhonePress;
 
@@ -79,7 +79,7 @@ public class RemoteView extends View {
         host.mouse("down", "left", nx(downX), ny(downY));
     }
 
-    // ------------------------------------------------------------ kadrlar (şəbəkə thread-i)
+    // ------------------------------------------------------------ frames (network thread)
     void applyFrame(int w, int h, List<Proto.Patch> patches) {
         List<Bitmap> decoded = new ArrayList<>(patches.size());
         for (Proto.Patch p : patches) {
@@ -89,13 +89,13 @@ public class RemoteView extends View {
         synchronized (lock) {
             if (screen == null || fw != w || fh != h) {
                 Bitmap nb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-                if (screen != null) {                 // köhnə şəkli uzat ki, ekran qaralmasın
+                if (screen != null) {                 // stretch the old image so the screen doesn't go black
                     Canvas c = new Canvas(nb);
                     c.drawBitmap(screen, null, new android.graphics.Rect(0, 0, w, h), paint);
                     screen.recycle();
                 }
                 screen = nb;
-                resized = fw == 0 || (fw * h != fh * w);  // nisbət dəyişibsə görünüşü sıfırla
+                resized = fw == 0 || (fw * h != fh * w);  // aspect ratio changed — reset the view
                 fw = w;
                 fh = h;
             }
@@ -117,7 +117,7 @@ public class RemoteView extends View {
         }
     }
 
-    // ------------------------------------------------------------ görünüş
+    // ------------------------------------------------------------ view
     private float baseScale() {
         if (fw == 0 || fh == 0 || getWidth() == 0) return 1f;
         return Math.min(getWidth() / (float) fw, getHeight() / (float) fh);
@@ -170,7 +170,7 @@ public class RemoteView extends View {
         return Math.max(0f, Math.min(1f, (py - ty) / scale() / fh));
     }
 
-    // ------------------------------------------------------------ toxunuş
+    // ------------------------------------------------------------ touch
     @Override
     public boolean onTouchEvent(MotionEvent e) {
         if (host == null) return true;
@@ -183,7 +183,7 @@ public class RemoteView extends View {
                 downX = e.getX();
                 downY = e.getY();
                 if (remotePhone) postDelayed(phonePress, PHONE_PRESS_DELAY_MS);
-                // telefon: titrəmə qarşı telefonda uzun basmanın HƏQİQƏTƏN işlədiyi ana yaxın olsun (gecikmə + 150 + ~500 ms)
+                // phone: vibrate close to the moment the long press REALLY fires on the remote phone (delay + 150 + ~500 ms)
                 postDelayed(longPress, remotePhone ? PHONE_LONG_MS : ViewConfiguration.getLongPressTimeout());
                 break;
 
@@ -200,7 +200,7 @@ public class RemoteView extends View {
                 break;
 
             case MotionEvent.ACTION_POINTER_UP:
-                if (e.getPointerCount() == 3) {        // 3 barmaqdan 2 qalır — yenidən başla
+                if (e.getPointerCount() == 3) {        // 3 fingers down to 2 — restart
                     twoFinger(e, true);
                 }
                 break;
@@ -216,7 +216,7 @@ public class RemoteView extends View {
                     dragging = true;
                     removeCallbacks(longPress);
                     removeCallbacks(phonePress);
-                    if (!pressSent) {                  // telefon rejimində "down" artıq gedib ola bilər
+                    if (!pressSent) {                  // in phone mode "down" may already have been sent
                         host.mouse("move", null, nx(downX), ny(downY));
                         host.mouse("down", "left", nx(downX), ny(downY));
                         pressSent = remotePhone;
@@ -235,7 +235,7 @@ public class RemoteView extends View {
                 removeCallbacks(longPress);
                 removeCallbacks(phonePress);
                 if (pressSent && !dragging) {
-                    // 6.8 telefon: barmaq yerində saxlanılıb buraxıldı — qarşı telefon özü toxunuş/uzun basma qərar verir
+                    // 6.8 phone: finger held in place and released — the remote phone itself decides tap vs. long press
                     host.mouse("up", "left", nx(downX), ny(downY));
                 } else if (pending) {
                     tap(e.getX(), e.getY());
@@ -259,7 +259,7 @@ public class RemoteView extends View {
     private void tap(float px, float py) {
         float x = nx(px), y = ny(py);
         long now = SystemClock.uptimeMillis();
-        // cüt klik: ikinci toxunuş birincinin yanındadırsa, eyni nöqtəyə bas (Windows dəqiq yer istəyir)
+        // double click: if the second tap is near the first, press the same point (Windows needs the exact spot)
         if (now - lastTapTime < 400 && Math.hypot(px - lastTapPx, py - lastTapPy) < slop * 2) {
             x = lastTapNx;
             y = lastTapNy;
@@ -277,11 +277,11 @@ public class RemoteView extends View {
     private void onLongPress() {
         if (!pending || host == null) return;
         if (remotePhone) {
-            // 6.8: telefonda uzun basma = barmağı saxlamaq (sağ klik → "Geri" deyil). Barmaq hələ basılıdır,
-            // buraxanda "up" gedəcək; hərəkət etsən — sürükləmə (ikonu yerindən oynatmaq).
+            // 6.8: on a phone a long press = keep the finger down (not right click → "Back"). The finger is still down,
+            // "up" is sent on release; if you move — it's a drag (moving the icon).
             onPhonePress();
             host.vibrate();
-            return;                                      // pending qalır: hərəkət → sürükləmə, buraxma → up
+            return;                                      // stays pending: move → drag, release → up
         }
         pending = false;
         float x = nx(downX), y = ny(downY);
@@ -302,13 +302,13 @@ public class RemoteView extends View {
             float imgX = (prevCx - tx) / s0, imgY = (prevCy - ty) / s0;
             boolean zoomed = nz > 1.02f || zoom > 1.02f;
             zoom = nz;
-            if (zoomed) {                             // böyüt/kiçilt + gəzdir
+            if (zoomed) {                             // zoom in/out + pan
                 float s1 = scale();
                 tx = cx - imgX * s1;
                 ty = cy - imgY * s1;
                 clamp();
                 invalidate();
-            } else {                                  // böyüdülməyib: iki barmaq = scroll
+            } else {                                  // not zoomed: two fingers = scroll
                 if (zoom != 1f) {
                     zoom = 1f;
                     clamp();
@@ -317,7 +317,7 @@ public class RemoteView extends View {
                 scrollAcc += cy - prevCy;
                 int step = Math.max(24, getHeight() / 25);
                 while (Math.abs(scrollAcc) >= step) {
-                    int dir = scrollAcc > 0 ? 1 : -1;     // barmaq aşağı → məzmun yuxarı
+                    int dir = scrollAcc > 0 ? 1 : -1;     // finger down → content up
                     host.scroll(dir);
                     scrollAcc -= dir * step;
                 }
@@ -328,7 +328,7 @@ public class RemoteView extends View {
         prevDist = dist;
     }
 
-    // ------------------------------------------------------------ klaviatura
+    // ------------------------------------------------------------ keyboard
     private String composing = "";
 
     @Override
@@ -386,7 +386,7 @@ public class RemoteView extends View {
         };
     }
 
-    /** Tərkib mətni dəyişəndə yalnız fərqi göndərir (silinən hərflər → backspace). */
+    /** When the composing text changes, send only the difference (deleted letters → backspace). */
     private void replaceComposing(String now) {
         String old = composing;
         int common = 0;

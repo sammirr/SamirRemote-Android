@@ -12,17 +12,17 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
 
-/** Kompüter proqramı ilə eyni rənglər və kiçik köməkçilər. */
+/** Same colors and small helpers as the computer app. */
 final class Ui {
-    // Tünd + neon yaşıl tema (PC proqramı ilə eyni)
+    // Dark + neon green theme (same as the PC app)
     static final int BG = Color.parseColor("#0d1110");
     static final int PANEL = Color.parseColor("#111816");
     static final int CARD = Color.parseColor("#141b18");
     static final int CARD_HOVER = Color.parseColor("#1a2420");
     static final int BORDER = Color.parseColor("#21302a");
     static final int ACCENT = Color.parseColor("#2BD67A");
-    static final int ACCENT_DARK = Color.parseColor("#06261a");     // yaşıl düymə üstündə yazı
-    static final int ACCENT_LINE = Color.parseColor("#552BD67A");   // yarımşəffaf yaşıl çərçivə
+    static final int ACCENT_DARK = Color.parseColor("#06261a");     // text on a green button
+    static final int ACCENT_LINE = Color.parseColor("#552BD67A");   // semi-transparent green border
     static final int GREEN = Color.parseColor("#1f9d5c");
     static final int TILEICON = Color.parseColor("#10201a");
     static final int ORANGE = Color.parseColor("#fb8c00");
@@ -43,14 +43,14 @@ final class Ui {
         return g;
     }
 
-    /** Çərçivəli kart: fon + 1dp xətt. */
+    /** Bordered card: background + 1dp line. */
     static GradientDrawable card(Context c, int color, float radiusDp, int stroke) {
         GradientDrawable g = round(c, color, radiusDp);
         g.setStroke(Math.max(1, dp(c, 1)), stroke);
         return g;
     }
 
-    /** "Samir" ağ + "Beam" yaşıl başlıq. */
+    /** "Samir" white + "Beam" green title. */
     static CharSequence brand() {
         android.text.SpannableString s = new android.text.SpannableString("SamirBeam");
         s.setSpan(new android.text.style.ForegroundColorSpan(ACCENT), 5, 9, 0);

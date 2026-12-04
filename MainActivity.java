@@ -20,7 +20,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Əsas ekran: ünvan yaz → Qoşul; aşağıda saxlanan kompüterlər (kartlar). */
+/** Main screen: type an address → Connect; saved computers below (cards). */
 public class MainActivity extends Activity {
     static final int DIALOG_THEME = android.R.style.Theme_Material_Dialog_Alert;
 
@@ -44,7 +44,7 @@ public class MainActivity extends Activity {
         root.setPadding(p, p, p, p);
         scroll.addView(root);
 
-        // başlıq
+        // header
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
         TextView title = Ui.text(this, "", 26, Ui.TEXT, true);
@@ -67,7 +67,7 @@ public class MainActivity extends Activity {
         sub.setPadding(0, 0, 0, Ui.dp(this, 18));
         root.addView(sub);
 
-        // ---- BU TELEFON (AnyDesk kimi: ünvan + icazə)
+        // ---- THIS PHONE (like AnyDesk: address + permission)
         LinearLayout me = new LinearLayout(this);
         me.setOrientation(LinearLayout.VERTICAL);
         me.setBackground(Ui.card(this, Ui.PANEL, 18, Ui.ACCENT_LINE));
@@ -112,7 +112,7 @@ public class MainActivity extends Activity {
         });
         h264Sub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
         h264Tile = tile("🎞", L.t("Video", "Video"), h264Sub, () -> {
-            // Avto → H.264 → JPEG → Avto
+            // Auto → H.264 → JPEG → Auto
             String m = HostPrefs.videoMode(this);
             String next = HostPrefs.VIDEO_AUTO.equals(m) ? HostPrefs.VIDEO_H264
                     : HostPrefs.VIDEO_H264.equals(m) ? HostPrefs.VIDEO_JPEG : HostPrefs.VIDEO_AUTO;
@@ -149,7 +149,7 @@ public class MainActivity extends Activity {
                 Ui.text(this, L.t("yoxla", "check"), 10.5f, Ui.MUTED, false), () -> Updater.check(this, false));
         View[] tiles = {modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, qrTile, updTile};
         int gpad = Ui.dp(this, 4);
-        for (int i = 0; i < tiles.length; i += 2) {        // D2: 2 sütunlu ikon-kart gridi
+        for (int i = 0; i < tiles.length; i += 2) {        // D2: 2-column icon card grid
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams cellA = new LinearLayout.LayoutParams(0, -1, 1f);
@@ -169,7 +169,7 @@ public class MainActivity extends Activity {
         View gap = new View(this);
         root.addView(gap, new LinearLayout.LayoutParams(-1, Ui.dp(this, 16)));
 
-        // qoşulma paneli
+        // connect panel
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
         panel.setBackground(Ui.card(this, Ui.PANEL, 18, Ui.BORDER));
@@ -218,12 +218,12 @@ public class MainActivity extends Activity {
         pool = Executors.newFixedThreadPool(4);
         if (!updateChecked) {
             updateChecked = true;
-            Updater.check(this, true);          // başlanğıcda səssiz yoxlama
+            Updater.check(this, true);          // silent check at startup
         }
         refresh();
         ui.post(hostTicker);
         ui.postDelayed(this::pushClipboardToController, 400);
-        if (pendingAutoStart) {                  // boot bildirişindən açılıb → paylaşımı başlat
+        if (pendingAutoStart) {                  // opened from the boot notification → start sharing
             pendingAutoStart = false;
             if (!HostService.running) ui.postDelayed(this::toggleSharing, 300);
         }
@@ -235,7 +235,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    /** Android 10+ mətni yalnız tətbiq önə çıxanda oxumağa icazə verir. */
+    /** Android 10+ only allows reading the clipboard when the app is in the foreground. */
     private void pushClipboardToController() {
         if (HostService.activeClient == null) return;
         try {
@@ -250,7 +250,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    // ------------------------------------------------------------ qəbul qaydası / fayllar / QR
+    // ------------------------------------------------------------ accept rules / files / QR
     private void chooseMode() {
         String[] items = {L.t("🙋 Hər dəfə \"İcazə ver\" soruş (şifrəsiz)", "🙋 Ask \"Allow\" every time (no password)"),
                 L.t("🔑 Şifrə ilə avtomatik qəbul (etibarlı cihazlar)", "🔑 Auto-accept with password (trusted devices)"),
@@ -398,7 +398,7 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(hostTicker);
     }
 
-    // ------------------------------------------------------------ BU TELEFON
+    // ------------------------------------------------------------ THIS PHONE
     private static final int REQ_PROJECTION = 7, REQ_NOTIF = 8, REQ_STORAGE = 9, REQ_CAMERA = 10;
     private android.widget.Button wizardBtn;
     private View modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, qrTile, updTile;
@@ -520,8 +520,8 @@ public class MainActivity extends Activity {
         toast(L.t("Açılan pəncərədə \"Bütün ekran\" seç və \"Başla\" bas", "In the window, choose \"Entire screen\" and tap \"Start\""));
         Intent capture;
         if (android.os.Build.VERSION.SDK_INT >= 34) {
-            // Android 14+: "Bir tətbiq" variantını bağla — yalnız BÜTÜN EKRAN. Yoxsa bildiriş paneli,
-            // sürətli ayarlar və başqa tətbiqlər kompüterdə görünmür (vivo/Samsung-da standart "bir tətbiq"dir).
+            // Android 14+: disable the "A single app" option — FULL SCREEN only. Otherwise the notification shade,
+            // quick settings and other apps don't show on the computer ("single app" is the default on vivo/Samsung).
             capture = mpm.createScreenCaptureIntent(
                     android.media.projection.MediaProjectionConfig.createConfigForDefaultDisplay());
         } else {
@@ -634,12 +634,12 @@ public class MainActivity extends Activity {
             card.addView(dot);
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            TextView title = Ui.text(this, (d.phone ? "📱  " : "🖥  ") + d.title(), 17, Ui.TEXT, true);   // 6.8: saxlanan tip
+            TextView title = Ui.text(this, (d.isPhone() ? "📱  " : "🖥  ") + d.title(), 17, Ui.TEXT, true);   // 6.8: saved type
             col.addView(title);
             TextView addr = Ui.text(this, d.address() + L.t("  ·  yoxlanılır…", "  ·  checking…"), 13, Ui.MUTED, false);
             col.addView(addr);
             card.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
-            card.setOnClickListener(v -> openViewer(d.host, d.port, d.phone));
+            card.setOnClickListener(v -> openViewer(d.host, d.port, d.isPhone()));
             card.setOnLongClickListener(v -> {
                 deviceMenu(d);
                 return true;
@@ -657,11 +657,11 @@ public class MainActivity extends Activity {
                         case "busy": {
                             boolean phone = st.length > 2 && "1".equals(st[2]);
                             String batt = st.length > 3 && !"-1".equals(st[3]) ? "  ·  🔋 " + st[3] + "%" : "";
-                            boolean known = st.length > 2;           // köhnə host tip göndərmirsə — saxlananı saxla
+                            boolean known = st.length > 2;           // old host doesn't send a type — keep the saved one
                             if (known) title.setText((phone ? "📱  " : "🖥  ") + d.title());
-                            if (known && phone != d.phone) {                   // 6.8: tipi yadda saxla (növbəti dəfə dərhal düz ikon)
-                                d.phone = phone;
-                                Devices.update(this, d.host, d.port, x -> x.phone = phone);
+                            if (known && (phone != d.phone || d.kind.isEmpty())) {   // 6.8/6.9: remember the type (correct icon right away next time)
+                                d.setPhone(phone);
+                                Devices.update(this, d.host, d.port, x -> x.setPhone(phone));
                             }
                             boolean busy = "busy".equals(st[0]);
                             dot.setTextColor(busy ? Ui.ORANGE : Ui.GREEN);
@@ -692,7 +692,9 @@ public class MainActivity extends Activity {
 
     private void deviceMenu(Devices.Device d) {
         String[] items = {L.t("Adını dəyiş", "Rename"), L.t("Ünvanı dəyiş", "Change address"),
-                L.t("Saxlanan şifrəni sil", "Forget saved password"), L.t("Siyahıdan sil", "Remove from list")};
+                L.t("Saxlanan şifrəni sil", "Forget saved password"), L.t("Siyahıdan sil", "Remove from list"),
+                d.isPhone() ? L.t("🖥  Bu kompüterdir (ikonu dəyiş)", "🖥  This is a computer (change icon)")
+                            : L.t("📱  Bu telefondur (ikonu dəyiş)", "📱  This is a phone (change icon)")};
         new AlertDialog.Builder(this, DIALOG_THEME)
                 .setTitle(d.title())
                 .setItems(items, (dlg, which) -> {
@@ -725,8 +727,12 @@ public class MainActivity extends Activity {
                             x.key = "";
                         });
                         toast(L.t("Şifrə silindi", "Password forgotten"));
-                    } else {
+                    } else if (which == 3) {
                         Devices.remove(this, d.host, d.port);
+                        refresh();
+                    } else {
+                        boolean p = !d.isPhone();                  // 6.9: set the type by hand
+                        Devices.update(this, d.host, d.port, x -> x.setPhone(p));
                         refresh();
                     }
                 })
@@ -753,13 +759,13 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // ------------------------------------------------------------ qoşulma
+    // ------------------------------------------------------------ connecting
     private void connectTyped() {
         String t = address.getText().toString();
         try {
             Object[] a = Devices.parseAddress(t);
             Devices.Device known = Devices.get(this, (String) a[0], (Integer) a[1]);
-            openViewer((String) a[0], (Integer) a[1], known != null && known.phone);
+            openViewer((String) a[0], (Integer) a[1], known != null && known.isPhone());
         } catch (IllegalArgumentException e) {
             toast(e.getMessage());
         }
@@ -769,11 +775,11 @@ public class MainActivity extends Activity {
         Intent i = new Intent(this, ViewerActivity.class);
         i.putExtra("host", host);
         i.putExtra("port", port);
-        i.putExtra("phone", phone);                  // 6.8: qarşı tərəfin tipi (şüa/mətnlər qoşulmadan əvvəl düz olsun)
+        i.putExtra("phone", phone);                  // 6.8: the remote's type (so the beam/texts are right before connecting)
         startActivity(i);
     }
 
-    /** Ayarlar: telefonun adı + 5.6 səs/animasiya seçimləri. */
+    /** Settings: phone name + 5.6 sound/animation options. */
     private void showSettings() {
         int p = Ui.dp(this, 20);
         LinearLayout box = new LinearLayout(this);
@@ -806,7 +812,7 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { }
             @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {
                 if (!sounds.isChecked()) return;
-                Fx.save(MainActivity.this, true, anim.isChecked(), sb.getProgress());   // sınaq: dərhal eşit
+                Fx.save(MainActivity.this, true, anim.isChecked(), sb.getProgress());   // test: play right away
                 Fx.play(MainActivity.this, Fx.CONNECTED);
             }
         });
@@ -888,7 +894,7 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    /** D2 kart: yaşıl ikon dairəsi + başlıq + alt mətn. */
+    /** D2 card: green icon circle + title + subtitle. */
     private LinearLayout tile(String emoji, String title, TextView sub, Runnable onClick) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);

@@ -11,7 +11,7 @@ import com.google.zxing.qrcode.QRCodeWriter;
 import java.util.EnumMap;
 import java.util.Map;
 
-/** Ünvanı QR koda çevirir. */
+/** Turns the address into a QR code. */
 final class Qr {
     private Qr() {}
 
@@ -29,7 +29,7 @@ final class Qr {
         return b;
     }
 
-    /** "samirremote://100.1.2.3:5900", "100.1.2.3:5900" və ya "100.1.2.3" → {host, port}; səhvdirsə null. */
+    /** "samirremote://100.1.2.3:5900", "100.1.2.3:5900" or "100.1.2.3" → {host, port}; null if invalid. */
     static Object[] parse(String text) {
         if (text == null) return null;
         String t = text.trim();

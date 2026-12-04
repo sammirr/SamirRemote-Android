@@ -20,8 +20,8 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * GitHub-dan ən son buraxılışı (release) yoxlayır, yeni versiya varsa APK-nı yükləyib
- * qurulmağa göndərir. AndroidX olmadığı üçün APK-nı öz ApkProvider-imizlə verir.
+ * Checks GitHub for the latest release; if there is a newer version, downloads the APK and
+ * hands it to the installer. No AndroidX, so the APK is served via our own ApkProvider.
  */
 public final class Updater {
     static final String REPO = "sammirr/SamirRemote-Android";
@@ -30,7 +30,7 @@ public final class Updater {
 
     private Updater() {}
 
-    /** GET; 200 olarsa gövdəni, yoxsa null qaytarır. rc[0] = HTTP kodu (şəbəkə xətası: -1). */
+    /** GET; returns the body on 200, otherwise null. rc[0] = HTTP code (network error: -1). */
     private static byte[] get(String url, int[] rc) {
         try {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
@@ -49,7 +49,7 @@ public final class Updater {
         }
     }
 
-    /** Bir release obyektindən {versiya, apkUrl, apkAdı}; APK yoxdursa null. */
+    /** {version, apkUrl, apkName} from a release object; null if there is no APK. */
     private static String[] pick(Map<String, Object> o) {
         String ver = Json.text(o.get("tag_name"), "").replaceFirst("^[vV]", "").trim();
         Object assets = o.get("assets");
@@ -64,11 +64,11 @@ public final class Updater {
         return null;
     }
 
-    /** silent=true: yalnız yeni versiya varsa bildirir (başlanğıc yoxlaması üçün). */
+    /** silent=true: only notify if there is a new version (for the startup check). */
     static void check(Activity act, boolean silent) {
         new Thread(() -> {
             try {
-                // 1) /releases/latest  2) alınmasa bütün siyahıdan ən yüksək versiyanı seç
+                // 1) /releases/latest  2) if that fails, pick the highest version from the full list
                 String remoteVer = "", apkUrl = null, apkName = null;
                 int[] rcOut = new int[1];
                 byte[] body = get(API, rcOut);
@@ -135,7 +135,7 @@ public final class Updater {
         }
     }
 
-    /** remote > local? Nöqtə ilə ayrılmış rəqəmləri müqayisə edir (3.10 > 3.2). */
+    /** remote > local? Compares dot-separated numbers (3.10 > 3.2). */
     static boolean isNewer(String remote, String local) {
         String[] a = remote.split("\\."), b = local.split("\\.");
         int n = Math.max(a.length, b.length);
@@ -174,7 +174,7 @@ public final class Updater {
                 HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
                 c.setInstanceFollowRedirects(true);
                 c.setConnectTimeout(15000);
-                c.setReadTimeout(60000);                 // yavaş mobil/VPN üçün daha səbirli
+                c.setReadTimeout(60000);                 // more patient for slow mobile/VPN
                 c.setRequestProperty("User-Agent", "SamirRemote");
                 int total = c.getContentLength();
                 File out = new File(act.getExternalFilesDir(null), "update.apk");
@@ -193,9 +193,9 @@ public final class Updater {
                             act.runOnUiThread(() -> { bar.setProgress(pct); tv.setText(L.t("Yüklənir… ", "Downloading… ") + pct + "%"); });
                         }
                     }
-                    fo.getFD().sync();                   // diskə tam yazılsın
+                    fo.getFD().sync();                   // make sure it is fully written to disk
                 }
-                // --- tamlıq yoxlaması: yarımçıq və ya səhv fayl qurulmasın ("Paket geçersiz" qarşısı) ---
+                // --- integrity check: don't install a partial or wrong file (prevents "Package invalid") ---
                 String bad = verifyApk(out, total, got);
                 if (bad != null) {
                     try { out.delete(); } catch (Exception ignore) {}
@@ -240,7 +240,7 @@ public final class Updater {
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(uri, "application/vnd.android.package-archive");
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            // Android 8+ : “naməlum mənbə” icazəsi lazım ola bilər — sistem özü soruşacaq
+            // Android 8+: the "unknown sources" permission may be needed — the system will ask itself
             if (Build.VERSION.SDK_INT >= 26 && !act.getPackageManager().canRequestPackageInstalls()) {
                 Toast.makeText(act, L.t("Qurmaq üçün “naməlum tətbiqlərə icazə” aç, sonra yenə bas.", "To install, allow “install unknown apps”, then tap again."),
                         Toast.LENGTH_LONG).show();
@@ -256,7 +256,7 @@ public final class Updater {
         }
     }
 
-    /** Endirilən fayl tam və həqiqi APK-dırmı? Problem varsa izah mətni, yoxsa null qaytarır. */
+    /** Is the downloaded file a complete, real APK? Returns an explanation if not, otherwise null. */
     private static String verifyApk(File f, int expected, long got) {
         if (expected > 0 && got != expected) {
             return L.t("Yükləmə yarımçıq qaldı (bağlantı zəif). Wi-Fi-da yenidən yoxla.",

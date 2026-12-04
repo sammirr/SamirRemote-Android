@@ -7,7 +7,7 @@ import android.media.AudioTrack;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
-/** Qarşı telefondan gələn səsi (Adpcm) bu telefonda çalır. */
+/** Plays sound (Adpcm) coming from the remote phone on this phone. */
 final class AudioOut {
     private final ArrayBlockingQueue<byte[]> q = new ArrayBlockingQueue<>(25);
     private volatile boolean alive = true;
@@ -19,7 +19,7 @@ final class AudioOut {
     }
 
     void feed(byte[] pkt) {
-        if (!q.offer(pkt)) {          // gecikmə yığılırsa köhnəni at
+        if (!q.offer(pkt)) {          // drop old audio if latency builds up
             q.poll();
             q.offer(pkt);
         }

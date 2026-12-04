@@ -10,9 +10,9 @@ import android.content.Intent;
 import android.os.Build;
 
 /**
- * Telefon yananda (BOOT_COMPLETED) işə düşür. Avtomatik başlat açıqdırsa, "Paylaşımı
- * başlat" bildirişi çıxarır. Android ekran icazəsini (MediaProjection) reboot-dan sonra
- * saxlamır, ona görə tam avtomatik mümkün deyil — bir toxunuşla başlayır.
+ * Runs when the phone boots (BOOT_COMPLETED). If autostart is on, shows a "Start
+ * sharing" notification. Android doesn't keep the screen permission (MediaProjection) across
+ * reboots, so fully automatic start isn't possible — it starts with one tap.
  */
 public class BootReceiver extends BroadcastReceiver {
     private static final String CH_BOOT = "host_boot";

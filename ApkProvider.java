@@ -12,8 +12,8 @@ import java.io.File;
 import java.io.FileNotFoundException;
 
 /**
- * Yüklənmiş update.apk-nı qurucuya (package installer) verən kiçik provider.
- * AndroidX FileProvider olmadığı üçün özümüz yazırıq. Yalnız bir fayl verir.
+ * Small provider that hands the downloaded update.apk to the package installer.
+ * There's no AndroidX FileProvider, so we write our own. Serves only one file.
  */
 public class ApkProvider extends ContentProvider {
 

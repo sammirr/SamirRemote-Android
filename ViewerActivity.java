@@ -38,7 +38,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-/** Uzaq ekran pəncərəsi. */
+/** Remote screen window. */
 public class ViewerActivity extends Activity implements RemoteView.Host, Proto.Listener {
     private static final int DLG = MainActivity.DIALOG_THEME;
     private final String[][] QUALITY = {
@@ -70,14 +70,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         super.onCreate(b);
         host = getIntent().getStringExtra("host");
         port = getIntent().getIntExtra("port", Proto.DEFAULT_PORT);
-        lastInfoPhone = getIntent().getBooleanExtra("phone", false);   // 6.8: saxlanan tip — şüa/mətnlər əvvəldən düz
+        lastInfoPhone = getIntent().getBooleanExtra("phone", false);   // 6.8: saved type — beam/texts correct from the start
         Proto.remotePhone = lastInfoPhone;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildUi();
         connect(true);
     }
 
-    // ------------------------------------------------------------ görünüş
+    // ------------------------------------------------------------ view
     private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -104,8 +104,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         LinearLayout wb = new LinearLayout(this);
         wb.setOrientation(LinearLayout.VERTICAL);
         wb.setGravity(Gravity.CENTER);
-        beam = new BeamView(this);                       // 5.6: şüa animasiyası (ProgressBar əvəzinə)
-        beam.setDevices(true, lastInfoPhone);            // 6.8: telefon→telefon qoşulmada əvvəldən 📱→📱
+        beam = new BeamView(this);                       // 5.6: beam animation (instead of a ProgressBar)
+        beam.setDevices(true, lastInfoPhone);            // 6.8: 📱→📱 from the start for phone→phone connections
         wb.addView(beam, new LinearLayout.LayoutParams(-1, Ui.dp(this, 120)));
         waitText = Ui.text(this, host + L.t(" — qoşulur…", " — connecting…"), 15, Ui.TEXT, false);
         waitText.setGravity(Gravity.CENTER);
@@ -116,7 +116,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        // xüsusi düymələr sırası (gizli)
+        // row of special keys (hidden)
         LinearLayout keys = row();
         for (String[] m : new String[][]{{"Ctrl", "ctrl_l"}, {"Alt", "alt_l"}, {"Shift", "shift"}, {"Win", "cmd"}}) {
             Button bt = small(m[0], () -> toggleSticky(m[1]));
@@ -141,7 +141,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         keysRow.setVisibility(View.GONE);
         root.addView(keysRow);
 
-        // telefon düymələri (qarşı tərəf telefondursa görünür)
+        // phone buttons (visible if the remote is a phone)
         LinearLayout ph = row();
         String[][] pk = {{L.t("☀ Ekranı yandır", "☀ Wake screen"), "wake"}, {L.t("◀ Geri", "◀ Back"), "back"}, {L.t("⬤ Ana ekran", "⬤ Home"), "home"},
                 {L.t("▢ Son tətbiqlər", "▢ Recents"), "recents"}, {L.t("🔔 Bildirişlər", "🔔 Notifications"), "notifications"}, {"🔉", "vol_down"},
@@ -154,9 +154,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         phoneRow.setVisibility(View.GONE);
         root.addView(phoneRow);
 
-        // əsas alt panel
+        // main bottom bar
         LinearLayout bar = row();
-        bar.addView(small("⌨ Klaviatura", this::toggleKeyboard));
+        bar.addView(small(L.t("⌨ Klaviatura", "⌨ Keyboard"), this::toggleKeyboard));
         bar.addView(small(L.t("Düymələr", "Keys"), () ->
                 keysRow.setVisibility(keysRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
         bar.addView(small(L.t("📋 Mətni göndər", "📋 Send text"), this::pushClipboard));
@@ -200,7 +200,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         b.setStateListAnimator(null);
         b.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
         b.setBackground(Ui.round(this, Ui.CARD, 6));
-        b.setFocusable(false);                       // klaviatura RemoteView-da qalsın
+        b.setFocusable(false);                       // keep the keyboard on RemoteView
         b.setOnClickListener(v -> r.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
         lp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
@@ -208,11 +208,11 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         return b;
     }
 
-    // ------------------------------------------------------------ qoşulma
-    private volatile boolean connecting;         // 5.5: eyni anda yalnız bir qoşulma cəhdi
+    // ------------------------------------------------------------ connecting
+    private volatile boolean connecting;         // 5.5: only one connection attempt at a time
 
     private void connect(boolean useSaved) {
-        if (connecting || proto != null) return;     // 5.5: ikinci paralel qoşulma PC-də köhnəni qovur → sonsuz qopma
+        if (connecting || proto != null) return;     // 5.5: a second parallel connection evicts the old one on the PC → endless drops
         connecting = true;
         waitBox.setVisibility(View.VISIBLE);
         if (autoRetries == 0) {
@@ -231,7 +231,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         new Thread(() -> {
             try {
                 Proto p = Proto.connect(host, port, (salt, name) -> {
-                    final boolean ph = Proto.remotePhone;      // 6.8: salam gəldi — şüada düz ikon
+                    final boolean ph = Proto.remotePhone;      // 6.8: hello arrived — correct icon in the beam
                     ui.post(() -> {
                         if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); }
                     });
@@ -250,7 +250,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     remember[0] = pw[1] != null;
                     return key;
                 }, Devices.clientName(this), () -> ui.post(() -> {
-                        boolean ph = Proto.remotePhone;           // 6.8: salamdan bilinən tip
+                        boolean ph = Proto.remotePhone;           // 6.8: type known from the hello
                         if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); }
                         waitText.setText(ph
                                 ? L.t("Qarşı telefonda \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other phone…\n(30 seconds)")
@@ -258,9 +258,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     }), 10_000);
 
                 String pcName = Json.text(p.hello.get("name"), "");
-                boolean isPhone = Json.bool(p.info.get("phone"));   // 6.8: tipi yadda saxla
+                boolean isPhone = Json.bool(p.info.get("phone"));   // 6.8: remember the type
                 Devices.update(this, host, port, d -> {
-                    d.phone = isPhone;
+                    d.setPhone(isPhone);
                     if (!pcName.isEmpty() && (d.name == null || d.name.isEmpty())) d.name = pcName;
                     d.last = System.currentTimeMillis();
                     if (pendingKey[0] != null) {
@@ -276,7 +276,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 proto = p;
                 connecting = false;
                 ui.post(() -> onConnected(p));
-                p.loop(listenerFor(p));                 // 5.5: yalnız BU bağlantının bağlanması sayılır
+                p.loop(listenerFor(p));                 // 5.5: only the closing of THIS connection counts
             } catch (Proto.Cancelled c) {
                 connecting = false;
                 ui.post(this::finish);
@@ -287,7 +287,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                         d.salt = "";
                         d.key = "";
                     });
-                    ui.post(() -> connect(false));      // saxlanan şifrə köhnəlib — yenidən soruş
+                    ui.post(() -> connect(false));      // the saved password is outdated — ask again
                 } else if ("bad_pw".equals(e.code)) {
                     ui.post(() -> {
                         Toast.makeText(this, L.t("Şifrə səhvdir", "Wrong password"), Toast.LENGTH_SHORT).show();
@@ -302,8 +302,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     lastCloseReason = Proto.explainRetry(e);
                     lastReasonNetwork = !(e instanceof Proto.ConnectError);
                     lastNoRoute = e instanceof java.net.NoRouteToHostException
-                            || e instanceof java.net.UnknownHostException;   // 6.1: təkrar cəhd səbəbi (ən ehtimallısı əvvəldə)
-                    retryOrGiveUp(false);                 // dövrəni qırmasın — növbəti cəhd
+                            || e instanceof java.net.UnknownHostException;   // 6.1: retry reason (most likely first)
+                    retryOrGiveUp(false);                 // don't break the loop — next attempt
                 } else {
                     fail(Proto.explain(e));
                 }
@@ -311,8 +311,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         }, "connect").start();
     }
 
-    /** Hər bağlantıya öz dinləyicisi: köhnə (artıq əvəzlənmiş) bağlantının gec gələn "bağlandı"
-     *  siqnalı yeni bağlantını unutdurmasın və artıq qoşulma başlatmasın (5.4-də sonsuz qopma səbəbi). */
+    /** Each connection gets its own listener: a late "closed" signal from an old (already replaced)
+     *  connection must not make us forget the new one or start another connect (cause of endless drops in 5.4). */
     private Proto.Listener listenerFor(Proto p) {
         return new Proto.Listener() {
             @Override public void onFrame(int fw, int fh, List<Proto.Patch> patches) { ViewerActivity.this.onFrame(fw, fh, patches); }
@@ -321,7 +321,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             @Override public void onClipboard(String text) { ViewerActivity.this.onClipboard(text); }
             @Override public void onAudio(byte[] pkt) { ViewerActivity.this.onAudio(pkt); }
             @Override public void onClosed() {
-                if (proto != p) return;                 // köhnə bağlantı — nəzərə alma
+                if (proto != p) return;                 // old connection — ignore
                 lastCloseReason = p.closeReason;
                 lastKicked = p.kicked;
                 lastReasonNetwork = true;
@@ -330,7 +330,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         };
     }
 
-    /** Şəbəkə thread-indən çağırılır, istifadəçi cavab verənə qədər gözləyir. {şifrə, yadda saxla?null} */
+    /** Called from the network thread, waits until the user answers. {password, remember?null} */
     private String[] askPassword(String pcName) throws InterruptedException {
         final String[][] result = {null};
         CountDownLatch latch = new CountDownLatch(1);
@@ -375,17 +375,17 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         Fx.play(this, Fx.CONNECTED);                      // 5.6
         lastInfoPhone = Json.bool(p.info.get("phone"));
         Proto.remotePhone = lastInfoPhone;
-        view.setRemotePhone(lastInfoPhone);                      // 6.8: uzun basma telefonda "basıb saxla" olsun
-        beam.setDevices(true, lastInfoPhone);                    // 5.8: telefondan (sol) qarşı tərəfə (sağ)
+        view.setRemotePhone(lastInfoPhone);                      // 6.8: a long press on a phone = "press and hold"
+        beam.setDevices(true, lastInfoPhone);                    // 5.8: from the phone (left) to the remote (right)
         beam.setFault(BeamView.FAULT_UNKNOWN);                   // 5.9
         lastNoRoute = false;
         faultNote = "";
         diagId++;
-        if (reconnect) {                                  // yenidən qoşulma — qısa effekt
+        if (reconnect) {                                  // reconnect — short effect
             beam.play(BeamView.CONNECTED, () -> {
                 if (proto == p) waitBox.setVisibility(View.GONE);
             });
-        } else {                                          // 5.8: 1.5 san yaşıl keçid, sonra ekran açılır
+        } else {                                          // 5.8: 1.5 s green transition, then the screen opens
             showLinkBackdrop();
             beam.play(BeamView.LINK, () -> {
                 if (proto == p) hideLinkBackdrop();
@@ -393,7 +393,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         }
         waitText.setText(L.t("Qoşuldu", "Connected"));
         status.setText(Json.text(p.info.get("name"), host));
-        // ekranı telefonun ölçüsünə uyğun göndərsin (internet qənaəti); uzun tərəf hər iki istiqamətdə
+        // have the screen sent at the phone's size (saves data); long side in both orientations
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int longSide = Math.max(dm.widthPixels, dm.heightPixels);
         sendEvent(Json.obj("t", "cfg", "view", Arrays.asList(longSide, longSide)));
@@ -405,7 +405,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         hideSystemBars();
     }
 
-    // ------------------------------------------------------------ 5.8: yaşıl keçid fonu
+    // ------------------------------------------------------------ 5.8: green transition backdrop
     private android.animation.ValueAnimator linkAnim;
 
     private void showLinkBackdrop() {
@@ -425,7 +425,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         linkAnim.start();
     }
 
-    /** 5.8: bağlantı kəsildi — qırmızı fon (yumşaq qırmızı işıq ortada). */
+    /** 5.8: disconnected — red backdrop (soft red glow in the middle). */
     private void showLostBackdrop() {
         waitBox.animate().cancel();
         if (linkAnim != null) linkAnim.cancel();
@@ -448,7 +448,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         }
     }
 
-    // ------------------------------------------------------------ 5.9: problem kimdədir?
+    // ------------------------------------------------------------ 5.9: whose side is the problem on?
     private String lostBase = "";
     private String faultNote = "";
     private int diagId;
@@ -459,7 +459,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             waitText.setText(base);
             return;
         }
-        // 6.2: ⚠ sətir sarı və qalın — problem kimdədir dərhal görünsün
+        // 6.2: the ⚠ line is yellow and bold — so whose side the problem is on shows at once
         android.text.SpannableString sp = new android.text.SpannableString(base + "\n\n" + faultNote);
         int st = base.length() + 2;
         sp.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFD27A), st, sp.length(), 0);
@@ -467,7 +467,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         waitText.setText(sp);
     }
 
-    /** Arxa planda: bu telefonun interneti var? Varsa problem qarşı tərəfdədir, yoxdursa bu telefondadır. */
+    /** In the background: does this phone have internet? If yes the problem is on the remote, if not it's on this phone. */
     private void diagnose(boolean kicked) {
         final int id = ++diagId;
         new Thread(() -> {
@@ -528,7 +528,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         });
     }
 
-    // ------------------------------------------------------------ Proto.Listener (şəbəkə thread-i)
+    // ------------------------------------------------------------ Proto.Listener (network thread)
     @Override
     public void onFrame(int fw, int fh, List<Proto.Patch> patches) {
         view.applyFrame(fw, fh, patches);
@@ -547,10 +547,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (rtt instanceof Number) t.append(L.t(" · gecikmə ", " · latency ")).append(((Number) rtt).longValue()).append(" ms");
         if (lvl instanceof Number) t.append(L.t(" · keyfiyyət ", " · quality ")).append(((Number) lvl).longValue())
                 .append("/").append(Json.num(s.get("lvls"), 5));
-        if (Json.bool(s.get("overlay_hidden")))          // 6.4: qarşı telefonun paneli paylaşımda gizlədilir
+        if (Json.bool(s.get("overlay_hidden")))          // 6.4: the remote phone's panel is hidden from sharing
             t.append(L.t("  ·  ⚠ Qarşı telefonun yuxarı paneli görünmür (orada Əlçatımlılığı söndürüb yenidən aç)",
                     "  ·  ⚠ The other phone's top panel isn't visible (turn its Accessibility off and on again)"));
-        if (Json.bool(s.get("fg_admin")))                // 5.5: PC-də ön planda admin pəncərəsi var
+        if (Json.bool(s.get("fg_admin")))                // 5.5: an admin window is in the foreground on the PC
             t.append(L.t("  ·  ⚠ Admin pəncərə — idarə olunmur (PC-də Administrator rejimi lazımdır)", "  ·  ⚠ Admin window — can't control (enable Administrator mode on the PC)"));
         final long fpsF = fps;
         final long rttF = rtt instanceof Number ? ((Number) rtt).longValue() : -1;
@@ -609,13 +609,13 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private volatile boolean lastKicked;
     private boolean lastInfoPhone;
     private volatile boolean lastNoRoute;
-    private volatile boolean lastReasonNetwork = true;   // 6.2: şəbəkə səbəbi — ayrıca yazılmır, ⚠ sətir kifayətdir      // 6.1: bu telefonda şəbəkə/Tailscale yoxdur → problem bu telefondadır    // kilid/aç boşluğunu örtmək üçün ~1 dəq cəhd
+    private volatile boolean lastReasonNetwork = true;   // 6.2: network reason — not shown separately, the ⚠ line is enough      // 6.1: no network/Tailscale on this phone → the problem is on this phone    // try for ~1 min to cover the lock/unlock gap
 
     @Override
     public void onClosed() {
         proto = null;
         if (finishing || userClosed) return;
-        if (lastKicked) {                                 // 5.6: qarşı tərəf qəsdən kəsdi — avtomatik qayıtma yoxdur
+        if (lastKicked) {                                 // 5.6: the remote disconnected on purpose — no auto-reconnect
             lastKicked = false;
             ui.post(() -> {
                 if (isFinishing()) return;
@@ -641,7 +641,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         retryOrGiveUp(true);
     }
 
-    /** Avtomatik yenidən qoşulma. justLost — bağlantı indicə qopdu (səs + qırılma animasiyası bir dəfə). */
+    /** Automatic reconnect. justLost — the connection just dropped (sound + break animation once). */
     private void retryOrGiveUp(boolean justLost) {
         ui.post(() -> {
             if (isFinishing() || userClosed || proto != null) return;
@@ -660,7 +660,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 }
                 String why = lastCloseReason;
                 setLostText(L.t("Bağlantı qırıldı — avtomatik yenidən qoşulur… (", "Connection lost — reconnecting automatically… (") + autoRetries + "/" + MAX_AUTO_RETRY + ")"
-                        + (why != null && !lastReasonNetwork ? "\n" + why : ""));   // 6.2: şəbəkə səbəbi ⚠ sətirdədir
+                        + (why != null && !lastReasonNetwork ? "\n" + why : ""));   // 6.2: the network reason is in the ⚠ line
                 diagnose(false);
                 ui.postDelayed(() -> {
                     if (!isFinishing() && !userClosed) connect(true);
@@ -692,7 +692,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         Proto p = proto;
         if (p == null) return;
         try {
-            sender.execute(() -> p.event(ev));        // şəbəkə UI thread-ində olmaz
+            sender.execute(() -> p.event(ev));        // no network on the UI thread
         } catch (Exception ignored) {
         }
     }
@@ -739,7 +739,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         }
     }
 
-    // ------------------------------------------------------------ Ctrl/Alt/Shift/Win (yapışqan)
+    // ------------------------------------------------------------ Ctrl/Alt/Shift/Win (sticky)
     private void toggleSticky(String k) {
         if (!sticky.remove(k)) sticky.add(k);
         paintMods();
@@ -778,8 +778,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         sendEvent(Json.obj("t", "ku", "special", mod));
     }
 
-    /** Ctrl+Shift+Esc (Windows Ctrl+Alt+Del-i proqramlardan qəbul etmir).
-     *  5.5: təsadüfən basılmasın deyə əvvəlcə soruşur və admin məsələsini izah edir. */
+    /** Ctrl+Shift+Esc (Windows doesn't accept Ctrl+Alt+Del from programs).
+     *  5.5: asks first so it isn't pressed by accident, and explains the admin issue. */
     private void taskManager() {
         new AlertDialog.Builder(this, DLG)
                 .setTitle(L.t("Tapşırıq meneceri (Task Manager)", "Task Manager"))

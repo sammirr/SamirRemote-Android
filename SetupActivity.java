@@ -21,16 +21,16 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Quraşdırma sihirbazı: telefonu idarə olunan etmək üçün lazım olan icazələri
- * yoxlayır və hər birini düymə ilə düz ayara aparır. Üç nöqtə fəndini özü izah edir.
+ * Setup wizard: checks the permissions needed to make the phone controllable
+ * and takes you straight to each setting with a button. Explains the three-dot trick itself.
  */
 public class SetupActivity extends Activity {
     private static final int REQ_NOTIF = 21, REQ_AUDIO = 22, REQ_STORAGE = 23;
     private LinearLayout list;
     private TextView banner;
 
-    // bir tələb
-    private interface Check { int state(); }   // 0=hazır(yaşıl) · 1=lazımdır(narıncı) · 2=məlumat(boz)
+    // one requirement
+    private interface Check { int state(); }   // 0=ready(green) · 1=needed(orange) · 2=info(gray)
     private static final class Req {
         String title, desc, done, todo;
         Check check;
@@ -79,7 +79,7 @@ public class SetupActivity extends Activity {
         rebuild();
     }
 
-    // ------------------------------------------------------------ siyahı
+    // ------------------------------------------------------------ list
     private List<Req> requirements() {
         List<Req> r = new ArrayList<>();
 
@@ -107,8 +107,8 @@ public class SetupActivity extends Activity {
         acc.action = this::openAccessibilityHighlighted;
         r.add(acc);
 
-        // Accessibility bağlıdırsa — "üç nöqtə ⋮" məhdudiyyətini açmaq üçün 3 ARDICIL addım.
-        // Hər düymə düz lazımi ekranı açır; açılan kimi bu addımlar özü yox olur.
+        // If Accessibility is off — 3 CONSECUTIVE steps to lift the "three dots ⋮" restriction.
+        // Each button opens exactly the right screen; once enabled these steps disappear by themselves.
         if (!RemoteInputService.isEnabled(this)) {
             r.add(info(L.t("① Addım 1 — açarı sına (məhdudiyyəti oyat)",
                             "① Step 1 — try the toggle (wake the restriction)"),
@@ -194,7 +194,7 @@ public class SetupActivity extends Activity {
                 + "in the list → turn it ON. (This can't be done programmatically.)");
         aus.done = "";
         aus.todo = "";
-        aus.check = () -> 2;                      // yoxlana bilmir, yalnız yol göstərir
+        aus.check = () -> 2;                      // can't be checked, only shows the way
         aus.actionLabel = L.t("Avtostart ayarını aç", "Open Autostart setting");
         aus.action = this::openAutostart;
         r.add(aus);
@@ -207,7 +207,7 @@ public class SetupActivity extends Activity {
                 + "\"Scan apps with Play Protect\" and \"Improve harmful app detection\".");
         pp.done = "";
         pp.todo = "";
-        pp.check = () -> 2;                       // yoxlana bilmir, yalnız məlumat
+        pp.check = () -> 2;                       // can't be checked, info only
         pp.actionLabel = L.t("Play Protect ayarlarını aç", "Open Play Protect settings");
         pp.action = this::openPlayProtect;
         r.add(pp);
@@ -226,7 +226,7 @@ public class SetupActivity extends Activity {
         return r;
     }
 
-    /** Yoxlana bilməyən, yalnız yol göstərən sıralı addım (boz ○, düyməli). */
+    /** Ordered step that can't be checked, only shows the way (gray ○, with a button). */
     private Req info(String title, String desc, String label, Runnable action) {
         Req q = new Req();
         q.title = title;
@@ -284,7 +284,7 @@ public class SetupActivity extends Activity {
             c.addView(status);
         }
 
-        if (state != 0) {                        // hazır deyilsə düymə göstər
+        if (state != 0) {                        // show a button if not ready
             Button b = Ui.button(this, q.actionLabel, state == 1 ? Ui.ACCENT : Ui.CARD_HOVER);
             b.setOnClickListener(v -> q.action.run());
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -298,7 +298,7 @@ public class SetupActivity extends Activity {
         return c;
     }
 
-    // ------------------------------------------------------------ axınlar
+    // ------------------------------------------------------------ flows
     private void storageFlow() {
         if (Build.VERSION.SDK_INT >= 30) {
             try {
@@ -323,7 +323,7 @@ public class SetupActivity extends Activity {
         }
     }
 
-    /** OEM "Avtostart / Auto-launch" səhifəsini açmağa çalışır (MIUI/POCO, Oppo, Vivo, Huawei…). */
+    /** Tries to open the OEM "Autostart / Auto-launch" page (MIUI/POCO, Oppo, Vivo, Huawei…). */
     private void openAutostart() {
         String[][] comps = {
                 {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
@@ -351,7 +351,7 @@ public class SetupActivity extends Activity {
             } catch (Exception ignored) {
             }
         }
-        // tapılmadı — tətbiq detalları səhifəsi + izah
+        // not found — app details page + explanation
         openAppDetails();
         Toast.makeText(this, L.t("Avtomatik işə düşmə / Auto-launch ayarını əl ilə aç",
                 "Open the Autostart / Auto-launch setting manually"), Toast.LENGTH_LONG).show();
@@ -373,7 +373,7 @@ public class SetupActivity extends Activity {
         }
     }
 
-    /** Əlçatımlılıq ayarlarını açır və düz SamirBeam sətrini işıqlandırır. */
+    /** Opens accessibility settings and highlights the SamirBeam row. */
     private void openAccessibilityHighlighted() {
         String comp = getPackageName() + "/" + RemoteInputService.class.getName();
         try {
@@ -389,7 +389,7 @@ public class SetupActivity extends Activity {
         }
     }
 
-    /** Tətbiqin bildiriş səhifəsini birbaşa açır. */
+    /** Opens the app's notification page directly. */
     private void openNotificationSettings() {
         try {
             Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
@@ -424,7 +424,7 @@ public class SetupActivity extends Activity {
             return true;
         } catch (Exception ignored) {
         }
-        // ehtiyat yol: işə salma intent-i varsa deməli qurulub
+        // fallback: if there's a launch intent it's installed
         try {
             if (pm.getLaunchIntentForPackage(pkg) != null) return true;
         } catch (Exception ignored) {
@@ -432,16 +432,16 @@ public class SetupActivity extends Activity {
         return false;
     }
 
-    /** Tailscale-in Play Store səhifəsini açır (link olaraq Play Market-də). */
+    /** Opens Tailscale's Play Store page (as a Play Market link). */
     private void openTailscale() {
         String url = "https://play.google.com/store/apps/details?id=com.tailscale.ipn";
         try {
             Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            i.setPackage("com.android.vending");          // birbaşa Play Market app-də
+            i.setPackage("com.android.vending");          // directly in the Play Market app
             startActivity(i);
         } catch (Exception e) {
             try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));   // brauzerdə
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));   // in the browser
             } catch (Exception e2) {
                 Toast.makeText(this, L.t("Play Store açılmadı", "Couldn't open Play Store"), Toast.LENGTH_SHORT).show();
             }

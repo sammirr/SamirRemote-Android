@@ -14,31 +14,31 @@ import android.view.Surface;
 import java.io.ByteArrayOutputStream;
 
 /**
- * Telefon ekranını H.264 ilə kodlayır (SamirBeam 5.2).
+ * Encodes the phone screen with H.264 (SamirBeam 5.2).
  *
- * 5.1-dəki xətalar və düzəlişlər:
- *  1) Kodlayıcı bir dəfə xəta verəndə (Samsung kodlayıcını başqa tətbiqə — kamera, YouTube, Reels — verəndə,
- *     ekran fırlananda və s.) running=false olurdu və BİR DAHA başlamırdı → PC-də "0 kadr/san 0 KB/s".
- *     İndi alive() false qaytarır, streamVideo() kodlayıcını avtomatik yenidən başladır.
- *  2) Android 14+ eyni MediaProjection-da İKİNCİ VirtualDisplay-ə icazə vermir (SecurityException).
- *     ScreenCapture artıq birini yaradıb, ona görə H.264 heç işə düşmürdü. İndi ScreenCapture-un
- *     VirtualDisplay-ini "borc" götürürük (resize + setSurface — buna icazə var).
- *  3) Ekran dəyişməyəndə kodlayıcı heç nə çıxarmırdı, son kadrlar kodlayıcının içində ilişib qalırdı
- *     (görüntü "donmuş" görünürdü). KEY_REPEAT_PREVIOUS_FRAME_AFTER ilə son kadr təkrarlanır.
- *  4) Keyfiyyət dəyişəndə bitreyt kodlayıcını söndürmədən dəyişir (setBitrate).
+ * Bugs in 5.1 and their fixes:
+ *  1) When the encoder failed once (Samsung handing the encoder to another app — camera, YouTube, Reels —,
+ *     screen rotation, etc.) running became false and it NEVER restarted → "0 fps 0 KB/s" on the PC.
+ *     Now alive() returns false and streamVideo() restarts the encoder automatically.
+ *  2) Android 14+ doesn't allow a SECOND VirtualDisplay on the same MediaProjection (SecurityException).
+ *     ScreenCapture had already created one, so H.264 never started. Now we "borrow" ScreenCapture's
+ *     VirtualDisplay (resize + setSurface — that is allowed).
+ *  3) When the screen didn't change the encoder produced nothing and the last frames got stuck inside it
+ *     (the picture looked "frozen"). KEY_REPEAT_PREVIOUS_FRAME_AFTER repeats the last frame.
+ *  4) On quality change the bitrate is changed without stopping the encoder (setBitrate).
  */
 final class VideoEncoder implements PhoneHost.VideoSource {
-    private static final long REPEAT_US = 250_000L;      // ekran dəyişməsə 250 ms-dən bir son kadrı təkrarla
+    private static final long REPEAT_US = 250_000L;      // if the screen doesn't change, repeat the last frame every 250 ms
 
     private final Context ctx;
     private final MediaProjection mp;
-    private final ScreenCapture cap;                     // null ola bilər → köhnə yol (öz VirtualDisplay-i)
+    private final ScreenCapture cap;                     // may be null → old path (own VirtualDisplay)
     private final int dpi;
     private final MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
 
     private MediaCodec codec;
     private Surface surface;
-    private VirtualDisplay vd;                           // yalnız ScreenCapture olmayanda
+    private VirtualDisplay vd;                           // only when there's no ScreenCapture
     private HandlerThread thread;
     private Handler handler;
     private boolean borrowed;
@@ -46,7 +46,7 @@ final class VideoEncoder implements PhoneHost.VideoSource {
     private int w, h;
     private volatile boolean running;
     private volatile boolean failed;
-    private final long[] crashes = new long[6];          // son xətaların vaxtı (avto rejim üçün)
+    private final long[] crashes = new long[6];          // times of recent errors (for auto mode)
     private int crashIdx;
 
     VideoEncoder(Context ctx, MediaProjection mp) {
@@ -60,7 +60,7 @@ final class VideoEncoder implements PhoneHost.VideoSource {
         this.dpi = ctx.getResources().getDisplayMetrics().densityDpi;
     }
 
-    /** Kodlayıcı işləyirmi? false → xəta verib, yenidən başlatmaq lazımdır. */
+    /** Is the encoder running? false → it failed and must be restarted. */
     boolean alive() {
         return running && !failed && codec != null;
     }
@@ -86,7 +86,7 @@ final class VideoEncoder implements PhoneHost.VideoSource {
             surface = codec.createInputSurface();
             codec.start();
             if (cap != null && cap.borrow(surface, w, h)) {
-                borrowed = true;                          // Android 14+ üçün düzgün yol
+                borrowed = true;                          // correct path for Android 14+
             } else {
                 thread = new HandlerThread("venc-vd");
                 thread.start();
@@ -98,7 +98,7 @@ final class VideoEncoder implements PhoneHost.VideoSource {
             return true;
         } catch (Exception e) {
             stop();
-            HostPrefs.markH264Broken(ctx);                // avto rejim: bu telefonda H.264 alınmır → JPEG
+            HostPrefs.markH264Broken(ctx);                // auto mode: H.264 doesn't work on this phone → JPEG
             return false;
         }
     }
@@ -116,7 +116,7 @@ final class VideoEncoder implements PhoneHost.VideoSource {
                 buf.position(info.offset);
                 buf.limit(info.offset + info.size);
                 if ((info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0) {
-                    config = new byte[info.size];         // SPS/PPS — açar kadrların önünə qoyulur
+                    config = new byte[info.size];         // SPS/PPS — prepended to key frames
                     buf.get(config);
                 } else {
                     boolean kf = (info.flags & MediaCodec.BUFFER_FLAG_KEY_FRAME) != 0;
@@ -136,13 +136,13 @@ final class VideoEncoder implements PhoneHost.VideoSource {
             c.releaseOutputBuffer(idx, false);
             return out;
         } catch (Exception e) {
-            failed = true;                                // 5.1: burada running=false olub əbədi qalırdı
+            failed = true;                                // 5.1: running became false here and stayed that way forever
             running = false;
             long now = System.currentTimeMillis();
             crashes[crashIdx++ % crashes.length] = now;
             long oldest = crashes[crashIdx % crashes.length];
             if (crashIdx >= crashes.length && now - oldest < 60_000) {
-                HostPrefs.markH264Broken(ctx);            // dəqiqədə 6 çöküş — bu telefonda H.264 etibarsızdır
+                HostPrefs.markH264Broken(ctx);            // 6 crashes per minute — H.264 is unreliable on this phone
             }
             return null;
         }
@@ -160,7 +160,7 @@ final class VideoEncoder implements PhoneHost.VideoSource {
         }
     }
 
-    /** Bitreyti kodlayıcını söndürmədən dəyiş. */
+    /** Change the bitrate without stopping the encoder. */
     void setBitrate(int bitrate) {
         MediaCodec c = codec;
         if (c == null) return;
@@ -180,7 +180,7 @@ final class VideoEncoder implements PhoneHost.VideoSource {
     @Override
     public synchronized void stop() {
         running = false;
-        if (borrowed) {                                   // VirtualDisplay-i ScreenCapture-a qaytar (JPEG rejimi işləsin)
+        if (borrowed) {                                   // give the VirtualDisplay back to ScreenCapture (so JPEG mode works)
             borrowed = false;
             try {
                 cap.giveBack();

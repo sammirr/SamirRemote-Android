@@ -27,29 +27,32 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Telefonun "server" hissəsi — kompüterdəki host.py ilə eyni protokol (v3) + telefon əlavələri.
- * Kompüterdəki SamirBeam da, telefondakı da buna adi kompüter kimi qoşulur.
- *   • "ask" rejimi: hər qoşulmada telefonda "İcazə ver" basılır
- *   • "password" rejimi (etibarlı cihazlar): düzgün şifrə ilə avtomatik qəbul
- * Android-dən asılı deyil (kompüterdə test edilə bilsin deyə).
+ * The phone's "server" side — same protocol (v3) as host.py on the computer + phone extras.
+ * SamirBeam on the computer and on phones connects to it like to a normal computer.
+ *   • "ask" mode: "Allow" is pressed on the phone for every connection
+ *   • "password" mode (trusted devices): accepted automatically with the correct password
+ * No Android dependency (so it can be tested on a computer).
  */
 public final class PhoneHost {
+    /** Wire token for a cancelled transfer (clients compare against it) — kept as-is for compatibility. */
+    static final String CANCELLED_ERR = "ləğv edildi";
 
-    // ------------------------------------------------------------ interfeyslər
-    /** Ekran mənbəyi (Android-də MediaProjection). */
+
+    // ------------------------------------------------------------ interfaces
+    /** Screen source (MediaProjection on Android). */
     public interface Screen {
-        int[] size();                       // {en, hündürlük} və ya null
-        long version();                     // hər yeni kadrda artır
-        Img scaled(int tw, int th);         // tw×th ölçüsündə şəkil, null ola bilər
+        int[] size();                       // {width, height} or null
+        long version();                     // increments on every new frame
+        Img scaled(int tw, int th);         // image of size tw×th, may be null
     }
 
     public interface Img {
-        int[] pixels();                     // ARGB, en*hündürlük
+        int[] pixels();                     // ARGB, width*height
         byte[] jpeg(int x, int y, int w, int h, int quality);
         void release();
     }
 
-    /** Siçan/klaviatura/düymələr (Android-də Accessibility). Koordinatlar 0..1. */
+    /** Mouse/keyboard/buttons (Accessibility on Android). Coordinates 0..1. */
     public interface Input {
         void pointer(String type, String button, double nx, double ny);
         void scroll(int dy);
@@ -59,40 +62,40 @@ public final class PhoneHost {
         void release();
     }
 
-    /** H.264 kodlayıcı mənbəyi (Android-də MediaCodec). null = mövcud deyil / söndürülüb. */
+    /** H.264 encoder source (MediaCodec on Android). null = unavailable / disabled. */
     public interface VideoSource {
         boolean start(int maxW, int maxH, int fps, int bitrate);
-        int[] size();                                   // kodlanan kadrın {en, hündürlük}
-        byte[] poll(boolean[] keyframeOut, long timeoutMs);   // növbəti Annex-B access unit və ya null
+        int[] size();                                   // {width, height} of the encoded frame
+        byte[] poll(boolean[] keyframeOut, long timeoutMs);   // next Annex-B access unit or null
         void requestKeyframe();
         void stop();
     }
 
     public interface Callbacks {
-        boolean askApproval(String name, String ip);          // bloklayır
+        boolean askApproval(String name, String ip);          // blocking
         void sessionStarted(String name, String ip);
         void sessionEnded(String name);
-        void audioWanted(boolean on);                          // client səs istəyir/istəmir
+        void audioWanted(boolean on);                          // whether the client wants audio
         void filesReceived(List<String> paths, int count, List<String> errors);
-        Map<String, Object> deviceInfo();                      // batareya və s.
-        VideoSource createVideoSource();                       // H.264 bacarırsa, yoxsa null
+        Map<String, Object> deviceInfo();                      // battery etc.
+        VideoSource createVideoSource();                       // if H.264 is supported, otherwise null
         void log(String msg);
-        default boolean tlsRequired() { return false; }        // yalnız şifrəli qoşulma qəbul et
-        default void audioMute(boolean mute) { }               // 6.4: səs kompüterə gedəndə telefonun özündə səssiz
-        /** 6.4: sistem paneli açıqdırsa onun şəkli (paylaşım paneli göstərməyəndə), yoxsa null. */
+        default boolean tlsRequired() { return false; }        // accept encrypted connections only
+        default void audioMute(boolean mute) { }               // 6.4: mute the phone itself while audio goes to the computer
+        /** 6.4: image of the system panel if it's open (when screen sharing doesn't show it), otherwise null. */
         default Img overlayFrame(int tw, int th) { return null; }
-        default boolean overlayHidden() { return false; }        // panel açıqdır, amma şəkil almaq mümkün olmadı
-        default void videoOut(int bytes) { }                     // 6.7: H.264 çıxışı (panel görünür? yoxlaması üçün)
+        default boolean overlayHidden() { return false; }        // the panel is open but taking a screenshot failed
+        default void videoOut(int bytes) { }                     // 6.7: H.264 output (for the "is the panel visible?" check)
     }
 
-    /** Fayllar: kök qovluqlar və qəbul qovluğu. */
+    /** Files: root folders and the inbox folder. */
     public interface Storage {
-        String deniedReason();                                 // null = icazə var
-        List<String[]> roots();                                // {ad, yol}
+        String deniedReason();                                 // null = allowed
+        List<String[]> roots();                                // {name, path}
         File inbox();
     }
 
-    /** Şifrə ayarları. mode: "ask" və ya "password". */
+    /** Password settings. mode: "ask" or "password". */
     public static final class Auth {
         public final String mode;
         public final byte[] salt, key;
@@ -112,20 +115,20 @@ public final class PhoneHost {
         Auth get();
     }
 
-    // ------------------------------------------------------------ sabitlər
+    // ------------------------------------------------------------ constants
     private static final int PROTO_VERSION = 3;
     private static final int SERVER_MAX_MSG = 1024 * 1024;
     private static final int CHUNK = 192 * 1024;
     private static final int TILE = 64;
     private static final int MAX_LIST = 5000;
 
-    // keyfiyyət: uzun tərəfin maksimumu (0 = orijinal), JPEG, kadr/san
+    // quality: max of the long side (0 = original), JPEG, fps
     private static final Object[][] PRESETS = {
             {"auto", 1280, 60, 15}, {"low", 960, 45, 10}, {"medium", 1280, 65, 15},
             {"high", 0, 80, 20}, {"max", 0, 92, 20}};
 
-    // "auto" rejim üçün səviyyələr: {maxUzunKənar(0=tam), jpegKeyfiyyət, fps}.
-    // RTT-ə görə özü qalxıb-enir — sürətli internetdə daha hamar, zəifdə az gecikmə.
+    // levels for "auto" mode: {maxLongEdge(0=full), jpegQuality, fps}.
+    // Goes up/down by itself based on RTT — smoother on fast internet, less latency on weak.
     private static final int[][] AUTO_LEVELS = {
             {960, 45, 12}, {1280, 55, 15}, {1600, 62, 20}, {0, 70, 25}, {0, 80, 30}};
     private static final int AUTO_START = 2;
@@ -144,7 +147,7 @@ public final class PhoneHost {
     private volatile Session session;
     private final Object sessionLock = new Object();
     private final SecureRandom rnd = new SecureRandom();
-    private final Map<String, long[]> failures = new ConcurrentHashMap<>();   // ip -> {say, son vaxt}
+    private final Map<String, long[]> failures = new ConcurrentHashMap<>();   // ip -> {count, last time}
 
     public PhoneHost(Screen screen, Input input, Callbacks cb, Storage storage, AuthProvider auth,
                      String name, int port) {
@@ -157,7 +160,7 @@ public final class PhoneHost {
         this.port = port;
     }
 
-    // ------------------------------------------------------------ başlat / dayandır
+    // ------------------------------------------------------------ start / stop
     public void start() throws IOException {
         ServerSocket s = new ServerSocket();
         s.setReuseAddress(true);
@@ -175,14 +178,14 @@ public final class PhoneHost {
             if (server != null) server.close();
         } catch (IOException ignored) {
         }
-        kick(false);                               // 6.1: paylaşım dayandı (məs. kilid) — PC özü yenidən qoşulsun
+        kick(false);                               // 6.1: sharing stopped (e.g. lock) — let the PC reconnect by itself
     }
 
     public void kick() {
         kick(true);
     }
 
-    /** notify=true: istifadəçi "Bağlantını kəs" basdı — client-ə "qəsdən kəsildi" deyilir, avtomatik qayıtmır. */
+    /** notify=true: the user pressed "Disconnect" — the client is told "ended on purpose" and doesn't come back automatically. */
     public void kick(boolean notify) {
         Session s = session;
         if (s == null) return;
@@ -190,9 +193,9 @@ public final class PhoneHost {
             new Thread(s::close, "kick").start();
             return;
         }
-        new Thread(() -> {                         // 5.6: əvvəl client-ə "kəsildi" de (avtomatik qayıtmasın)
+        new Thread(() -> {                         // 5.6: first tell the client "disconnected" (so it doesn't auto-reconnect)
             try {
-                s.ch.send('X', Json.str(Json.obj("code", "kicked", "msg", "Qarşı tərəf bağlantını kəsdi."))
+                s.ch.send('X', Json.str(Json.obj("code", "kicked", "msg", L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection.")))
                         .getBytes(StandardCharsets.UTF_8));
             } catch (Exception ignored) {
             }
@@ -205,7 +208,7 @@ public final class PhoneHost {
         return s != null ? s.client : null;
     }
 
-    /** Telefondakı mətni kompüterə göndərir. */
+    /** Sends the phone's text to the computer. */
     public boolean sendClipboard(String text) {
         Session s = session;
         if (s == null || text == null) return false;
@@ -217,7 +220,7 @@ public final class PhoneHost {
         }
     }
 
-    /** Səs paketi (Adpcm) göndərir — yalnız client istəyibsə. */
+    /** Sends an audio packet (Adpcm) — only if the client asked for it. */
     public void sendAudio(byte[] pkt) {
         Session s = session;
         if (s == null || !s.audioOn) return;
@@ -228,19 +231,19 @@ public final class PhoneHost {
     }
 
     /**
-     * Köhnə (ölü) sessiyanı qovur ki, yenidən qoşulmaq mümkün olsun. Telefon kilidlənəndə
-     * Doze şəbəkəni dayandırır, TCP səssiz ölür — host recv()-də sonsuz bloklanır və sessiya
-     * null olmur. Eyni müştəri (eyni IP) yenidən qoşulanda, ya da sessiya çoxdan susubsa,
-     * köhnə soketi bağlayırıq; bu, bloklanmış recv()-i açır və run()-un finally-si session-u
-     * null edir, beləcə "busy" əvəzinə yeni qoşulma qəbul olunur.
+     * Evicts an old (dead) session so reconnecting is possible. When the phone locks,
+     * Doze stops the network and TCP dies silently — the host blocks forever in recv() and the session
+     * never becomes null. When the same client (same IP) reconnects, or the session has been silent for long,
+     * we close the old socket; that unblocks recv() and run()'s finally nulls the session,
+     * so a new connection is accepted instead of "busy".
      */
     private void evictStale(String newIp) {
         Session cur = session;
         if (cur == null) return;
         long idle = System.currentTimeMillis() - cur.lastAckAt;
         boolean sameClient = cur.ip != null && cur.ip.equals(newIp);
-        if (!sameClient && idle <= 8000) return;               // başqa müştəri və hələ canlı — toxunma
-        cur.close();                                           // soketi bağla → bloklanmış oxuma açılır
+        if (!sameClient && idle <= 8000) return;               // a different client and still alive — leave it
+        cur.close();                                           // close the socket → the blocked read returns
         for (int i = 0; i < 60 && session != null; i++) {
             try { Thread.sleep(25); } catch (InterruptedException e) { break; }
         }
@@ -303,7 +306,7 @@ public final class PhoneHost {
         byte[] recv() throws IOException {
             kindRead = (char) in.readUnsignedByte();
             int len = in.readInt();
-            if (len < 0 || len > SERVER_MAX_MSG) throw new IOException("çox böyük mesaj");
+            if (len < 0 || len > SERVER_MAX_MSG) throw new IOException("message too large");
             byte[] d = new byte[len];
             in.readFully(d);
             return d;
@@ -314,7 +317,7 @@ public final class PhoneHost {
         }
     }
 
-    // ------------------------------------------------------------ qəbul
+    // ------------------------------------------------------------ accept
     private Map<String, Object> probeInfo() {
         Map<String, Object> m = Json.obj("name", name, "busy", session != null, "phone", true);
         try {
@@ -328,13 +331,13 @@ public final class PhoneHost {
         String ip = sock.getInetAddress().getHostAddress();
         Chan ch = null;
         try {
-            // --- opportunistic TLS: ilk baytı yoxla (0x16 => TLS ClientHello) ---
-            sock.setSoTimeout(3000);                               // relay gecikməsində TLS salamı gec gələ bilər
+            // --- opportunistic TLS: check the first byte (0x16 => TLS ClientHello) ---
+            sock.setSoTimeout(3000);                               // the TLS hello may arrive late on a relay
             java.io.InputStream raw = sock.getInputStream();
             int b0;
             try { b0 = raw.read(); } catch (java.net.SocketTimeoutException te) { b0 = -2; }
             sock.setSoTimeout(120_000);
-            if (b0 == -1) return;                                  // bağlantı bağlandı
+            if (b0 == -1) return;                                  // connection closed
             if (b0 == Tls.TLS_HELLO) {
                 javax.net.ssl.SSLSocket ss = Tls.wrapServer(sock, b0);
                 ss.setSoTimeout(120_000);
@@ -345,8 +348,8 @@ public final class PhoneHost {
                             ? new Chan(sock, new java.io.SequenceInputStream(
                                   new java.io.ByteArrayInputStream(new byte[]{(byte) b0}), raw))
                             : new Chan(sock);
-                    // Şifrəsiz status yoxlamasına (P) cavab ver ki, cihaz siyahıda "oflayn" görünməsin;
-                    // qoşulmanın özünü isə rədd et.
+                    // Answer the plain-text status check (P) so the device doesn't show as "offline" in the list;
+                    // but reject the connection itself.
                     byte[] n0 = new byte[32];
                     rnd.nextBytes(n0);
                     tmp.sendJson('N', Json.obj("v", PROTO_VERSION, "nonce", Proto.hex(n0), "salt", "",
@@ -357,7 +360,7 @@ public final class PhoneHost {
                         tmp.sendJson('p', probeInfo());
                     } else {
                         tmp.sendJson('X', Json.obj("code", "tls_required",
-                                "msg", "Bu telefon yalnız şifrəli (TLS) qoşulma qəbul edir. Proqramını yenilə."));
+                                "msg", L.t("Bu telefon yalnız şifrəli (TLS) qoşulma qəbul edir. Proqramını yenilə.", "This phone only accepts encrypted (TLS) connections. Update your app.")));
                     }
                 } catch (Exception ignore) {}
                 return;
@@ -365,7 +368,7 @@ public final class PhoneHost {
                 ch = new Chan(sock, new java.io.SequenceInputStream(
                         new java.io.ByteArrayInputStream(new byte[]{(byte) b0}), raw));
             } else {
-                ch = new Chan(sock);                               // düz mətn (client əvvəl heçnə göndərməyib)
+                ch = new Chan(sock);                               // plain text (the client hasn't sent anything yet)
             }
             Auth a = auth.get();
             boolean pw = a.password();
@@ -375,7 +378,7 @@ public final class PhoneHost {
                     "salt", pw ? Proto.hex(a.salt) : "", "need_pw", pw, "ask", !pw,
                     "name", name, "phone", true));
             byte[] data = ch.recv();
-            if (ch.kindRead == 'P') {                              // canlı status yoxlaması
+            if (ch.kindRead == 'P') {                              // live status check
                 ch.sendJson('p', probeInfo());
                 return;
             }
@@ -388,13 +391,13 @@ public final class PhoneHost {
             if (client.length() > 64) client = client.substring(0, 64);
             if (Json.num(req.get("v"), 2) < PROTO_VERSION) {
                 ch.sendJson('X', Json.obj("code", "old_client",
-                        "msg", "Sənin SamirBeam-un köhnədir. Öz proqramını yenilə."));
+                        "msg", L.t("Sənin SamirBeam-un köhnədir. Öz proqramını yenilə.", "Your SamirBeam is outdated. Update it.")));
                 return;
             }
             if (pw) {
                 if (tooManyFailures(ip)) {
                     ch.sendJson('X', Json.obj("code", "locked",
-                            "msg", "Çox səhv cəhd. 1 dəqiqə sonra yenidən yoxla."));
+                            "msg", L.t("Çox səhv cəhd. 1 dəqiqə sonra yenidən yoxla.", "Too many wrong attempts. Try again in 1 minute.")));
                     return;
                 }
                 String mac = Json.text(req.get("mac"), "");
@@ -403,28 +406,28 @@ public final class PhoneHost {
                         mac.getBytes(StandardCharsets.US_ASCII))) {
                     failed(ip);
                     Thread.sleep(1500);
-                    ch.sendJson('X', Json.obj("code", "bad_pw", "msg", "Şifrə səhvdir."));
+                    ch.sendJson('X', Json.obj("code", "bad_pw", "msg", L.t("Şifrə səhvdir.", "Wrong password.")));
                     return;
                 }
                 failures.remove(ip);
             }
-            evictStale(ip);                                        // kiliddən sonra ölü sessiyanı təmizlə
+            evictStale(ip);                                        // clean up a dead session after a lock
             if (session != null) {
-                ch.sendJson('X', Json.obj("code", "busy", "msg", "Bu telefon hazırda başqa bağlantıdadır."));
+                ch.sendJson('X', Json.obj("code", "busy", "msg", L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")));
                 return;
             }
             if (!pw) {
                 ch.send('Q', Json.bytes(Collections.emptyMap()));
                 if (!cb.askApproval(client, ip)) {
-                    cb.log("Rədd edildi: " + client + " (" + ip + ")");
-                    ch.sendJson('X', Json.obj("code", "rejected", "msg", "Telefonda qoşulma rədd edildi."));
+                    cb.log("Rejected: " + client + " (" + ip + ")");
+                    ch.sendJson('X', Json.obj("code", "rejected", "msg", L.t("Telefonda qoşulma rədd edildi.", "The connection was declined on the phone.")));
                     return;
                 }
             }
             Session s;
             synchronized (sessionLock) {
                 if (session != null) {
-                    ch.sendJson('X', Json.obj("code", "busy", "msg", "Bu telefon hazırda başqa bağlantıdadır."));
+                    ch.sendJson('X', Json.obj("code", "busy", "msg", L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")));
                     return;
                 }
                 s = new Session(ch, client, ip, wantH264);
@@ -458,14 +461,14 @@ public final class PhoneHost {
         failures.put(ip, f);
     }
 
-    // ------------------------------------------------------------ sessiya
+    // ------------------------------------------------------------ session
     private final class Session {
         final Chan ch;
         final String client, ip;
         final boolean clientH264;
         volatile String codec = "jpeg";
         VideoSource vsrc;
-        boolean overlayShown;                       // 6.4: H.264 zamanı panel şəkli göndərilir
+        boolean overlayShown;                       // 6.4: panel screenshot sent during H.264
         volatile boolean alive = true;
         volatile boolean audioOn;
         volatile Object[] preset = PRESETS[0];
@@ -475,9 +478,9 @@ public final class PhoneHost {
         int inflight;
         long lastAckAt;
         final Object flow = new Object();
-        final List<long[]> sentTimes = new ArrayList<>();   // {seq, zaman}
+        final List<long[]> sentTimes = new ArrayList<>();   // {seq, time}
         volatile long rttMs = -1;
-        volatile double emaRtt = -1;     // "auto" adaptasiya üçün (saniyə)
+        volatile double emaRtt = -1;     // for "auto" adaptation (seconds)
         int autoGood = 0;
         int autoLevel = AUTO_START;
         int frames;
@@ -503,9 +506,9 @@ public final class PhoneHost {
         }
 
         void run() {
-            lastAckAt = System.currentTimeMillis();     // "köhnəlmə" yoxlaması üçün başlanğıc
+            lastAckAt = System.currentTimeMillis();     // start point for the "staleness" check
             cb.sessionStarted(client, ip);
-            cb.log("Qoşuldu: " + client + " (" + ip + ")");
+            cb.log("Connected: " + client + " (" + ip + ")");
             try {
                 int[] sz = waitSize();
                 if (clientH264) {
@@ -534,7 +537,7 @@ public final class PhoneHost {
                 try { input.release(); } catch (Exception ignored) {}
                 if (audioOn) cb.audioWanted(false);
                 session = null;
-                cb.log("Ayrıldı: " + client);
+                cb.log("Disconnected: " + client);
                 cb.sessionEnded(client);
             }
         }
@@ -652,16 +655,16 @@ public final class PhoneHost {
                 case "phone":
                     input.phoneAction(Json.text(e.get("a"), ""));
                     break;
-                case "ping":                             // 5.4: PC "buradayam" deyir (hər 3 san)
+                case "ping":                             // 5.4: the PC says "I'm here" (every 3 s)
                     if (!pingSeen) {
                         pingSeen = true;
-                        // Bu client siqnal göndərir — 20 san heç nə gəlməsə bağlantı ölüdür:
-                        // sessiya bağlanır və ekran normal sönmə vaxtına qayıdır (əbədi açıq qalmasın).
+                        // This client sends heartbeats — if nothing arrives for 20 s the connection is dead:
+                        // the session closes and the screen returns to its normal timeout (so it doesn't stay on forever).
                         try { ch.sock.setSoTimeout(20_000); } catch (Exception ignored) {}
                     }
                     break;
                 case "audio": {
-                    if (e.containsKey("mute")) cb.audioMute(Json.bool(e.get("mute")));   // 6.4 (köhnə PC göndərmir)
+                    if (e.containsKey("mute")) cb.audioMute(Json.bool(e.get("mute")));   // 6.4 (older PCs don't send it)
                     boolean on = Json.bool(e.get("on"));
                     if (on != audioOn) {
                         audioOn = on;
@@ -679,7 +682,7 @@ public final class PhoneHost {
             return Math.max(0, Math.min(1, d));
         }
 
-        // ------------------------------------------------ ekran (yalnız dəyişən hissələr)
+        // ------------------------------------------------ screen (changed regions only)
         void stream() {
             long lastVersion = -1, lastStats = 0, statStart = System.currentTimeMillis(), lastFull = 0;
             int[] lastSize = null;
@@ -705,7 +708,7 @@ public final class PhoneHost {
                         }
                         ch.sendJson('S', st);
                     }
-                    synchronized (flow) {                  // yolda 2 kadrdan çox olmasın
+                    synchronized (flow) {                  // no more than 2 frames in flight
                         if (inflight >= 2) {
                             if (now - lastAckAt > 4000) inflight = 0;
                             else {
@@ -728,7 +731,7 @@ public final class PhoneHost {
                     Object[] pr = effectivePreset();
                     int fpsCap = (Integer) pr[3];
                     int[] t = targetSize(sz[0], sz[1], (Integer) pr[1]);
-                    Img ov = PhoneHost.this.cb.overlayFrame(t[0], t[1]);    // 6.4: panel açıqdır — onun şəkli
+                    Img ov = PhoneHost.this.cb.overlayFrame(t[0], t[1]);    // 6.4: the panel is open — its screenshot
                     if (ov == null && ver == lastVersion && !force) {
                         Thread.sleep(15);
                         continue;
@@ -794,14 +797,14 @@ public final class PhoneHost {
             }
         }
 
-        /** "auto" seçilibsə RTT-ə görə səviyyəni tənzimləyib effektiv preset qaytarır;
-         *  əks halda istifadəçinin seçdiyi sabit preset. */
+        /** If "auto" is selected, adjusts the level by RTT and returns the effective preset;
+         *  otherwise the fixed preset chosen by the user. */
         Object[] effectivePreset() {
             Object[] pr = preset;
             if (!"auto".equals(pr[0])) return pr;
             double e = emaRtt;
             if (e >= 0) {
-                if (e > A_VERY_SLOW && autoLevel > 0) {           // kəskin sıçrayış — dərhal endir
+                if (e > A_VERY_SLOW && autoLevel > 0) {           // sharp spike — step down right away
                     autoLevel--; emaRtt = -1; autoGood = 0;
                 } else if (e > A_SLOW && autoLevel > 0) {
                     autoLevel--; emaRtt = -1; autoGood = 0;
@@ -826,9 +829,9 @@ public final class PhoneHost {
             return new int[]{Math.min(tw, 65535), Math.min(th, 65535)};
         }
 
-        // ------------------------------------------------ ekran (H.264 — opt-in)
+        // ------------------------------------------------ screen (H.264 — opt-in)
         int vbitrate(String presetName, int w, int h, int fps) {
-            double bpp;                                  // bit / piksel / kadr (hərəkət üçün ehtiyat)
+            double bpp;                                  // bits / pixel / frame (headroom for motion)
             switch (presetName) {
                 case "low": bpp = 0.05; break;
                 case "medium": bpp = 0.08; break;
@@ -853,7 +856,7 @@ public final class PhoneHost {
                 while (alive) {
                     long now = System.currentTimeMillis();
 
-                    // --- hər saniyə statistika (PC bunu canlılıq siqnalı kimi də istifadə edir) ---
+                    // --- stats every second (the PC also uses this as a heartbeat) ---
                     if (now - statsAt >= 1000) {
                         double secs = Math.max(0.25, (now - statsFrom) / 1000.0);
                         double fpsNow = frames / secs;
@@ -893,7 +896,7 @@ public final class PhoneHost {
                         continue;
                     }
 
-                    // --- kodlayıcı ölübmü? (5.1-də bu yoxlama yox idi) ---
+                    // --- has the encoder died? (5.1 had no such check) ---
                     boolean dead = started && (vsrc instanceof VideoEncoder) && !((VideoEncoder) vsrc).alive();
 
                     if (!started || dead || w != lw || h != lh || fps != lfps) {
@@ -903,8 +906,8 @@ public final class PhoneHost {
                                 restarts = 0;
                             }
                             restarts++;
-                            PhoneHost.this.cb.log("Video kodlayıcı xəta verdi — yenidən başladılır (" + restarts + ")");
-                            if (restarts > 6) {               // dəqiqədə 6 dəfədən çox — bu cihazda H.264 işləmir
+                            PhoneHost.this.cb.log("Video encoder failed — restarting (" + restarts + ")");
+                            if (restarts > 6) {               // more than 6 times a minute — H.264 doesn't work on this device
                                 ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1], "codec_fail", true));
                                 return;
                             }
@@ -913,7 +916,7 @@ public final class PhoneHost {
                         vsrc.stop();
                         int br = vbitrate((String) p[0], w, h, fps);
                         if (!vsrc.start(w, h, fps, br)) {
-                            // PC bunu görüb JPEG rejiminə keçir və yenidən qoşulur
+                            // the PC sees this, switches to JPEG mode and reconnects
                             ch.sendJson('R', Json.obj("monitor", 0, "w", sz[0], "h", sz[1], "codec_fail", true));
                             return;
                         }
@@ -928,7 +931,7 @@ public final class PhoneHost {
                     } else {
                         int br = vbitrate((String) p[0], w, h, fps);
                         if (br != lbr && vsrc instanceof VideoEncoder) {
-                            ((VideoEncoder) vsrc).setBitrate(br);   // keyfiyyət dəyişdi — söndürmədən
+                            ((VideoEncoder) vsrc).setBitrate(br);   // quality changed — without stopping
                             lbr = br;
                         }
                         if (force) {
@@ -936,12 +939,12 @@ public final class PhoneHost {
                             force = false;
                             lastKeyReq = now;
                         } else if (now - lastOut > 2000 && now - lastKeyReq > 2000) {
-                            vsrc.requestKeyframe();                  // uzun müddət çıxış yoxdur — açar kadr istə
+                            vsrc.requestKeyframe();                  // no output for a long time — request a key frame
                             lastKeyReq = now;
                         }
                     }
 
-                    // --- axın nəzarəti: yolda ən çox 2 kadr; 4 san təsdiq yoxdursa sıfırla ---
+                    // --- flow control: at most 2 frames in flight; reset if no ack for 4 s ---
                     synchronized (flow) {
                         if (inflight >= 2) {
                             if (now - lastAckAt > 4000) {
@@ -953,7 +956,7 @@ public final class PhoneHost {
                         }
                     }
 
-                    // --- 6.4: sistem paneli açıqdır və paylaşım onu göstərmir — ekran şəklini JPEG kimi göndər ---
+                    // --- 6.4: the system panel is open and sharing doesn't show it — send the screenshot as JPEG ---
                     Img ov = PhoneHost.this.cb.overlayFrame(w, h);
                     if (ov != null) {
                         try {
@@ -975,14 +978,14 @@ public final class PhoneHost {
                             ov.release();
                         }
                         overlayShown = true;
-                        for (int k = 0; k < 10; k++) {            // kodlayıcının növbəsi dolmasın
+                        for (int k = 0; k < 10; k++) {            // don't let the encoder queue fill up
                             if (vsrc.poll(new boolean[1], 0) == null) break;
                         }
                         Thread.sleep(330);
                         lastOut = System.currentTimeMillis();
                         continue;
                     }
-                    if (overlayShown) {                          // panel bağlandı — H.264 tam kadrla qayıtsın
+                    if (overlayShown) {                          // the panel closed — H.264 resumes with a full frame
                         overlayShown = false;
                         vsrc.requestKeyframe();
                         lastKeyReq = now;
@@ -992,7 +995,7 @@ public final class PhoneHost {
                     long t0 = System.currentTimeMillis();
                     byte[] au = vsrc.poll(key, 200);
                     if (au == null || au.length == 0) {
-                        if (System.currentTimeMillis() - t0 < 5) Thread.sleep(10);   // boş fırlanma olmasın
+                        if (System.currentTimeMillis() - t0 < 5) Thread.sleep(10);   // no busy spinning
                         continue;
                     }
                     lastOut = System.currentTimeMillis();
@@ -1017,13 +1020,13 @@ public final class PhoneHost {
                 close();
             } finally {
                 try {
-                    vsrc.stop();          // sessiya bitəndə VirtualDisplay mütləq ScreenCapture-a qayıtsın
+                    vsrc.stop();          // when the session ends the VirtualDisplay must go back to ScreenCapture
                 } catch (Exception ignored) {
                 }
             }
         }
 
-        // ------------------------------------------------ fayl qəbulu (client → telefon)
+        // ------------------------------------------------ file upload (client → phone)
         final class Upload {
             FileOutputStream fh;
             File part, fin;
@@ -1039,9 +1042,9 @@ public final class PhoneHost {
                 String denied = storage.deniedReason();
                 if (denied != null) throw new IOException(denied);
                 u.size = Json.num(h.get("size"), 0);
-                if (u.size < 0) throw new IOException("səhv ölçü");
+                if (u.size < 0) throw new IOException(L.t("səhv ölçü", "invalid size"));
                 File inbox = storage.inbox();
-                if (!inbox.isDirectory() && !inbox.mkdirs()) throw new IOException("qovluq yaradıla bilmədi: " + inbox);
+                if (!inbox.isDirectory() && !inbox.mkdirs()) throw new IOException(L.t("qovluq yaradıla bilmədi: ", "couldn't create folder: ") + inbox);
                 u.fin = safeJoin(inbox, u.rel);
                 u.part = unique(new File(u.fin.getPath() + ".part"));
                 u.fh = new FileOutputStream(u.part);
@@ -1059,7 +1062,7 @@ public final class PhoneHost {
             if (u == null || u.fh == null) return;
             try {
                 u.got += d.length - 4;
-                if (u.got > u.size) throw new IOException("fayl gözləniləndən böyükdür");
+                if (u.got > u.size) throw new IOException(L.t("fayl gözləniləndən böyükdür", "file is larger than expected"));
                 u.fh.write(d, 4, d.length - 4);
             } catch (IOException ex) {
                 uploadFail(u, ex.getMessage());
@@ -1081,14 +1084,14 @@ public final class PhoneHost {
             if (u == null) return;
             boolean cancel = Json.bool(h.get("cancel"));
             if (u.fh != null) {
-                if (cancel) uploadFail(u, "ləğv edildi");
-                else if (u.got != u.size) uploadFail(u, "fayl tam gəlmədi");
+                if (cancel) uploadFail(u, CANCELLED_ERR);
+                else if (u.got != u.size) uploadFail(u, L.t("fayl tam gəlmədi", "file arrived incomplete"));
                 else {
                     try {
                         u.fh.close();
                         u.fh = null;
                         File fin = unique(u.fin);
-                        if (!u.part.renameTo(fin)) throw new IOException("adını dəyişmək olmadı");
+                        if (!u.part.renameTo(fin)) throw new IOException(L.t("adını dəyişmək olmadı", "couldn't rename"));
                         batchCount++;
                         batchPaths.add(fin.getAbsolutePath());
                         return;
@@ -1114,11 +1117,11 @@ public final class PhoneHost {
         }
 
         void abortUploads() {
-            for (Upload u : uploads.values()) if (u.fh != null) uploadFail(u, "bağlantı kəsildi");
+            for (Upload u : uploads.values()) if (u.fh != null) uploadFail(u, L.t("bağlantı kəsildi", "connection lost"));
             uploads.clear();
         }
 
-        // ------------------------------------------------ fayl siyahısı
+        // ------------------------------------------------ file list
         void list(Map<String, Object> req) throws IOException {
             String path = Json.text(req.get("path"), "");
             Map<String, Object> out = Json.obj("req", req.get("req"), "path", path,
@@ -1138,7 +1141,7 @@ public final class PhoneHost {
                     File parent = dir.getParentFile();
                     out.put("parent", parent != null && isUnderRoot(parent) ? parent.getPath() : "");
                     File[] files = dir.listFiles();
-                    if (files == null) throw new IOException("qovluğu oxumaq olmadı");
+                    if (files == null) throw new IOException(L.t("qovluğu oxumaq olmadı", "couldn't read the folder"));
                     List<File> sorted = new ArrayList<>();
                     Collections.addAll(sorted, files);
                     sorted.sort((x, y) -> {
@@ -1171,7 +1174,7 @@ public final class PhoneHost {
             return false;
         }
 
-        // ------------------------------------------------ fayl göndərmə (telefon → client)
+        // ------------------------------------------------ file download (phone → client)
         void download(Map<String, Object> req) {
             Object rid = req.get("req");
             Object key = norm(rid);
@@ -1188,7 +1191,7 @@ public final class PhoneHost {
                 ch.sendJson('T', Json.obj("req", rid, "total", total, "count", items.size()));
                 for (Object[] it : items) {
                     if (!alive || cancelled.contains(key)) {
-                        err = "ləğv edildi";
+                        err = CANCELLED_ERR;
                         break;
                     }
                     File f = (File) it[0];
@@ -1201,7 +1204,7 @@ public final class PhoneHost {
                         while (true) {
                             if (cancelled.contains(key)) {
                                 ok = false;
-                                ferr = "ləğv edildi";
+                                ferr = CANCELLED_ERR;
                                 break;
                             }
                             int n = in.read(buf);
@@ -1233,7 +1236,7 @@ public final class PhoneHost {
         }
 
         void walk(File f, List<Object[]> out) throws IOException {
-            if (!isUnderRoot(f)) throw new IOException("icazə yoxdur: " + f.getPath());
+            if (!isUnderRoot(f)) throw new IOException(L.t("icazə yoxdur: ", "no permission: ") + f.getPath());
             if (f.isFile()) {
                 out.add(new Object[]{f, f.getName()});
             } else if (f.isDirectory()) {
@@ -1259,8 +1262,8 @@ public final class PhoneHost {
         return o instanceof Number ? (Object) ((Number) o).longValue() : o;
     }
 
-    // ------------------------------------------------------------ dəyişən hissələr
-    /** Əvvəlki kadrla müqayisə: dəyişən 64×64 kafelləri sətir boyu birləşdirir. */
+    // ------------------------------------------------------------ changed regions
+    /** Compares with the previous frame: merges changed 64×64 tiles along each row. */
     static List<int[]> diff(int[] a, int[] b, int w, int h) {
         int tx = (w + TILE - 1) / TILE, ty = (h + TILE - 1) / TILE;
         List<int[]> out = new ArrayList<>();
@@ -1292,7 +1295,7 @@ public final class PhoneHost {
                 }
             }
         }
-        // eyni en/x olan ardıcıl sətirləri şaquli birləşdir
+        // merge consecutive rows with the same width/x vertically
         List<int[]> merged = new ArrayList<>();
         for (int[] r : out) {
             int[] last = null;
@@ -1314,23 +1317,23 @@ public final class PhoneHost {
 
     // ------------------------------------------------------------ yollar
     static File safeJoin(File base, String rel) throws IOException {
-        if (rel == null || rel.isEmpty() || rel.length() > 1024) throw new IOException("səhv ad");
+        if (rel == null || rel.isEmpty() || rel.length() > 1024) throw new IOException(L.t("səhv ad", "invalid name"));
         File cur = base;
         int n = 0;
         for (String raw : rel.replace('\\', '/').split("/")) {
             if (raw.isEmpty() || raw.equals(".")) continue;
-            if (raw.equals("..")) throw new IOException("'..' qadağandır");
+            if (raw.equals("..")) throw new IOException(L.t("'..' qadağandır", "'..' is not allowed"));
             String name = raw.replaceAll("[<>:\"|?*\\x00-\\x1f]", "_").replaceAll("[ .]+$", "");
-            if (name.isEmpty()) throw new IOException("səhv ad");
+            if (name.isEmpty()) throw new IOException(L.t("səhv ad", "invalid name"));
             if (name.length() > 200) name = name.substring(0, 200);
             cur = new File(cur, name);
             n++;
         }
-        if (n == 0) throw new IOException("səhv ad");
+        if (n == 0) throw new IOException(L.t("səhv ad", "invalid name"));
         String b = base.getCanonicalPath(), t = cur.getCanonicalPath();
-        if (!t.startsWith(b + File.separator)) throw new IOException("qovluqdan kənara çıxmaq qadağandır");
+        if (!t.startsWith(b + File.separator)) throw new IOException(L.t("qovluqdan kənara çıxmaq qadağandır", "leaving the folder is not allowed"));
         File parent = cur.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException("qovluq yaradıla bilmədi");
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) throw new IOException(L.t("qovluq yaradıla bilmədi", "couldn't create folder"));
         return unique(cur);
     }
 

@@ -3,15 +3,15 @@ package az.samir.remote;
 import android.content.Context;
 
 /**
- * Dil köməkçisi (Azərbaycan / English). Mərkəzi açar cədvəli yox — hər mətn
- * yerində L.t("az mətni", "en text") kimi yazılır. Cari dil prefs-dən oxunur.
+ * Language helper (Azerbaijani / English). No central key table — every text
+ * is written in place as L.t("az text", "en text"). The current language is read from prefs.
  */
 public final class L {
     private static boolean en = false;
 
     private L() {}
 
-    /** Hər Activity-nin onCreate-ində çağırılır ki, cari dil yüklənsin. */
+    /** Called in every Activity's onCreate so the current language is loaded. */
     static void load(Context c) {
         en = "en".equals(HostPrefs.lang(c));
     }
@@ -23,7 +23,7 @@ public final class L {
         HostPrefs.setLang(c, e ? "en" : "az");
     }
 
-    /** Cari dilə görə mətn qaytarır. */
+    /** Returns the text for the current language. */
     static String t(String az, String enStr) {
         return en ? enStr : az;
     }

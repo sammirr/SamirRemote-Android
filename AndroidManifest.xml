@@ -26,8 +26,8 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
-    <!-- targetSdk 30+ paket görünürlüyü: Tailscale qurulub-qurulmadığını yoxlaya bilmək və
-         Play Store-u aça bilmək üçün bu paketləri görünən et -->
+    <!-- targetSdk 30+ package visibility: make these packages visible so we can check whether
+         Tailscale is installed and open the Play Store -->
     <queries>
         <package android:name="com.tailscale.ipn" />
         <package android:name="com.android.vending" />
@@ -79,7 +79,7 @@
             android:name=".ShareActivity"
             android:excludeFromRecents="true"
             android:exported="true"
-            android:label="Kompüterə göndər"
+            android:label="Kompüterə göndər (Send to PC)"
             android:theme="@android:style/Theme.NoDisplay">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

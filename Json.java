@@ -6,7 +6,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Kiçik JSON köməkçisi (Android-dən asılı deyil ki, kompüterdə də test edilə bilsin). */
+/** Small JSON helper (no Android dependency so it can be tested on a computer too). */
 public final class Json {
     private Json() {}
 
@@ -131,13 +131,13 @@ public final class Json {
                 ws();
                 String k = string();
                 ws();
-                if (s.charAt(i) != ':') throw new IllegalArgumentException("':' gözlənirdi");
+                if (s.charAt(i) != ':') throw new IllegalArgumentException("expected ':'");
                 i++;
                 m.put(k, value());
                 ws();
                 char c = s.charAt(i++);
                 if (c == '}') return m;
-                if (c != ',') throw new IllegalArgumentException("',' gözlənirdi");
+                if (c != ',') throw new IllegalArgumentException("expected ','");
             }
         }
 
@@ -151,12 +151,12 @@ public final class Json {
                 ws();
                 char c = s.charAt(i++);
                 if (c == ']') return l;
-                if (c != ',') throw new IllegalArgumentException("',' gözlənirdi");
+                if (c != ',') throw new IllegalArgumentException("expected ','");
             }
         }
 
         String string() {
-            if (s.charAt(i) != '"') throw new IllegalArgumentException("'\"' gözlənirdi");
+            if (s.charAt(i) != '"') throw new IllegalArgumentException("expected '\"'");
             i++;
             StringBuilder sb = new StringBuilder();
             while (true) {
@@ -192,12 +192,12 @@ public final class Json {
                 i++;
             }
             String t = s.substring(st, i);
-            if (t.isEmpty()) throw new IllegalArgumentException("səhv JSON");
+            if (t.isEmpty()) throw new IllegalArgumentException("invalid JSON");
             return dbl ? (Object) Double.parseDouble(t) : (Object) Long.parseLong(t);
         }
     }
 
-    // ------------------------------------------------------------ tip köməkçiləri
+    // ------------------------------------------------------------ type helpers
     public static long num(Object o, long def) {
         return o instanceof Number ? ((Number) o).longValue() : def;
     }

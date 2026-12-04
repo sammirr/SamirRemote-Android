@@ -23,33 +23,33 @@ import java.util.Set;
 import java.util.function.Consumer;
 
 /**
- * Uzaqdan gələn siçan/klaviaturanı telefona çevirir:
- *   sol düymə = barmaq (sıxıb saxla = uzun basma, dart = canlı sürüşdürmə),
- *   sağ klik = Geri, orta klik = Ana ekran, təkər = yuxarı/aşağı sürüşdürmə,
- *   klaviatura = seçilmiş yazı sahəsinə mətn, Ctrl+C/X = seçilən mətn kompüterə gedir.
+ * Turns remote mouse/keyboard input into phone actions:
+ *   left button = finger (press and hold = long press, drag = live swipe),
+ *   right click = Back, middle click = Home, wheel = scroll up/down,
+ *   keyboard = text into the focused field, Ctrl+C/X = the selected text goes to the computer.
  */
 final class PhoneInput implements PhoneHost.Input {
     private final Context ctx;
     private final Handler h;
     private final Handler main = new Handler(Looper.getMainLooper());
-    private volatile Consumer<String> clipboardSink;    // telefon → kompüter
+    private volatile Consumer<String> clipboardSink;    // phone → computer
     private volatile String lastClipFromRemote;
 
-    // sol düymə (canlı barmaq — Android 8+)
+    // left button (live finger — Android 8+)
     private boolean leftDown, moved, liveStarted;
-    // ekranın yuxarı/aşağı kənarından sürüşdürmə (bildiriş paneli, ana ekran) — sistem jestləri
-    private int edge;                       // 0 = yox, 1 = yuxarı kənar, 2 = aşağı kənar
-    private long shadeOpenedAt;             // bildiriş paneli bu vaxt açılıb (ikinci sürüşdürmə = sürətli ayarlar)
+    // swipe from the top/bottom edge of the screen (notification shade, home) — system gestures
+    private int edge;                       // 0 = none, 1 = top edge, 2 = bottom edge
+    private long shadeOpenedAt;             // the notification shade was opened at this time (second swipe = quick settings)
     private long downTime;
     private float startX, startY, lastX, lastY;
     private float hoverX = -1, hoverY = -1;
     private Object stroke;                               // GestureDescription.StrokeDescription
     private long lastSeg;
-    private Path oldPath;                                // Android 7 üçün (buraxanda oynadılır)
+    private Path oldPath;                                // for Android 7 (played back on release)
 
-    // Qısa toxunuşu tək, tam jestlə göndərmək üçün — canlı barmaq yalnız həqiqi
-    // sürüşmə/uzun basma olanda başlayır (yoxsa down+up yarışıb toxunuş itir).
-    private static final long LIVE_DELAY_MS = 150;   // bundan qısa toxunuş = tək təmiz jest (yarışsız)
+    // To send a short tap as a single complete gesture — the live finger only starts on a real
+    // swipe/long press (otherwise down+up race and the tap gets lost).
+    private static final long LIVE_DELAY_MS = 150;   // a tap shorter than this = one clean gesture (no race)
     private final Runnable beginLive = () -> {
         if (!leftDown || liveStarted) return;
         liveStarted = true;
@@ -59,7 +59,7 @@ final class PhoneInput implements PhoneHost.Input {
         segment(p, true, true);
     };
 
-    // təkər
+    // wheel
     private int scrollAcc;
     private final Runnable flushScroll = this::doScroll;
 
@@ -95,8 +95,8 @@ final class PhoneInput implements PhoneHost.Input {
         return Build.VERSION.SDK_INT >= 26;
     }
 
-    // ------------------------------------------------------------ ekranı yandır (uzaqdan idarə üçün)
-    private PowerManager.WakeLock keepOn;      // idarə boyu ekranı açıq saxlayan kilid
+    // ------------------------------------------------------------ wake the screen (for remote control)
+    private PowerManager.WakeLock keepOn;      // lock that keeps the screen on during control
 
     private PowerManager pwr() {
         return (PowerManager) ctx.getSystemService(Context.POWER_SERVICE);
@@ -107,7 +107,7 @@ final class PhoneInput implements PhoneHost.Input {
         return pm == null || pm.isInteractive();
     }
 
-    /** Ekran sönülüdürsə yandırır (bir anlıq wake lock ilə). */
+    /** Turns the screen on if it's off (with a momentary wake lock). */
     @SuppressWarnings("deprecation")
     private void wakeOneShot() {
         try {
@@ -116,12 +116,12 @@ final class PhoneInput implements PhoneHost.Input {
             PowerManager.WakeLock w = pm.newWakeLock(
                     PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP
                             | PowerManager.ON_AFTER_RELEASE, "SamirBeam:wake");
-            w.acquire(4000);                 // ekranı yandırır, 4 san sonra özü buraxılır
+            w.acquire(4000);                 // turns the screen on, released by itself after 4 s
         } catch (Exception ignored) {
         }
     }
 
-    /** İdarə boyu ekranı açıq saxla (sönməsin). */
+    /** Keep the screen on during control (don't let it turn off). */
     @SuppressWarnings("deprecation")
     private void acquireKeepOn() {
         try {
@@ -133,7 +133,7 @@ final class PhoneInput implements PhoneHost.Input {
                         "SamirBeam:keep");
                 keepOn.setReferenceCounted(false);
             }
-            if (!keepOn.isHeld()) keepOn.acquire(60 * 60 * 1000L);   // ən çox 1 saat
+            if (!keepOn.isHeld()) keepOn.acquire(60 * 60 * 1000L);   // at most 1 hour
         } catch (Exception ignored) {
         }
     }
@@ -145,14 +145,14 @@ final class PhoneInput implements PhoneHost.Input {
         }
     }
 
-    // ------------------------------------------------------------ 5.4: qoşulanda ekran sönməsin
-    // PC qoşulan kimi ekran açıq saxlanılır, bağlantı kəsilən kimi telefon öz normal sönmə vaxtına qayıdır.
-    // Ayarlara heç nə yazılmır: kilid 10 dəqiqəlikdir və hər 4 dəqiqədə yenilənir — proqram ilişsə/ölsə
-    // ekran ən çox 10 dəqiqə sonra özü normala qayıdır (Android ölən prosesin kilidini dərhal buraxır).
+    // ------------------------------------------------------------ 5.4: keep the screen on while connected
+    // As soon as the PC connects the screen is kept on; once the connection ends the phone returns to its normal timeout.
+    // Nothing is written to settings: the lock lasts 10 minutes and is renewed every 4 minutes — if the app hangs/dies
+    // the screen returns to normal within 10 minutes at most (Android releases a dead process's lock immediately).
     private static final long KEEP_MS = 10 * 60 * 1000L, RENEW_MS = 4 * 60 * 1000L;
-    private volatile boolean sessionKeep;        // PC qoşuludur
-    private volatile boolean keepPaused;         // PC-dən "Kilidlə" basılıb — ekrana toxunana qədər saxlama
-    private android.view.View keepView;          // vivo/OEM ehtiyatı: görünməz 1px pəncərə (FLAG_KEEP_SCREEN_ON)
+    private volatile boolean sessionKeep;        // PC is connected
+    private volatile boolean keepPaused;         // "Lock" pressed from the PC — don't keep the screen on until it is touched
+    private android.view.View keepView;          // vivo/OEM fallback: invisible 1px window (FLAG_KEEP_SCREEN_ON)
 
     private final Runnable keepRenew = new Runnable() {
         @Override
@@ -163,7 +163,7 @@ final class PhoneInput implements PhoneHost.Input {
         }
     };
 
-    /** HostService çağırır: on=true — qoşulma başladı, on=false — bitdi. */
+    /** Called by HostService: on=true — connection started, on=false — ended. */
     void sessionAwake(boolean on) {
         main.post(() -> {
             sessionKeep = on;
@@ -175,12 +175,12 @@ final class PhoneInput implements PhoneHost.Input {
                 main.postDelayed(keepRenew, RENEW_MS);
             } else {
                 removeKeepView();
-                releaseKeepOn();                         // ON_AFTER_RELEASE: normal sönmə vaxtı buradan sayılır
+                releaseKeepOn();                         // ON_AFTER_RELEASE: the normal timeout is counted from here
             }
         });
     }
 
-    /** "Kilidlə" əmri: saxlamağı dayandır (yoxsa ekran sönməz). */
+    /** "Lock" command: stop keeping the screen on (otherwise it won't turn off). */
     private void pauseKeep() {
         main.post(() -> {
             if (!sessionKeep) return;
@@ -191,7 +191,7 @@ final class PhoneInput implements PhoneHost.Input {
         });
     }
 
-    /** Ekrana toxunuş və ya "Ekranı yandır": saxlamağı yenidən başlat. */
+    /** Touch on the screen or "Wake screen": start keeping it on again. */
     private void resumeKeep() {
         main.post(() -> {
             if (!sessionKeep || !keepPaused) return;
@@ -215,7 +215,7 @@ final class PhoneInput implements PhoneHost.Input {
                 keepOn.setReferenceCounted(false);
             }
             if (wakeUp && !pm.isInteractive()) wakeOneShot();
-            keepOn.acquire(KEEP_MS);                     // təkrar çağırış müddəti yeniləyir
+            keepOn.acquire(KEEP_MS);                     // calling again renews the timeout
         } catch (Exception ignored) {
         }
     }
@@ -255,7 +255,7 @@ final class PhoneInput implements PhoneHost.Input {
         }
     }
 
-    // ------------------------------------------------------------ siçan
+    // ------------------------------------------------------------ mouse
     @Override
     public void pointer(String type, String button, double nx, double ny) {
         h.post(() -> {
@@ -268,8 +268,8 @@ final class PhoneInput implements PhoneHost.Input {
             switch (type) {
                 case "down":
                     if (!left) break;
-                    if (!screenOn()) wakeOneShot();             // sönülü ekrana toxunanda yansın
-                    if (keepPaused) resumeKeep();               // 5.4: toxunuş — ekranı yenə açıq saxla
+                    if (!screenOn()) wakeOneShot();             // wake the screen when an off screen is touched
+                    if (keepPaused) resumeKeep();               // 5.4: touch — keep the screen on again
                     leftDown = true;
                     moved = false;
                     liveStarted = false;
@@ -277,16 +277,16 @@ final class PhoneInput implements PhoneHost.Input {
                     downTime = SystemClock.uptimeMillis();
                     startX = lastX = x;
                     startY = lastY = y;
-                    // 6.4: yuxarı zona genişləndi (4% → 8%): status panelini "canlı barmaqla" çəkəndə bəzi telefonlarda
-                    // (vivo/Xiaomi) barmaq buraxılan an panel geri bağlanırdı — indi sistem əmri ilə açılır və açıq qalır
+                    // 6.4: top zone widened (4% → 8%): when pulling the status panel with a "live finger", on some phones
+                    // (vivo/Xiaomi) the panel closed again on release — now it is opened with a system command and stays open
                     edge = y <= Math.max(s.y * 0.08f, 64) ? 1 : (y >= s.y - Math.max(s.y * 0.03f, 40) ? 2 : 0);
                     if (edge != 0) {
-                        // Sistem kənar jestləri əlçatımlılıq toxunuşu ilə etibarlı açılmır (xüsusən Samsung) —
-                        // barmağı buraxanda istiqamətə görə sistem əmri veririk.
+                        // System edge gestures don't open reliably with accessibility touches (especially Samsung) —
+                        // on release we issue a system command based on the direction.
                         h.removeCallbacks(beginLive);
                     } else if (live()) {
                         h.removeCallbacks(beginLive);
-                        h.postDelayed(beginLive, LIVE_DELAY_MS);   // qısa toxunuşsa heç başlamayacaq
+                        h.postDelayed(beginLive, LIVE_DELAY_MS);   // if it's a short tap it never starts
                     } else {
                         oldPath = new Path();
                         oldPath.moveTo(x, y);
@@ -298,8 +298,8 @@ final class PhoneInput implements PhoneHost.Input {
                     if (edge != 0) { lastX = x; lastY = y; break; }
                     if (live()) {
                         if (!liveStarted) {
-                            if (!moved) { lastX = x; lastY = y; break; }   // hələ həqiqi hərəkət yoxdur
-                            // həqiqi sürüşmə başladı — canlı barmağı dərhal başlat
+                            if (!moved) { lastX = x; lastY = y; break; }   // no real movement yet
+                            // a real swipe started — start the live finger right away
                             h.removeCallbacks(beginLive);
                             liveStarted = true;
                             stroke = null;
@@ -312,7 +312,7 @@ final class PhoneInput implements PhoneHost.Input {
                         }
                         if (Math.hypot(x - lastX, y - lastY) < 2) break;
                         long now = SystemClock.uptimeMillis();
-                        if (now - lastSeg < 12) break;           // çox tez-tez göndərmə
+                        if (now - lastSeg < 12) break;           // don't send too often
                         Path p = new Path();
                         p.moveTo(lastX, lastY);
                         p.lineTo(x, y);
@@ -346,15 +346,15 @@ final class PhoneInput implements PhoneHost.Input {
                         h.removeCallbacks(beginLive);
                         long held = SystemClock.uptimeMillis() - downTime;
                         if (liveStarted) {
-                            // uzun basma və ya sürüşmə — canlı jesti tamamla
+                            // long press or swipe — finish the live gesture
                             Path p = new Path();
                             p.moveTo(lastX, lastY);
                             if (Math.hypot(x - lastX, y - lastY) >= 1) p.lineTo(x, y);
-                            else p.lineTo(lastX, Math.min(s.y - 1, lastY + 1));   // 6.4: boş yol olmasın — barmaq mütləq qalxsın
+                            else p.lineTo(lastX, Math.min(s.y - 1, lastY + 1));   // 6.4: no empty path — the finger must lift
                             segment(p, false, false);
                             stroke = null;
                         } else {
-                            // sürətli toxunuş — tam, etibarlı TƏK jest (yarış yoxdur)
+                            // quick tap — one complete, reliable gesture (no race)
                             long dur = held >= 400 ? Math.min(held, 3000) : Math.max(80, held);
                             tapAt(startX, startY, dur);
                         }
@@ -378,7 +378,7 @@ final class PhoneInput implements PhoneHost.Input {
         });
     }
 
-    /** Android 8+: barmağı ekranda saxlayıb hissə-hissə hərəkət etdirir. */
+    /** Android 8+: keeps the finger on the screen and moves it piece by piece. */
     private void segment(Path p, boolean first, boolean willContinue) {
         RemoteInputService s = svc();
         if (s == null) return;
@@ -415,7 +415,7 @@ final class PhoneInput implements PhoneHost.Input {
         float cx = hoverX >= 0 ? hoverX : s.x / 2f;
         float cy = hoverY >= 0 ? hoverY : s.y / 2f;
         float dist = Math.min(s.y * 0.6f, Math.abs(n) * s.y / 7f);
-        // təkər yuxarı (dy > 0) → məzmun aşağı gəlməlidir → barmaq aşağı hərəkət edir
+        // wheel up (dy > 0) → content should come down → finger moves down
         float y0 = clamp(n > 0 ? cy - dist / 2 : cy + dist / 2, 5, s.y - 5);
         float y1 = clamp(n > 0 ? cy + dist / 2 : cy - dist / 2, 5, s.y - 5);
         Path p = new Path();
@@ -428,13 +428,13 @@ final class PhoneInput implements PhoneHost.Input {
         return Math.max(a, Math.min(b, v));
     }
 
-    /** Kənardan sürüşdürmə: yuxarıdan aşağı = bildirişlər (uzun/ikinci dəfə = sürətli ayarlar),
-     *  aşağıdan yuxarı = ana ekran (yuxarıda saxlasan = son tətbiqlər). true = jest kimi icra olundu. */
+    /** Edge swipe: top to bottom = notifications (long/second time = quick settings),
+     *  bottom to top = home (hold at the top = recent apps). true = executed as a gesture. */
     private boolean edgeSwipe(int e, float x, float y, Point s) {
         float need = s.y * 0.06f;
         long now = SystemClock.uptimeMillis();
         if (e == 1 && y - startY > need) {
-            // 6.4: sağ yarıdan çəkmək = idarə mərkəzi / sürətli ayarlar (Wi-Fi burada), sol yarı = bildirişlər
+            // 6.4: pulling from the right half = control center / quick settings (Wi-Fi here), left half = notifications
             boolean quick = startX > s.x * 0.5f || (y - startY) > s.y * 0.45f || now - shadeOpenedAt < 20_000;
             global(quick ? AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
                          : AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
@@ -450,8 +450,8 @@ final class PhoneInput implements PhoneHost.Input {
         return false;
     }
 
-    // ------------------------------------------------------------ qorunan sistem pəncərələri
-    /** Bu paketlərdə düymələr "həssas"dır (quraşdırma, icazə, Play Protect) — toxunuş əvəzinə birbaşa basılır. */
+    // ------------------------------------------------------------ protected system windows
+    /** In these packages buttons are "sensitive" (installer, permissions, Play Protect) — clicked directly instead of touched. */
     private static final String[] SECURE_PKGS = {
             "packageinstaller", "permissioncontroller", "com.android.settings", "com.samsung.android.settings",
             "com.android.vending", "com.google.android.gms", "com.samsung.android.sm",
@@ -464,7 +464,7 @@ final class PhoneInput implements PhoneHost.Input {
         return false;
     }
 
-    /** Qısa toxunuş: qorunan pəncərədə düyməni birbaşa bas (ACTION_CLICK), alınmasa adi toxunuş. */
+    /** Short tap: in a protected window click the button directly (ACTION_CLICK), otherwise a normal touch. */
     private void tapAt(float x, float y, long dur) {
         if (dur < 400 && nodeClick(x, y)) return;
         Path p = new Path();
@@ -479,7 +479,7 @@ final class PhoneInput implements PhoneHost.Input {
             java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = s.getWindows();
             android.view.accessibility.AccessibilityWindowInfo top = null;
             android.graphics.Rect r = new android.graphics.Rect();
-            for (android.view.accessibility.AccessibilityWindowInfo w : ws) {   // yuxarıdan aşağı sıralanıb
+            for (android.view.accessibility.AccessibilityWindowInfo w : ws) {   // sorted top to bottom
                 w.getBoundsInScreen(r);
                 if (!r.contains((int) x, (int) y)) continue;
                 if (top == null || w.getLayer() > top.getLayer()) top = w;
@@ -489,7 +489,7 @@ final class PhoneInput implements PhoneHost.Input {
             if (root == null || !securePkg(root.getPackageName())) return false;
             AccessibilityNodeInfo hit = deepest(root, (int) x, (int) y, r);
             AccessibilityNodeInfo n = hit;
-            while (n != null && !n.isClickable()) n = n.getParent();     // ən yaxın basıla bilən valideyn
+            while (n != null && !n.isClickable()) n = n.getParent();     // nearest clickable parent
             if (n == null || !n.isEnabled()) return false;
             return n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         } catch (Exception e) {
@@ -497,12 +497,12 @@ final class PhoneInput implements PhoneHost.Input {
         }
     }
 
-    /** Nöqtəni ehtiva edən ən dərin görünən node. */
+    /** Deepest visible node containing the point. */
     private static AccessibilityNodeInfo deepest(AccessibilityNodeInfo n, int x, int y, android.graphics.Rect r) {
         AccessibilityNodeInfo best = n;
         for (int depth = 0; depth < 64; depth++) {
             AccessibilityNodeInfo next = null;
-            for (int i = best.getChildCount() - 1; i >= 0; i--) {         // üstdəki uşaq sonda olur
+            for (int i = best.getChildCount() - 1; i >= 0; i--) {         // the topmost child comes last
                 AccessibilityNodeInfo c = best.getChild(i);
                 if (c == null || !c.isVisibleToUser()) continue;
                 c.getBoundsInScreen(r);
@@ -531,7 +531,7 @@ final class PhoneInput implements PhoneHost.Input {
         if (s != null) s.performGlobalAction(action);
     }
 
-    // ------------------------------------------------------------ telefon düymələri
+    // ------------------------------------------------------------ phone buttons
     @Override
     public void phoneAction(String a) {
         h.post(() -> {
@@ -543,14 +543,14 @@ final class PhoneInput implements PhoneHost.Input {
                 case "notifications": global(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS); break;
                 case "quick_settings": global(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS); break;
                 case "power": global(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG); break;
-                case "wake":                                    // ekranı yandır və açıq saxla
+                case "wake":                                    // wake the screen and keep it on
                     wakeOneShot();
                     if (sessionKeep) resumeKeep();
                     else acquireKeepOn();
                     break;
                 case "lock":
-                    pauseKeep();                                // 5.4: qoşulma vaxtı saxlamanı da dayandır
-                    releaseKeepOn();                            // açıq saxlamağı burax, sonra kilidlə
+                    pauseKeep();                                // 5.4: also stop keeping it on during the connection
+                    releaseKeepOn();                            // release keep-on, then lock
                     if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
                     break;
                 case "screenshot":
@@ -571,7 +571,7 @@ final class PhoneInput implements PhoneHost.Input {
         });
     }
 
-    // ------------------------------------------------------------ klaviatura
+    // ------------------------------------------------------------ keyboard
     @Override
     public void key(boolean down, String special, String ch) {
         h.post(() -> {
@@ -588,8 +588,8 @@ final class PhoneInput implements PhoneHost.Input {
                         case "c": copySelection(false); return;
                         case "x": copySelection(true); return;
                         case "v":
-                            // PC Ctrl+V-dən əvvəl öz buferini göndərir ('C'), o isə əsas thread-də yazılır.
-                            // Yapışdırmanı ondan SONRA et — yoxsa köhnə bufer yapışar.
+                            // Before Ctrl+V the PC sends its clipboard ('C'), which is written on the main thread.
+                            // Paste AFTER that — otherwise the old clipboard gets pasted.
                             main.post(() -> h.post(() -> {
                                 if (ime() && Ime.menu(android.R.id.paste)) return;
                                 nodeAction(AccessibilityNodeInfo.ACTION_PASTE);
@@ -651,12 +651,12 @@ final class PhoneInput implements PhoneHost.Input {
         return null;
     }
 
-    /** Android 13+: klaviatura kimi yazmaq mümkündürmü (yazı sahəsi aktivdir)? */
+    /** Android 13+: can we type like a keyboard (is a text field focused)? */
     private static boolean ime() {
         return Build.VERSION.SDK_INT >= 33 && Ime.available();
     }
 
-    /** Ox, Delete, Home/End və s. — Shift basılıbsa seçimlə. Yalnız Android 13+ (klaviatura rejimi). */
+    /** Arrows, Delete, Home/End, etc. — with selection if Shift is held. Android 13+ only (keyboard mode). */
     private boolean navKey(int code) {
         if (!ime()) return false;
         int meta = 0;
@@ -665,9 +665,9 @@ final class PhoneInput implements PhoneHost.Input {
         return Ime.key(code, meta);
     }
 
-    /** Sahədəki HƏQİQİ mətn — boş sahədə görünən ipucunu ("Mesaj göndərin") mətn saymır. */
+    /** The REAL text in the field — the hint shown in an empty field ("Send a message") doesn't count. */
     private static String currentText(AccessibilityNodeInfo n) {
-        try { n.refresh(); } catch (Exception ignored) {}               // köhnə nüsxə olmasın
+        try { n.refresh(); } catch (Exception ignored) {}               // no stale copy
         CharSequence t = n.getText();
         if (t == null || t.length() == 0) return "";
         String s = t.toString();
@@ -676,7 +676,7 @@ final class PhoneInput implements PhoneHost.Input {
             CharSequence hint = n.getHintText();
             if (hint != null && hint.length() > 0 && s.contentEquals(hint)) return "";
         }
-        CharSequence desc = n.getContentDescription();               // bəzi tətbiqlər ipucunu burada saxlayır
+        CharSequence desc = n.getContentDescription();               // some apps keep the hint here
         if (desc != null && s.contentEquals(desc) && n.getTextSelectionStart() <= 0) return "";
         return s;
     }
@@ -698,7 +698,7 @@ final class PhoneInput implements PhoneHost.Input {
     }
 
     private void insert(String s) {
-        if (ime() && Ime.commit(s)) return;                         // Android 13+: klaviatura kimi
+        if (ime() && Ime.commit(s)) return;                         // Android 13+: as a keyboard
         AccessibilityNodeInfo n = focused();
         if (n == null) return;
         String t = currentText(n);
@@ -707,7 +707,7 @@ final class PhoneInput implements PhoneHost.Input {
     }
 
     private void backspace() {
-        if (navKey(android.view.KeyEvent.KEYCODE_DEL)) return;      // Ctrl+Backspace = söz sil
+        if (navKey(android.view.KeyEvent.KEYCODE_DEL)) return;      // Ctrl+Backspace = delete word
         AccessibilityNodeInfo n = focused();
         if (n == null) return;
         String t = currentText(n);
@@ -739,11 +739,11 @@ final class PhoneInput implements PhoneHost.Input {
         n.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, sel);
     }
 
-    /** Ctrl+C / Ctrl+X: seçilən mətni həm telefonda kopyalayır, həm kompüterə göndərir. */
+    /** Ctrl+C / Ctrl+X: copies the selected text on the phone and also sends it to the computer. */
     private void copySelection(boolean cut) {
         AccessibilityNodeInfo n = focused();
         if (n == null) {
-            // yazı sahəsi deyil — seçilmiş adi mətn ola bilər
+            // not a text field — could be selected plain text
             RemoteInputService s = svc();
             if (s == null) return;
             try {
@@ -768,7 +768,7 @@ final class PhoneInput implements PhoneHost.Input {
         if (n != null) n.performAction(action);
     }
 
-    // ------------------------------------------------------------ digər
+    // ------------------------------------------------------------ misc
     @Override
     public void clipboard(String text) {
         lastClipFromRemote = text;
@@ -785,7 +785,7 @@ final class PhoneInput implements PhoneHost.Input {
     public void release() {
         h.post(() -> {
             h.removeCallbacks(beginLive);
-            if (leftDown && live() && liveStarted && stroke != null) {   // barmaq ekranda qalmasın
+            if (leftDown && live() && liveStarted && stroke != null) {   // don't leave a finger on the screen
                 Path p = new Path();
                 p.moveTo(lastX, lastY);
                 segment(p, false, false);
@@ -795,7 +795,7 @@ final class PhoneInput implements PhoneHost.Input {
             stroke = null;
             oldPath = null;
             mods.clear();
-            releaseKeepOn();                 // sessiya bitdi — ekranı açıq saxlamağı burax
+            releaseKeepOn();                 // session ended — stop keeping the screen on
         });
     }
 

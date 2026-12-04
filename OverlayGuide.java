@@ -17,9 +17,9 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Ayarların ÜSTÜNDƏ üzən göstərici: "SamirBeam-u tap və aç" deyə yol göstərir
- * (Auto Clicker-dəki kimi). "Başqa tətbiqlərin üstündə göstərmə" icazəsi lazımdır.
- * İcazə Əlçatımlılıqda açılan kimi özü yox olur.
+ * Pointer floating ABOVE Settings: shows the way, saying "find SamirBeam and turn it on"
+ * (like in Auto Clicker). Needs the "Display over other apps" permission.
+ * Disappears by itself as soon as the permission is enabled in Accessibility.
  */
 public class OverlayGuide extends Service {
     static final String ACTION_STOP = "stop";
@@ -59,6 +59,7 @@ public class OverlayGuide extends Service {
 
     private void show() {
         try {
+            L.load(this);
             wm = (WindowManager) getSystemService(WINDOW_SERVICE);
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -67,21 +68,22 @@ public class OverlayGuide extends Service {
             card.setPadding(p, p, p, p);
             card.setElevation(Ui.dp(this, 8));
 
-            line1 = Ui.text(this, "👇  Siyahıda “SamirBeam”-u tap", 15, Ui.TEXT, true);
+            line1 = Ui.text(this, L.t("👇  Siyahıda “SamirBeam”-u tap", "👇  Find “SamirBeam” in the list"), 15, Ui.TEXT, true);
             card.addView(line1);
-            line2 = Ui.text(this, "sonra açarı aç. Blok çıxsa — OK, sonra App info → ⋮ → Allow restricted settings.",
+            line2 = Ui.text(this, L.t("sonra açarı aç. Blok çıxsa — OK, sonra App info → ⋮ → Allow restricted settings.",
+                    "then turn the switch on. If it's blocked — OK, then App info → ⋮ → Allow restricted settings."),
                     12, Ui.MUTED, false);
             line2.setPadding(0, Ui.dp(this, 4), 0, 0);
             card.addView(line2);
 
             LinearLayout row = new LinearLayout(this);
             row.setPadding(0, Ui.dp(this, 8), 0, 0);
-            TextView back = Ui.text(this, " Proqrama qayıt ", 13, Ui.TEXT, true);
+            TextView back = Ui.text(this, L.t(" Proqrama qayıt ", " Back to the app "), 13, Ui.TEXT, true);
             back.setBackground(Ui.round(this, Ui.CARD_HOVER, 6));
             back.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
             back.setOnClickListener(v -> backToApp());
             row.addView(back);
-            TextView close = Ui.text(this, "   ✕ Bağla", 13, Ui.MUTED, true);
+            TextView close = Ui.text(this, L.t("   ✕ Bağla", "   ✕ Close"), 13, Ui.MUTED, true);
             close.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 8), Ui.dp(this, 7));
             close.setOnClickListener(v -> stopSelf());
             row.addView(close);
@@ -108,7 +110,7 @@ public class OverlayGuide extends Service {
         }
     }
 
-    /** Barmaqla sürüşdürüb yerini dəyişmək. */
+    /** Drag with a finger to move it. */
     private void dragging(View v, WindowManager.LayoutParams lp) {
         v.setOnTouchListener(new View.OnTouchListener() {
             int ox, oy;
@@ -144,14 +146,14 @@ public class OverlayGuide extends Service {
             ticks++;
             if (RemoteInputService.isEnabled(OverlayGuide.this)) {
                 if (line1 != null) {
-                    line1.setText("✓ İdarə icazəsi açıldı!");
+                    line1.setText(L.t("✓ İdarə icazəsi açıldı!", "✓ Control permission enabled!"));
                     line1.setTextColor(Ui.GREEN);
-                    line2.setText("İndi proqrama qayıt və paylaşımı başlat.");
+                    line2.setText(L.t("İndi proqrama qayıt və paylaşımı başlat.", "Now go back to the app and start sharing."));
                 }
                 ui.postDelayed(() -> stopSelf(), 2500);
                 return;
             }
-            if (ticks > 90) {          // ~110 saniyə sonra özü yığışsın
+            if (ticks > 90) {          // remove itself after ~110 seconds
                 stopSelf();
                 return;
             }

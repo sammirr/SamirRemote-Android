@@ -9,10 +9,10 @@ import android.graphics.Typeface;
 import android.os.SystemClock;
 import android.view.View;
 
-/** 5.8: açılış animasiyası — kompüterdəki fx.Splash ilə eyni riyaziyyat.
- *  Hərflər bir-bir yuxarıdan fırlanaraq düşür (bir az keçib qayıdır), işıq zolağı sözün üstündən keçir,
- *  altında ortadan kənarlara parıltılı şüa açılır, uclarından qığılcımlar səpələnir,
- *  arxada yumşaq yaşıl işıq "nəfəs alır", alt yazı makina kimi hərf-hərf yazılır. Səs yoxdur. */
+/** 5.8: opening animation — same math as fx.Splash on the computer.
+ *  Letters drop one by one from above while rotating (overshoot a bit and settle), a light band sweeps over the word,
+ *  below it a glowing beam opens from the middle to the edges, sparks scatter from its ends,
+ *  a soft green glow "breathes" behind, and the subtitle is typed letter by letter. No sound. */
 final class SplashView extends View {
     static final long TOTAL_MS = 3300;
     private static final String WORD = "SamirBeam";
@@ -92,12 +92,12 @@ final class SplashView extends View {
         float w = getWidth(), h = getHeight();
         if (w <= 0 || h <= 0) return;
         float t = anim ? (SystemClock.uptimeMillis() - start) / 1000f : TOTAL_MS / 1000f;
-        // söz ekrana sığmırsa kiçilt
+        // shrink the word if it doesn't fit
         float k = Math.min(1f, (w * 0.86f) / Math.max(1f, total));
         float cx = w / 2f, cy = 72 * dp;
         float tot = total * k;
 
-        // arxada yumşaq yaşıl işıq (nəfəs alır)
+        // soft green glow behind (breathing)
         float glow = t > 0 ? ease(t) * (0.85f + 0.15f * (float) Math.sin(Math.max(0f, t - 1f) * 4)) : 0f;
         if (glow > 0) {
             float r = tot * 0.78f;
@@ -110,11 +110,11 @@ final class SplashView extends View {
             c.restore();
         }
 
-        // işıq zolağının yeri
+        // position of the light band
         boolean sweepOn = t >= 0.95f && t <= 1.55f;
         float sweep = -0.15f * tot + (t - 0.95f) / 0.6f * 1.3f * tot;
 
-        // hərflər
+        // letters
         float x = cx - tot / 2f;
         Paint.FontMetrics fm = text.getFontMetrics();
         float baseOff = -(fm.ascent + fm.descent) / 2f;
@@ -137,7 +137,7 @@ final class SplashView extends View {
                 text.setAlpha((int) (255 * alpha));
                 c.save();
                 c.translate(lcx, cy + dy);
-                c.rotate(-angle);                           // Tk-dakı kimi: müsbət bucaq = saat əqrəbinin əksinə
+                c.rotate(-angle);                           // as in Tk: positive angle = counter-clockwise
                 c.scale(Math.max(0.05f, scale) * k, Math.max(0.05f, scale) * k);
                 c.drawText(WORD, i, i + 1, 0, baseOff, text);
                 c.restore();
@@ -145,7 +145,7 @@ final class SplashView extends View {
             x += wd;
         }
 
-        // altında parıltılı şüa — ortadan kənarlara açılır
+        // glowing beam below — opens from the middle outwards
         float uy = cy + 30 * dp;
         float under = t > 0.85f ? ease((t - 0.85f) / 0.5f) : 0f;
         if (under > 0) {
@@ -161,7 +161,7 @@ final class SplashView extends View {
             line.setColor(mix(Ui.ACCENT, 0xFFFFFFFF, 0.3f));
             line.setStrokeWidth(2 * dp);
             c.drawLine(cx - half, uy, cx + half, uy, line);
-            if (t >= 1.3f && t <= 1.9f) {                  // uclardan qığılcımlar
+            if (t >= 1.3f && t <= 1.9f) {                  // sparks from the ends
                 float sp = (t - 1.3f) / 0.6f;
                 float[][] sparks = {{-0.5f, 1f}, {0f, 1.25f}, {0.5f, 0.9f}, {-0.25f, 0.7f}, {0.3f, 1.1f}};
                 dot.setColor(mix(Ui.ACCENT, 0xFFFFFFFF, 0.4f));
@@ -177,7 +177,7 @@ final class SplashView extends View {
             }
         }
 
-        // alt yazı — makina kimi hərf-hərf
+        // subtitle — typed letter by letter
         int n = (int) (Math.max(0f, t - 1.15f) / 0.03f);
         if (n > 0) {
             String s = subtitle.substring(0, Math.min(n, subtitle.length()));
@@ -193,7 +193,7 @@ final class SplashView extends View {
         return ((int) (255 * clamp(a)) << 24) | (col & 0xFFFFFF);
     }
 
-    /** 5.8: telefon ⇄ kompüter idarəetmə səhnəsi (kompüterdəki fx.scene_state ilə eyni vaxtlar). */
+    /** 5.8: phone ⇄ computer control scene (same timings as fx.scene_state on the computer). */
     private void drawScene(Canvas c, float t, float cx, float sy, float uy) {
         float vis = ease((t - 1.0f) / 0.35f);
         if (vis <= 0) return;
@@ -216,26 +216,26 @@ final class SplashView extends View {
         boolean srcPhone = phase == 1;
         boolean hiPhone = phase == 2 && act >= 0, hiPc = phase == 1 && act >= 0;
         int acc = Ui.ACCENT;
-        // telefon
+        // phone
         float pw = s * 0.52f, ph = s * 0.92f;
         dev.setPathEffect(null);
         dev.setColor(withA(acc, (hiPhone || (srcPhone && u < 0.5f)) ? vis : 0.45f * vis));
         c.drawRoundRect(px - pw / 2, sy - ph / 2, px + pw / 2, sy + ph / 2, 4 * dp, 4 * dp, dev);
         c.drawLine(px - pw * 0.18f, sy + ph * 0.38f, px + pw * 0.18f, sy + ph * 0.38f, dev);
-        // kompüter
+        // computer
         float mw = s * 1.1f, mh = s * 0.7f, mt = sy - mh / 2 - s * 0.1f;
         dev.setColor(withA(acc, (hiPc || (!srcPhone && phase > 0 && u < 0.5f)) ? vis : 0.45f * vis));
         c.drawRoundRect(pcx - mw / 2, mt, pcx + mw / 2, mt + mh, 4 * dp, 4 * dp, dev);
         c.drawLine(pcx, mt + mh, pcx, mt + mh + s * 0.16f, dev);
         c.drawLine(pcx - mw * 0.22f, mt + mh + s * 0.18f, pcx + mw * 0.22f, mt + mh + s * 0.18f, dev);
-        // aralarında solğun yol
+        // faint path between them
         float a = px + pw / 2 + 10 * dp, b = pcx - mw / 2 - 10 * dp;
         dev.setColor(withA(acc, 0.18f * vis));
         dev.setPathEffect(dash);
         c.drawLine(a, sy, b, sy, dev);
         dev.setPathEffect(null);
         if (phase == 0) return;
-        // 1) mənbədə toxunuş / klik dalğası
+        // 1) touch / click ripple at the source
         float sx = srcPhone ? px : pcx, syy = srcPhone ? sy : mt + mh / 2;
         if (tap >= 0) {
             dev.setColor(withA(mix(acc, 0xFFFFFFFF, 0.4f), 1f - tap));
@@ -243,7 +243,7 @@ final class SplashView extends View {
             dot.setColor(withA(0xFFFFFFFF, 1f - tap));
             c.drawCircle(sx, syy, 3 * dp, dot);
         }
-        // 2) siqnal xətti — mənbədən hədəfə, ox ucu ilə
+        // 2) signal line — from source to target, with an arrowhead
         if (packet >= 0) {
             float x1 = srcPhone ? a : b, x2 = srcPhone ? b : a;
             float head = x1 + (x2 - x1) * packet;
@@ -270,9 +270,9 @@ final class SplashView extends View {
             c.drawLine(ax - d * 9 * dp, sy - 6 * dp, ax, sy, dev);
             c.drawLine(ax - d * 9 * dp, sy + 6 * dp, ax, sy, dev);
         }
-        // 3) hədəfdə hərəkət
+        // 3) action at the target
         if (act >= 0) {
-            if (srcPhone) {                              // kompüterdə kursor hərəkət edib klikləyir
+            if (srcPhone) {                              // on the computer the cursor moves and clicks
                 float k = ease(Math.min(1f, act / 0.6f));
                 float x = pcx - mw * 0.25f + mw * 0.4f * k, y = mt + mh * 0.3f + mh * 0.35f * k;
                 float al = 1f - Math.max(0f, (act - 0.85f) / 0.15f);
@@ -293,7 +293,7 @@ final class SplashView extends View {
                     dev.setColor(withA(acc, 1f - cq));
                     c.drawCircle(x, y, (3 + 12 * ease(cq)) * dp, dev);
                 }
-            } else {                                     // telefonda barmaq ekranı sürüşdürür
+            } else {                                     // on the phone a finger swipes the screen
                 float k = ease(Math.min(1f, act / 0.7f));
                 float y0 = sy + ph * 0.25f, y = y0 - ph * 0.45f * k;
                 float fadeTrail = Math.max(0f, (act - 0.6f) / 0.4f);
@@ -304,7 +304,7 @@ final class SplashView extends View {
                 c.drawCircle(px, y, 5 * dp, dot);
             }
         }
-        // 4) izah yazısı
+        // 4) caption
         float ca = clamp(cap) * vis;
         if (ca > 0) {
             capP.setColor(withA(acc, ca));

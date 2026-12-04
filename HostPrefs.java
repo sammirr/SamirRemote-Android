@@ -12,7 +12,7 @@ import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
 
-/** "Bu telefon" ayarları: qəbul qaydası, şifrə, səs; fayl qovluqları. */
+/** "This phone" settings: accept rule, password, sound; file folders. */
 final class HostPrefs {
     static final String MODE_ASK = "ask", MODE_PASSWORD = "password";
 
@@ -35,7 +35,7 @@ final class HostPrefs {
         return !p(c).getString("key", "").isEmpty();
     }
 
-    /** Yavaşdır (200 000 dövr) — arxa thread-də çağır. */
+    /** Slow (200 000 rounds) — call on a background thread. */
     static void setPassword(Context c, String pw) throws Exception {
         byte[] salt = new byte[16];
         new SecureRandom().nextBytes(salt);
@@ -52,7 +52,7 @@ final class HostPrefs {
         return p(c).getBoolean("audio", true);
     }
 
-    /** 6.7: bu telefon yuxarı paneli ekran paylaşımında göstərirmi? 0 = bilinmir, 1 = göstərir, 2 = gizlədir. */
+    /** 6.7: does this phone show the top panel in screen sharing? 0 = unknown, 1 = shows, 2 = hides. */
     static int panelMode(Context c) {
         return p(c).getInt("panel_mode", 0);
     }
@@ -69,7 +69,7 @@ final class HostPrefs {
         p(c).edit().putInt("panel_vis", n).apply();
     }
 
-    /** 6.4: səs kompüterə ötürüləndə telefonun öz dinamikini səssiz et (standart: bəli). */
+    /** 6.4: mute the phone's own speaker while audio is forwarded to the computer (default: yes). */
     static boolean muteLocal(Context c) {
         return p(c).getBoolean("mute_local", true);
     }
@@ -78,16 +78,16 @@ final class HostPrefs {
         p(c).edit().putBoolean("mute_local", on).apply();
     }
 
-    // ------------------------------------------------------------ video rejimi (5.3)
-    // "auto" (standart) — H.264-ü özü sınayır; bu telefonda alınmasa JPEG-ə keçir və bunu 3 gün yadda saxlayır.
-    // "h264" — həmişə H.264 sına.  "jpeg" — həmişə JPEG.
+    // ------------------------------------------------------------ video mode (5.3)
+    // "auto" (default) — tries H.264 itself; if it fails on this phone, switches to JPEG and remembers that for 3 days.
+    // "h264" — always try H.264.  "jpeg" — always JPEG.
     static final String VIDEO_AUTO = "auto", VIDEO_H264 = "h264", VIDEO_JPEG = "jpeg";
     private static final long BROKEN_TTL = 3L * 24 * 3600 * 1000;
 
     static String videoMode(Context c) {
         SharedPreferences s = p(c);
         String m = s.getString("video_mode", null);
-        if (m == null) m = s.getBoolean("h264", false) ? VIDEO_H264 : VIDEO_AUTO;   // 5.2 ayarından keçid
+        if (m == null) m = s.getBoolean("h264", false) ? VIDEO_H264 : VIDEO_AUTO;   // migration from the 5.2 setting
         return m;
     }
 
@@ -95,7 +95,7 @@ final class HostPrefs {
         p(c).edit().putString("video_mode", mode).remove("h264_broken_at").apply();
     }
 
-    /** Avto rejimdə: bu telefonda H.264 son 3 gündə alınmayıbmı? */
+    /** In auto mode: has H.264 failed on this phone in the last 3 days? */
     static boolean h264Broken(Context c) {
         long t = p(c).getLong("h264_broken_at", 0);
         return t > 0 && System.currentTimeMillis() - t < BROKEN_TTL;
@@ -105,7 +105,7 @@ final class HostPrefs {
         p(c).edit().putLong("h264_broken_at", System.currentTimeMillis()).apply();
     }
 
-    /** Bu sessiyada H.264 istifadə olunsunmu? */
+    /** Use H.264 in this session? */
     static boolean h264Enabled(Context c) {
         String m = videoMode(c);
         if (VIDEO_JPEG.equals(m)) return false;
@@ -118,7 +118,7 @@ final class HostPrefs {
     }
 
     static boolean tlsRequired(Context c) {
-        return p(c).getBoolean("tls_required", false);   // opt-in; yalnız şifrəli qoşulma qəbul et
+        return p(c).getBoolean("tls_required", false);   // opt-in; accept encrypted connections only
     }
 
     static void setTlsRequired(Context c, boolean on) {
@@ -126,7 +126,7 @@ final class HostPrefs {
     }
 
     static String lang(Context c) {
-        return p(c).getString("lang", "az");             // "az" və ya "en"
+        return p(c).getString("lang", "az");             // "az" or "en"
     }
 
     static void setLang(Context c, String lang) {
@@ -134,7 +134,7 @@ final class HostPrefs {
     }
 
     static boolean autoStart(Context c) {
-        return p(c).getBoolean("auto_start", false);     // telefon yananda avtomatik başlat (bildirişlə)
+        return p(c).getBoolean("auto_start", false);     // start automatically when the phone boots (with a notification)
     }
 
     static void setAutoStart(Context c, boolean on) {
@@ -157,25 +157,26 @@ final class HostPrefs {
             @Override
             public String deniedReason() {
                 return storageGranted(app) ? null
-                        : "Telefonda fayllara icazə verilməyib. Telefonda SamirBeam → \"Fayllara icazə ver\" bas.";
+                        : L.t("Telefonda fayllara icazə verilməyib. Telefonda SamirBeam → \"Fayllara icazə ver\" bas.",
+                        "File access isn't allowed on the phone. On the phone tap SamirBeam → \"Allow file access\".");
             }
 
             @Override
             public List<String[]> roots() {
                 File ext = Environment.getExternalStorageDirectory();
                 List<String[]> r = new ArrayList<>();
-                r.add(new String[]{"📥 SamirBeam (qəbul olunanlar)", inbox().getPath()});
-                r.add(new String[]{"📷 Kamera", new File(ext, "DCIM/Camera").getPath()});
-                r.add(new String[]{"🖼 Ekran şəkilləri", new File(ext, "DCIM/Screenshots").getPath()});
-                r.add(new String[]{"🖼 Ekran şəkilləri", new File(ext, "Pictures/Screenshots").getPath()});
-                r.add(new String[]{"⬇ Yükləmələr", new File(ext, "Download").getPath()});
-                r.add(new String[]{"🖼 Şəkillər", new File(ext, "Pictures").getPath()});
-                r.add(new String[]{"🎬 Videolar", new File(ext, "Movies").getPath()});
-                r.add(new String[]{"🎵 Musiqi", new File(ext, "Music").getPath()});
-                r.add(new String[]{"📄 Sənədlər", new File(ext, "Documents").getPath()});
+                r.add(new String[]{L.t("📥 SamirBeam (qəbul olunanlar)", "📥 SamirBeam (received)"), inbox().getPath()});
+                r.add(new String[]{L.t("📷 Kamera", "📷 Camera"), new File(ext, "DCIM/Camera").getPath()});
+                r.add(new String[]{L.t("🖼 Ekran şəkilləri", "🖼 Screenshots"), new File(ext, "DCIM/Screenshots").getPath()});
+                r.add(new String[]{L.t("🖼 Ekran şəkilləri", "🖼 Screenshots"), new File(ext, "Pictures/Screenshots").getPath()});
+                r.add(new String[]{L.t("⬇ Yükləmələr", "⬇ Downloads"), new File(ext, "Download").getPath()});
+                r.add(new String[]{L.t("🖼 Şəkillər", "🖼 Pictures"), new File(ext, "Pictures").getPath()});
+                r.add(new String[]{L.t("🎬 Videolar", "🎬 Videos"), new File(ext, "Movies").getPath()});
+                r.add(new String[]{L.t("🎵 Musiqi", "🎵 Music"), new File(ext, "Music").getPath()});
+                r.add(new String[]{L.t("📄 Sənədlər", "📄 Documents"), new File(ext, "Documents").getPath()});
                 r.add(new String[]{"💬 WhatsApp", new File(ext, "Android/media/com.whatsapp/WhatsApp/Media").getPath()});
                 r.add(new String[]{"✈ Telegram", new File(ext, "Download/Telegram").getPath()});
-                r.add(new String[]{"📱 Daxili yaddaş (hamısı)", ext.getPath()});
+                r.add(new String[]{L.t("📱 Daxili yaddaş (hamısı)", "📱 Internal storage (all)"), ext.getPath()});
                 return r;
             }
 

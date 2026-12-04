@@ -7,9 +7,9 @@ import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioTrack;
 
-/** 5.6: qoşulma səsləri — "Kosmik qapı". Kodun içində sintez olunur (fayl yoxdur), kompüterdəki
- *  fx.py ilə eyni alqoritm və eyni küy ardıcıllığı → telefonda və PC-də səs eynidir.
- *  Açılışda və "qoşulur" zamanı səs yoxdur. Telefon səssiz/titrəmə rejimindədirsə çalınmır. */
+/** 5.6: connection sounds — "Cosmic gate". Synthesized in code (no files), same algorithm and
+ *  same noise sequence as fx.py on the computer → the sound is identical on the phone and the PC.
+ *  No sound on opening and while "connecting". Not played if the phone is in silent/vibrate mode. */
 final class Fx {
     static final int OPEN = 0, TICK = 1, CONNECTED = 2, LOST = 3, INCOMING = 4, BYE = 5;
 
@@ -31,7 +31,7 @@ final class Fx {
                 .putInt("vol", Math.max(0, Math.min(100, vol))).apply();
     }
 
-    /** Səsi arxa thread-də çalır; heç vaxt xəta atmır. */
+    /** Plays the sound on a background thread; never throws. */
     static void play(Context ctx, int which) {
         if (ctx == null) return;
         final Context c = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
@@ -39,7 +39,7 @@ final class Fx {
             if (!soundsOn(c)) return;
             AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
             if (am != null && am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) return;
-            if (which == TICK) return;                    // "qoşulur" səssizdir (6.3: açılış səsi var)
+            if (which == TICK) return;                    // "connecting" is silent (6.3: there is an opening sound)
         } catch (Exception e) {
             return;
         }
@@ -72,8 +72,8 @@ final class Fx {
         }
     }
 
-    // ---------------------------------------------------------------- "Kosmik qapı" sintezi
-    // {növ, ...}: 0=osc(tip 0 sin/1 kvadrat, t0, f1, f2, a, d, v)  1=noise(t0, dur, v, 0 lp/1 hp, f1, f2)
+    // ---------------------------------------------------------------- "Cosmic gate" synthesis
+    // {kind, ...}: 0=osc(type 0 sine/1 square, t0, f1, f2, a, d, v)  1=noise(t0, dur, v, 0 lp/1 hp, f1, f2)
     //             2=fm(t0, f, d, v, ratio, idx)
     private static final double[][] DOOR_OPEN = {
             {0, 1, 0.00, 1200, 0, 0.001, 0.03, 0.15},
@@ -89,7 +89,7 @@ final class Fx {
             {1, 0.36, 0.20, 0.35, 0, 400, 100},
             {0, 1, 0.37, 500, 0, 0.001, 0.04, 0.10},
     };
-    // 6.3: açılış səsi — "Kosmik qapı ailəsi" (fx.py INTRO ilə eyni)
+    // 6.3: opening sound — "Cosmic gate family" (same as fx.py INTRO)
     private static final double[][] INTRO = {
             {1, 0.00, 0.90, 0.16, 1, 800, 4500},
             {0, 1, 0.85, 1100, 0, 0.001, 0.03, 0.08},
@@ -105,7 +105,7 @@ final class Fx {
         if (cache[idx] != null) return cache[idx];
         double[] mix = idx == 2 ? render(INTRO, SEND_INTRO)
                 : idx == 1 ? render(DOOR_CLOSE, SEND_CLOSE) : render(DOOR_OPEN, SEND_OPEN);
-        double target = idx == 2 ? 0.6 : 0.85;            // açılış daha sakit
+        double target = idx == 2 ? 0.6 : 0.85;            // the opening is quieter
         double peak = 0;
         for (double v : mix) peak = Math.max(peak, Math.abs(v));
         if (peak <= 0) peak = 1;
@@ -132,7 +132,7 @@ final class Fx {
 
     private static long rx;
 
-    private static double rnd() {                       // xorshift32 — fx.py ilə eyni ardıcıllıq
+    private static double rnd() {                       // xorshift32 — same sequence as fx.py
         long x = rx;
         x ^= (x << 13) & 0xFFFFFFFFL;
         x ^= x >>> 17;
@@ -201,7 +201,7 @@ final class Fx {
                 }
             }
         }
-        // Schroeder əks-sədası: 4 daraq + 2 allpass (fx.py ilə eyni)
+        // Schroeder reverb: 4 combs + 2 allpasses (same as fx.py)
         double[] wet = new double[n];
         int[] cd = {1557, 1617, 1491, 1422};
         double[] cf = {0.80, 0.79, 0.78, 0.77};
@@ -231,7 +231,7 @@ final class Fx {
         int len = n;
         double[] mix = new double[n];
         for (int i = 0; i < n; i++) mix[i] = dry[i] + wet[i] * send * 0.9;
-        while (len > 1 && Math.abs(mix[len - 1]) < 1e-4) len--;   // sondakı sükutu kəs
+        while (len > 1 && Math.abs(mix[len - 1]) < 1e-4) len--;   // trim trailing silence
         double[] cut = new double[len];
         System.arraycopy(mix, 0, cut, 0, len);
         return cut;

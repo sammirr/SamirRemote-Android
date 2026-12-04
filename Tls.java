@@ -10,10 +10,10 @@ import java.security.spec.PKCS8EncodedKeySpec;
 import java.util.Base64;
 import javax.net.ssl.*;
 
-/** TLS nəqliyyat — PhoneHost (server) və Viewer (client) üçün.
- *  Hər iki tərəfdə eyni self-signed EC sertifikat. Client barmaq izini pin edir. */
+/** TLS transport — for PhoneHost (server) and Viewer (client).
+ *  Same self-signed EC certificate on both sides. The client pins the fingerprint. */
 public final class Tls {
-    public static final int TLS_HELLO = 0x16;   // ClientHello ilk baytı
+    public static final int TLS_HELLO = 0x16;   // first byte of a ClientHello
     public static final String PIN_SHA256 = "c6aac8d75c2312c1ac138349ea4d949cba223b5f3c40b8d6e8f042c24ee52b7d";
 
     private static final String CERT_B64 = "MIIBoDCCAUegAwIBAgIUKkLmbm+Wvc0RoN2zkdeHEQ/m+AQwCgYIKoZIzj0EAwIwFjEUMBIGA1UEAwwLU2FtaXJSZW1vdGUwIBcNMjYxMjAxMDEwNzQzWhgPMjEyNjExMDcwMTA3NDNaMBYxFDASBgNVBAMMC1NhbWlyUmVtb3RlMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEbNhqAkmWrCY76gO3wvSXQMaMWYenIG3Euhxb5XFSw5I3TmcaGKQP+eCLUpRp6eLnmbbKOOKi/FCedslvpAwxSaNxMG8wHQYDVR0OBBYEFP+6ac1Gf//5J1xuK/AfKA8eU8IaMB8GA1UdIwQYMBaAFP+6ac1Gf//5J1xuK/AfKA8eU8IaMA8GA1UdEwEB/wQFMAMBAf8wHAYDVR0RBBUwE4ILU2FtaXJSZW1vdGWHBH8AAAEwCgYIKoZIzj0EAwIDRwAwRAIgGBxHx1YYwfrTpTWJiZDhgGqwmLI7suirP3AbvuLNgg4CIBgmb1fqmE1UbDkIwWt3epr0x0U6pPck5eRquEoiFhna";
@@ -39,7 +39,7 @@ public final class Tls {
         return sb.toString();
     }
 
-    /** Server SSLContext — KeyManager-də bizim açar+sertifikat. */
+    /** Server SSLContext — our key+certificate in the KeyManager. */
     public static SSLContext serverContext() throws Exception {
         load();
         char[] pw = "x".toCharArray();
@@ -53,16 +53,16 @@ public final class Tls {
         return ctx;
     }
 
-    /** Client SSLContext — barmaq izini pin edən TrustManager. */
+    /** Client SSLContext — TrustManager that pins the fingerprint. */
     public static SSLContext clientContext() throws Exception {
         load();
         TrustManager tm = new X509TrustManager() {
             public void checkClientTrusted(X509Certificate[] c, String a) {}
             public void checkServerTrusted(X509Certificate[] chain, String a) throws CertificateException {
                 try {
-                    if (chain == null || chain.length == 0) throw new CertificateException("boş zəncir");
+                    if (chain == null || chain.length == 0) throw new CertificateException("empty chain");
                     if (!PIN_SHA256.equals(fp(chain[0])))
-                        throw new CertificateException("TLS barmaq izi uyğun deyil (MITM?)");
+                        throw new CertificateException("TLS fingerprint mismatch (MITM?)");
                 } catch (CertificateException e) { throw e; }
                   catch (Exception e) { throw new CertificateException(e); }
             }
@@ -73,9 +73,9 @@ public final class Tls {
         return ctx;
     }
 
-    /** Qəbul edilmiş plain socket-i SSL server kimi bük. firstByte >= 0 olsa, o bayt
-     *  (artıq oxunmuş TLS ClientHello baytı) handshake-ə geri verilir. Android-də
-     *  createSocket(Socket,InputStream,boolean) yoxdur, ona görə PrefixSocket işlədilir. */
+    /** Wraps an accepted plain socket as an SSL server. If firstByte >= 0, that byte
+     *  (the already-read TLS ClientHello byte) is fed back into the handshake. Android
+     *  has no createSocket(Socket,InputStream,boolean), so PrefixSocket is used. */
     public static SSLSocket wrapServer(Socket plain, int firstByte) throws Exception {
         Socket src = (firstByte >= 0) ? new PrefixSocket(plain, firstByte) : plain;
         SSLSocketFactory f = serverContext().getSocketFactory();
@@ -87,7 +87,7 @@ public final class Tls {
         return ss;
     }
 
-    /** Socket sarğısı: getInputStream() əvvəlcə oxunmuş baytı qaytarır, qalan hər şey əsl socket-ə yönəldilir. */
+    /** Socket wrapper: getInputStream() first returns the already-read byte, everything else goes to the real socket. */
     private static final class PrefixSocket extends Socket {
         private final Socket d;
         private final InputStream in;
@@ -117,7 +117,7 @@ public final class Tls {
         @Override public void close() throws IOException { d.close(); }
     }
 
-    /** Plain socket-i SSL client kimi bük + pin yoxla (handshake-də atılır). */
+    /** Wraps a plain socket as an SSL client + checks the pin (thrown during the handshake). */
     public static SSLSocket wrapClient(Socket plain, String host, int port) throws Exception {
         SSLSocketFactory f = clientContext().getSocketFactory();
         SSLSocket ss = (SSLSocket) f.createSocket(plain, host, port, true);

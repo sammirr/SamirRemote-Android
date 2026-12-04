@@ -23,7 +23,7 @@ import com.google.zxing.qrcode.QRCodeReader;
 import java.util.EnumMap;
 import java.util.Map;
 
-/** Kamera ilə SamirBeam QR kodunu oxuyur və dərhal qoşulur. */
+/** Reads a SamirBeam QR code with the camera and connects right away. */
 @SuppressWarnings("deprecation")
 public class ScanActivity extends Activity implements SurfaceHolder.Callback, Camera.PreviewCallback {
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -36,11 +36,12 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        L.load(this);
         hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
         FrameLayout root = new FrameLayout(this);
         SurfaceView sv = new SurfaceView(this);
         root.addView(sv, new FrameLayout.LayoutParams(-1, -1));
-        TextView hint = Ui.text(this, "Qarşı telefondakı QR kodu kameraya tut", 16, Ui.TEXT, true);
+        TextView hint = Ui.text(this, L.t("Qarşı telefondakı QR kodu kameraya tut", "Point the camera at the QR code on the other phone"), 16, Ui.TEXT, true);
         hint.setGravity(Gravity.CENTER);
         hint.setBackgroundColor(0x99000000);
         hint.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
@@ -63,7 +64,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
             camera.setPreviewCallback(this);
             camera.startPreview();
         } catch (Exception e) {
-            Toast.makeText(this, "Kameranı açmaq olmadı: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, L.t("Kameranı açmaq olmadı: ", "Couldn't open the camera: ") + e.getMessage(), Toast.LENGTH_LONG).show();
             finish();
         }
     }

@@ -6,10 +6,10 @@ import android.os.SystemClock;
 import android.view.KeyEvent;
 
 /**
- * Android 13+ (API 33): Əlçatımlılıq xidməti klaviatura kimi yaza bilir (AccessibilityInputConnection).
- * Mətni oxuyub yenidən yazmır — boş sahədəki ipucu ("Mesaj göndərin") mətnə qarışmır,
- * sürətli yazanda hərf itmir, ox/Delete/Tab/Home/End işləyir.
- * Yalnız SDK_INT >= 33 olanda çağırılır.
+ * Android 13+ (API 33): the accessibility service can type like a keyboard (AccessibilityInputConnection).
+ * It doesn't read and rewrite the text — the hint in an empty field ("Send a message") doesn't get mixed in,
+ * letters aren't lost when typing fast, arrows/Delete/Tab/Home/End work.
+ * Only called when SDK_INT >= 33.
  */
 final class Ime {
     private Ime() {}
@@ -41,7 +41,7 @@ final class Ime {
         }
     }
 
-    /** Həqiqi klaviatura düyməsi (aşağı + yuxarı). meta: KeyEvent.META_* (Shift/Ctrl). */
+    /** A real keyboard key (down + up). meta: KeyEvent.META_* (Shift/Ctrl). */
     static boolean key(int code, int meta) {
         InputMethod.AccessibilityInputConnection c = conn();
         if (c == null) return false;

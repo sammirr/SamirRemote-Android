@@ -8,23 +8,23 @@ import android.graphics.RectF;
 import android.os.SystemClock;
 import android.view.View;
 
-/** 5.6: telefon ⇄ kompüter arasında yaşıl "şüa" animasiyası.
- *  OPEN — açılış; CONNECTING — radar dalğaları; CONNECTED — şüa birləşir;
- *  LOST — şüa qırılır (qırmızı, titrəyir); RETRY — qırıq-qırıq qırmızı şüa yanıb-sönür. */
+/** 5.6: green "beam" animation between phone ⇄ computer.
+ *  OPEN — opening; CONNECTING — radar waves; CONNECTED — the beam joins;
+ *  LOST — the beam breaks (red, shaking); RETRY — a broken red beam blinks. */
 final class BeamView extends View {
     static final int IDLE = 0, OPEN = 1, CONNECTING = 2, CONNECTED = 3, LOST = 4, RETRY = 5, LINK = 6;
-    static final long LINK_MS = 1500;               // 5.8: ilk qoşulma keçidi (yaşıl fon + istiqamətli şüa)
+    static final long LINK_MS = 1500;               // 5.8: first connection transition (green backdrop + directional beam)
 
     private static final int GREEN = Ui.ACCENT;
     private static final int GREEN_DIM = 0xFF1F6B45;
     private static final int ORANGE = Ui.ORANGE;
-    private static final int RED = 0xFFFF4D4D;      // 5.8: bağlantı kəsildi — qırmızı
+    private static final int RED = 0xFFFF4D4D;      // 5.8: disconnected — red
 
     private final Paint line = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dev = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private boolean leftPhone = true, rightPhone = false;   // solda BU cihaz, sağda qarşı tərəf
+    private boolean leftPhone = true, rightPhone = false;   // THIS device on the left, the remote on the right
     private final DashPathEffect dash;
     private final RectF r = new RectF();
     private final float dp;
@@ -49,7 +49,7 @@ final class BeamView extends View {
         anim = Fx.animOn(c);
     }
 
-    /** Rejimi dəyiş. done — bir dəfəlik animasiya bitəndə (OPEN, CONNECTED, LOST) çağırılır. */
+    /** Change mode. done — called when a one-shot animation ends (OPEN, CONNECTED, LOST). */
     void play(int m, Runnable done) {
         mode = m;
         onDone = done;
@@ -58,14 +58,14 @@ final class BeamView extends View {
         anim = Fx.animOn(getContext());
         if (!anim && done != null && (m == OPEN || m == CONNECTED || m == LOST || m == LINK)) {
             doneFired = true;
-            post(done);                      // animasiya söndürülüb — dərhal davam et
+            post(done);                      // animations disabled — continue right away
         }
         invalidate();
     }
 
     int mode() { return mode; }
 
-    /** Solda bu cihaz, sağda qarşı tərəf (telefon/kompüter ikonu). Şüa həmişə soldan sağa gedir. */
+    /** This device on the left, the remote on the right (phone/computer icon). The beam always goes left to right. */
     void setDevices(boolean leftIsPhone, boolean rightIsPhone) {
         leftPhone = leftIsPhone;
         rightPhone = rightIsPhone;
@@ -78,7 +78,7 @@ final class BeamView extends View {
             case CONNECTED: return 900;
             case LOST: return 800;
             case LINK: return LINK_MS;
-            default: return -1;              // dövri rejimlər
+            default: return -1;              // looping modes
         }
     }
 
@@ -101,7 +101,7 @@ final class BeamView extends View {
         float cy = h / 2f, cx = w / 2f;
         float size = Math.min(46 * dp, h * 0.45f);
         float pad = 18 * dp;
-        float lx = pad + size, rx = w - pad - size;     // şüanın uc nöqtələri
+        float lx = pad + size, rx = w - pad - size;     // beam end points
 
         float shake = 0;
         if (mode == LOST && t < 380) shake = (float) (Math.sin(t / 22.0) * 6 * dp * (1 - t / 380f));
@@ -154,14 +154,14 @@ final class BeamView extends View {
                 line.setColor(RED);
                 line.setAlpha((int) (255 * (1f - p)));
                 float half = (rx - lx) / 2f * (1f - p);
-                c.drawLine(lx, cy, lx + half, cy, line);            // şüa ortadan qırılır
+                c.drawLine(lx, cy, lx + half, cy, line);            // the beam breaks in the middle
                 c.drawLine(rx - half, cy, rx, cy, line);
                 if (t > 150) ringAt(c, cx, cy, (t - 150) / 700f, 80 * dp, RED);
-                if (t > 450) cross(c, cx, cy, 9 * dp * ease((t - 450) / 300f), 1f);   // ortada qırıq-bağlantı ✕
+                if (t > 450) cross(c, cx, cy, 9 * dp * ease((t - 450) / 300f), 1f);   // broken-link ✕ in the middle
                 break;
             }
             case LINK: {
-                // 5.8: şüa bu cihazdan qarşı tərəfə axır, ucunda parlaq "paket"; çatanda hədəf nəbz edir
+                // 5.8: the beam flows from this device to the remote with a bright "packet" at its tip; the target pulses on arrival
                 float fo = t < LINK_MS - 300 ? 0f : Math.min(1f, (t - (LINK_MS - 300)) / 300f);
                 float p = ease(Math.min(1f, t / 750f));
                 float head = lx + (rx - lx) * p;
@@ -213,16 +213,16 @@ final class BeamView extends View {
                 Runnable d = onDone;
                 post(d);
             }
-            return;                                         // son kadrda qal
+            return;                                         // stay on the last frame
         }
         if (anim) postInvalidateOnAnimation();
     }
 
-    // ------------------------------------------------------------ 5.9: problem kimdədir?
+    // ------------------------------------------------------------ 5.9: whose side is the problem on?
     static final int FAULT_UNKNOWN = 0, FAULT_LEFT = 1, FAULT_RIGHT = 2;
     private int fault = FAULT_UNKNOWN;
 
-    /** Problemli tərəf qırmızı, sağlam tərəf yaşıl; bu cihazda internet yoxdursa qarşı tərəf boz (bilinmir). */
+    /** Faulty side red, healthy side green; if this device has no internet the remote is gray (unknown). */
     void setFault(int f) {
         fault = f;
         invalidate();
@@ -236,7 +236,7 @@ final class BeamView extends View {
         return fault == FAULT_LEFT ? 0xFF8A8A8A : RED;
     }
 
-    /** Qırıq bağlantı işarəsi: dairə içində ✕ (arxası örtülür ki, xətt görünməsin). */
+    /** Broken-link mark: ✕ inside a circle (background filled so the line doesn't show through). */
     private void cross(Canvas c, float x, float y, float r, float a) {
         if (r <= 0.5f) return;
         fill.setColor(0xFF1C0606);
@@ -262,7 +262,7 @@ final class BeamView extends View {
         return (al << 24) | (col & 0x00FFFFFF);
     }
 
-    /** Parıltılı xətt: altda geniş solğun qatlar, üstdə ağımtıl nüvə. */
+    /** Glowing line: wide faint layers below, a whitish core on top. */
     private void glowLine(Canvas c, float x1, float x2, float y, int alpha) {
         float[] wd = {11, 7, 4};
         float[] k = {0.18f, 0.38f, 0.7f};

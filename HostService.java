@@ -28,9 +28,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 /**
- * "Bu telefonu paylaş": ekranı tutur, 5900 portunda qoşulmaları gözləyir.
- * Hər qoşulmada bildirişdə "İcazə ver / Rədd et" soruşulur.
- * İşləyərkən bildiriş həmişə görünür (gizli işləmir).
+ * "Share this phone": captures the screen and waits for connections on port 5900.
+ * "Allow / Deny" is asked in a notification for every connection.
+ * While running a notification is always visible (it never runs hidden).
  */
 public class HostService extends Service implements PhoneHost.Callbacks {
     static final String ACT_START = "start", ACT_STOP = "stop", ACT_KICK = "kick",
@@ -66,6 +66,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        L.load(this);                                    // language for notifications (also after a reboot)
         String act = intent != null ? intent.getAction() : null;
         if (act == null) act = "";
         switch (act) {
@@ -88,7 +89,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         return START_NOT_STICKY;
     }
 
-    // ------------------------------------------------------------ başlat / dayandır
+    // ------------------------------------------------------------ start / stop
     @SuppressWarnings("deprecation")
     private void startSharing(Intent intent) {
         if (running) return;
@@ -104,13 +105,13 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             Intent data = intent.getParcelableExtra("data");
             MediaProjectionManager mpm = (MediaProjectionManager) getSystemService(Context.MEDIA_PROJECTION_SERVICE);
             MediaProjection mp = mpm.getMediaProjection(code, data);
-            if (mp == null) throw new IllegalStateException("ekran icazəsi alınmadı");
+            if (mp == null) throw new IllegalStateException(L.t("ekran icazəsi alınmadı", "screen capture permission not granted"));
             projection = mp;
             capture = new ScreenCapture(this, mp);
             capture.start(new MediaProjection.Callback() {
                 @Override
                 public void onStop() {
-                    main.post(() -> stopSelf());      // istifadəçi sistemdən dayandırdı
+                    main.post(() -> stopSelf());      // the user stopped it from the system
                 }
             });
             input = new PhoneInput(this);
@@ -127,7 +128,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             running = true;
             lastError = null;
         } catch (Exception e) {
-            lastError = "Başlatmaq olmadı: " + e.getMessage();
+            lastError = L.t("Başlatmaq olmadı: ", "Couldn't start: ") + e.getMessage();
             stopSelf();
         }
     }
@@ -138,7 +139,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         instance = null;
         activeClient = null;
         audioActive = false;
-        applyLocalMute();                                  // 6.4: səsi geri qaytar
+        applyLocalMute();                                  // 6.4: restore the sound
         answer(askId, false);
         if (audio != null) audio.stop();
         if (clipListener != null) {
@@ -150,7 +151,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         if (host != null) host.stop();
         if (capture != null) capture.stop();
         if (input != null) {
-            input.sessionAwake(false);                  // xidmət dayananda ekranı mütləq normala qaytar
+            input.sessionAwake(false);                  // when the service stops, always restore the screen to normal
             input.quit();
         }
         NotificationManager nm = getSystemService(NotificationManager.class);
@@ -168,15 +169,15 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         return n;
     }
 
-    // ------------------------------------------------------------ bildirişlər
+    // ------------------------------------------------------------ notifications
     private void channels() {
         if (Build.VERSION.SDK_INT < 26) return;
         NotificationManager nm = getSystemService(NotificationManager.class);
-        NotificationChannel run = new NotificationChannel(CH_RUN, "Paylaşım", NotificationManager.IMPORTANCE_LOW);
-        run.setDescription("Telefon uzaqdan girişə açıq olanda görünür");
+        NotificationChannel run = new NotificationChannel(CH_RUN, L.t("Paylaşım", "Sharing"), NotificationManager.IMPORTANCE_LOW);
+        run.setDescription(L.t("Telefon uzaqdan girişə açıq olanda görünür", "Shown while the phone is open to remote access"));
         nm.createNotificationChannel(run);
-        NotificationChannel ask = new NotificationChannel(CH_ASK, "Qoşulma sorğuları", NotificationManager.IMPORTANCE_HIGH);
-        ask.setDescription("Kimsə qoşulmaq istəyəndə \"İcazə ver\" soruşulur");
+        NotificationChannel ask = new NotificationChannel(CH_ASK, L.t("Qoşulma sorğuları", "Connection requests"), NotificationManager.IMPORTANCE_HIGH);
+        ask.setDescription(L.t("Kimsə qoşulmaq istəyəndə \"İcazə ver\" soruşulur", "Asks \"Allow\" when someone wants to connect"));
         ask.enableVibration(true);
         nm.createNotificationChannel(ask);
     }
@@ -203,14 +204,14 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .setOngoing(true)
                 .setContentIntent(openApp());
         if (client == null) {
-            b.setContentTitle("SamirBeam — uzaqdan girişə açıqdır")
-                    .setContentText("Qoşulmaq istəyən olsa, icazə soruşulacaq")
-                    .addAction(new Notification.Action.Builder(null, "Dayandır", act(ACT_STOP, 0)).build());
+            b.setContentTitle(L.t("SamirBeam — uzaqdan girişə açıqdır", "SamirBeam — open to remote access"))
+                    .setContentText(L.t("Qoşulmaq istəyən olsa, icazə soruşulacaq", "You'll be asked for permission if someone wants to connect"))
+                    .addAction(new Notification.Action.Builder(null, L.t("Dayandır", "Stop"), act(ACT_STOP, 0)).build());
         } else {
-            b.setContentTitle("⚠ " + client + " bu telefonu idarə edir")
-                    .setContentText("Dayandırmaq üçün \"Bağlantını kəs\" bas")
-                    .addAction(new Notification.Action.Builder(null, "Bağlantını kəs", act(ACT_KICK, 0)).build())
-                    .addAction(new Notification.Action.Builder(null, "Paylaşımı dayandır", act(ACT_STOP, 0)).build());
+            b.setContentTitle("⚠ " + client + L.t(" bu telefonu idarə edir", " is controlling this phone"))
+                    .setContentText(L.t("Dayandırmaq üçün \"Bağlantını kəs\" bas", "Tap \"Disconnect\" to stop"))
+                    .addAction(new Notification.Action.Builder(null, L.t("Bağlantını kəs", "Disconnect"), act(ACT_KICK, 0)).build())
+                    .addAction(new Notification.Action.Builder(null, L.t("Paylaşımı dayandır", "Stop sharing"), act(ACT_STOP, 0)).build());
         }
         return b.build();
     }
@@ -233,9 +234,10 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         }
         pendingAskId = id;
         String note = RemoteInputService.isEnabled(this) ? ""
-                : "\n(Əlçatımlılıq bağlıdır — yalnız ekranı görə biləcək, idarə edə bilməyəcək)";
-        // Ekran paylaşılarkən Samsung/Android bildirişin düymələrini gizlədir —
-        // ona görə ekranın ortasında böyük "İcazə ver" pəncərəsi açırıq.
+                : L.t("\n(Əlçatımlılıq bağlıdır — yalnız ekranı görə biləcək, idarə edə bilməyəcək)",
+                "\n(Accessibility is off — they'll only see the screen, not control it)");
+        // While the screen is shared Samsung/Android hide the notification's buttons —
+        // so we open a big "Allow" dialog in the middle of the screen.
         Intent ask = new Intent(this, ApproveActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra("id", id).putExtra("name", name).putExtra("ip", ip)
@@ -243,7 +245,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         PendingIntent askPi = PendingIntent.getActivity(this, 100 + id, ask,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         try {
-            startActivity(ask);          // Əlçatımlılıq açıqdırsa arxa fondan da açılır
+            startActivity(ask);          // if Accessibility is on it can also open from the background
         } catch (Exception ignored) {
         }
 
@@ -253,15 +255,15 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .setContentIntent(askPi)
                 .setFullScreenIntent(askPi, true)
                 .setSmallIcon(R.mipmap.ic_launcher)
-                .setContentTitle(name + " qoşulmaq istəyir")
-                .setContentText(ip + " — icazə versən, bu telefonu görüb idarə edəcək")
+                .setContentTitle(name + L.t(" qoşulmaq istəyir", " wants to connect"))
+                .setContentText(ip + L.t(" — icazə versən, bu telefonu görüb idarə edəcək", " — if you allow, they'll see and control this phone"))
                 .setStyle(new Notification.BigTextStyle().bigText(
-                        name + " (" + ip + ") bu telefonu görmək və idarə etmək istəyir. 30 saniyə ərzində cavab ver." + note))
+                        name + " (" + ip + ")" + L.t(" bu telefonu görmək və idarə etmək istəyir. 30 saniyə ərzində cavab ver.", " wants to see and control this phone. Answer within 30 seconds.") + note))
                 .setPriority(Notification.PRIORITY_MAX)
                 .setCategory(Notification.CATEGORY_CALL)
                 .setAutoCancel(false)
-                .addAction(new Notification.Action.Builder(null, "✓ İcazə ver", act(ACT_ALLOW, id)).build())
-                .addAction(new Notification.Action.Builder(null, "✕ Rədd et", act(ACT_DENY, id)).build())
+                .addAction(new Notification.Action.Builder(null, L.t("✓ İcazə ver", "✓ Allow"), act(ACT_ALLOW, id)).build())
+                .addAction(new Notification.Action.Builder(null, L.t("✕ Rədd et", "✕ Deny"), act(ACT_DENY, id)).build())
                 .setDeleteIntent(act(ACT_DENY, id))
                 .build();
         NotificationManager nm = getSystemService(NotificationManager.class);
@@ -290,8 +292,8 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     public void sessionStarted(String name, String ip) {
         activeClient = name;
         PhoneInput in = input;
-        if (in != null) in.sessionAwake(true);          // 5.4: qoşulan kimi ekran sönməsin
-        Fx.play(this, Fx.INCOMING);                     // 5.6: kimsə bu telefona qoşuldu — səs
+        if (in != null) in.sessionAwake(true);          // 5.4: don't let the screen turn off once connected
+        Fx.play(this, Fx.INCOMING);                     // 5.6: someone connected to this phone — sound
         main.post(() -> updateRun(name));
     }
 
@@ -299,9 +301,9 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     public void sessionEnded(String name) {
         activeClient = null;
         PhoneInput in = input;
-        if (in != null) in.sessionAwake(false);         // 5.4: bağlantı kəsildi — normal sönmə vaxtına qayıt
+        if (in != null) in.sessionAwake(false);         // 5.4: disconnected — return to the normal screen timeout
         audioActive = false;
-        main.post(this::applyLocalMute);                // 6.4: telefonun səsini geri qaytar
+        main.post(this::applyLocalMute);                // 6.4: restore the phone's sound
         Fx.play(this, Fx.BYE);                          // 5.6
         main.post(() -> updateRun(null));
     }
@@ -322,10 +324,10 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         applyLocalMute();                                  // 6.4
     }
 
-    // ------------------------------------------------------------ 6.4: səs yalnız kompüterdə
-    // Android "səs ötürmə" (AudioPlaybackCapture) telefonun dinamikini özü söndürmür — TikTok və s. həm telefonda,
-    // həm kompüterdə səslənirdi. Ötürmə gedəndə media səsini telefonda "mute" edirik (ötürülən səsə təsir etmir),
-    // ötürmə dayananda / bağlantı bitəndə əvvəlki vəziyyətə qaytarırıq.
+    // ------------------------------------------------------------ 6.4: sound only on the computer
+    // Android audio forwarding (AudioPlaybackCapture) doesn't mute the phone's speaker itself — TikTok etc. played both on the phone
+    // and on the computer. While forwarding we "mute" media volume on the phone (doesn't affect the forwarded audio),
+    // and restore the previous state when forwarding stops / the connection ends.
     private boolean mutedByUs;
 
     @Override
@@ -354,11 +356,11 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         } catch (Exception ignored) {
         }
         main.post(() -> {
-            String text = count + " fayl qəbul edildi → Download/SamirRemote"
-                    + (errors.isEmpty() ? "" : "  (" + errors.size() + " xəta)");
+            String text = count + L.t(" fayl qəbul edildi → Download/SamirRemote", " files received → Download/SamirRemote")
+                    + (errors.isEmpty() ? "" : "  (" + errors.size() + L.t(" xəta)", " errors)"));
             Notification n = builder(CH_RUN)
                     .setSmallIcon(R.mipmap.ic_launcher)
-                    .setContentTitle("Fayllar gəldi")
+                    .setContentTitle(L.t("Fayllar gəldi", "Files received"))
                     .setContentText(text)
                     .setAutoCancel(true)
                     .build();
@@ -378,17 +380,17 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         }
     }
 
-    // ------------------------------------------------------------ 6.4: sistem paneli kompüterdə görünsün
+    // ------------------------------------------------------------ 6.4: show the system panel on the computer
     private volatile boolean overlayHiddenNow;
 
-    // 6.7: panel paylaşımda görünürmü? Görünürsə adi sürətli axın (30 kadr/san) qalır,
-    // yalnız gizlədən telefonlarda (vivo, Xiaomi…) ekran şəklinə (~3 kadr/san) keçilir.
+    // 6.7: is the panel visible in screen sharing? If so the normal fast stream (30 fps) stays,
+    // only on phones that hide it (vivo, Xiaomi…) do we switch to screenshots (~3 fps).
     private static final int PANEL_UNKNOWN = 0, PANEL_PROJ = 1, PANEL_SHOT = 2;
     private int panelDecision = PANEL_UNKNOWN;
     private boolean panelWasOpen;
     private long panelOpenedAt;
     private int panelOpens;
-    private final long[] vbT = new long[64];            // son H.264 çıxışları: vaxt / bayt (halqa)
+    private final long[] vbT = new long[64];            // recent H.264 outputs: time / bytes (ring)
     private final int[] vbN = new int[64];
     private int vbI;
     private volatile long lastVideoOut;
@@ -403,7 +405,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         lastVideoOut = android.os.SystemClock.uptimeMillis();
     }
 
-    /** [from, to) aralığında saniyəyə düşən H.264 baytı. */
+    /** H.264 bytes per second in the range [from, to). */
     private double videoRate(long from, long to) {
         long sum = 0;
         synchronized (vbT) {
@@ -412,7 +414,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         return sum * 1000.0 / Math.max(1, to - from);
     }
 
-    /** Ekran şəkli ilə paylaşım kadrını müqayisə et (48×96 boz). Çox fərqlidirsə — paylaşım paneli gizlədir. */
+    /** Compare the screenshot with the shared frame (48×96 gray). If very different — sharing hides the panel. */
     private static int lumaDiff(android.graphics.Bitmap shot, PhoneHost.Img proj) {
         final int w = 48, h = 96;
         android.graphics.Bitmap a = android.graphics.Bitmap.createScaledBitmap(shot, w, h, true);
@@ -437,14 +439,14 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         } else {
             int n = HostPrefs.panelVisibleCount(this) + 1;
             HostPrefs.setPanelVisibleCount(this, n);
-            if (n >= 2) HostPrefs.setPanelMode(this, 1);   // iki dəfə görünübsə — bu telefon göstərir
+            if (n >= 2) HostPrefs.setPanelMode(this, 1);   // seen twice — this phone shows it
         }
     }
 
     @Override
     public PhoneHost.Img overlayFrame(int tw, int th) {
         RemoteInputService s = RemoteInputService.instance;
-        if (Build.VERSION.SDK_INT < 30) {                  // ekran şəkli yoxdur — paylaşım nə göstərirsə o
+        if (Build.VERSION.SDK_INT < 30) {                  // no screenshot — whatever sharing shows
             overlayHiddenNow = false;
             return null;
         }
@@ -455,33 +457,33 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             overlayHiddenNow = false;
             return null;
         }
-        if (!panelWasOpen) {                               // panel indicə açıldı
+        if (!panelWasOpen) {                               // the panel just opened
             panelWasOpen = true;
             panelOpenedAt = now;
             int mode = HostPrefs.panelMode(this);
             panelOpens++;
-            if (mode == 1 && panelOpens % 5 == 0) mode = 0;    // arabir yenidən yoxla (yanlış yadda qalmasın)
+            if (mode == 1 && panelOpens % 5 == 0) mode = 0;    // re-check occasionally (so a wrong verdict doesn't stick)
             panelDecision = mode == 1 ? PANEL_PROJ : mode == 2 ? PANEL_SHOT : PANEL_UNKNOWN;
         }
-        if (panelDecision == PANEL_PROJ) {                 // paylaşım paneli göstərir — sürətli axın
+        if (panelDecision == PANEL_PROJ) {                 // sharing shows the panel — fast stream
             overlayHiddenNow = false;
             return null;
         }
         if (panelDecision == PANEL_UNKNOWN) {
-            if (now - panelOpenedAt < 450) return null;  // panel açılma animasiyası bitsin
+            if (now - panelOpenedAt < 450) return null;  // let the panel opening animation finish
             boolean h264 = now - lastVideoOut < 2000;
             if (h264) {
-                // H.264: panel açılanda paylaşım dəyişdimi? (əvvəlki 1 san ilə müqayisə)
+                // H.264: did the shared stream change when the panel opened? (compared with the previous 1 s)
                 double before = videoRate(panelOpenedAt - 1200, panelOpenedAt - 100);
                 double after = videoRate(panelOpenedAt + 50, panelOpenedAt + 450);
                 boolean visible = after > 60_000 && after > before * 3 + 20_000;
-                panelDecision = visible ? PANEL_PROJ : PANEL_SHOT;   // şübhədə — ekran şəkli (təhlükəsiz)
+                panelDecision = visible ? PANEL_PROJ : PANEL_SHOT;   // when in doubt — screenshot (safe)
                 if (visible) rememberPanel(false);
             } else {
                 android.graphics.Bitmap shot = s.freshShot();
-                if (shot != null && s.shotAt < panelOpenedAt + 400) shot = null;   // animasiya zamanı çəkilib — gözlə
+                if (shot != null && s.shotAt < panelOpenedAt + 400) shot = null;   // taken during the animation — wait
                 if (shot == null) {
-                    if (now - panelOpenedAt > 2500) panelDecision = PANEL_SHOT;   // şəkil gəlmir — sonra baxarıq
+                    if (now - panelOpenedAt > 2500) panelDecision = PANEL_SHOT;   // no screenshot coming — check later
                     else return null;
                 } else {
                     PhoneHost.Img proj = capture != null ? capture.scaled(48, 96) : null;
@@ -563,12 +565,12 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         }
     }
 
-    // ------------------------------------------------------------ telefon → kompüter mətn
-    /** Mətni idarə edən kompüterə göndərir (Ctrl+C, "Paylaş", tətbiqə qayıdanda). */
+    // ------------------------------------------------------------ phone → computer text
+    /** Sends text to the controlling computer (Ctrl+C, "Share", when returning to the app). */
     boolean sendText(String text) {
         PhoneHost h = host;
         if (h == null || text == null || text.isEmpty()) return false;
-        if (input != null && text.equals(input.lastRemoteClip())) return false;   // kompüterdən gələni geri göndərmə
+        if (input != null && text.equals(input.lastRemoteClip())) return false;   // don't send back what came from the computer
         if (text.equals(lastSentClip)) return false;
         lastSentClip = text;
         return h.sendClipboard(text);
@@ -579,7 +581,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         return s != null && s.host != null && s.host.activeName() != null && s.sendText(text);
     }
 
-    /** Telefonda kopyalanan mətn (Android 10+ yalnız tətbiq önə çıxanda oxuya bilir). */
+    /** Text copied on the phone (Android 10+ can read it only when the app is in the foreground). */
     private void watchClipboard() {
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);

@@ -18,12 +18,12 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 
 /**
- * Telefon ekranını tutur (JPEG rejimi üçün) — SamirBeam 5.2.
+ * Captures the phone screen (for JPEG mode) — SamirBeam 5.2.
  *
- * 5.2-də yeni: borrow()/giveBack(). Android 14+ bir MediaProjection-da yalnız BİR VirtualDisplay-ə
- * icazə verir. H.264 kodlayıcı (VideoEncoder) artıq ikinci VirtualDisplay yaratmır, bunun VirtualDisplay-ini
- * borc götürür: resize() + setSurface(kodlayıcının səthi). Bitəndə geri qaytarır.
- * Borc vaxtı ekran fırlanarsa yalnız ölçü yenilənir — streamVideo() bunu görüb kodlayıcını yeni ölçüdə başladır.
+ * New in 5.2: borrow()/giveBack(). Android 14+ allows only ONE VirtualDisplay per MediaProjection.
+ * The H.264 encoder (VideoEncoder) no longer creates a second VirtualDisplay; it borrows this one:
+ * resize() + setSurface(encoder surface). It gives it back when done.
+ * If the screen rotates while borrowed only the size is updated — streamVideo() notices and restarts the encoder at the new size.
  */
 final class ScreenCapture implements PhoneHost.Screen {
     private static final int MAX_LONG = 1600;
@@ -41,7 +41,7 @@ final class ScreenCapture implements PhoneHost.Screen {
     private Bitmap latest;
     private volatile int[] size;
     private volatile long version;
-    private boolean borrowed;                 // VirtualDisplay hazırda H.264 kodlayıcıdadır
+    private boolean borrowed;                 // the VirtualDisplay is currently with the H.264 encoder
 
     ScreenCapture(Context ctx, MediaProjection mp) {
         this.ctx = ctx;
@@ -80,9 +80,9 @@ final class ScreenCapture implements PhoneHost.Screen {
         size = null;
     }
 
-    // ------------------------------------------------------------ H.264 üçün borc (5.2)
+    // ------------------------------------------------------------ borrowing for H.264 (5.2)
 
-    /** VirtualDisplay-i kodlayıcının səthinə yönəlt. false → VirtualDisplay yoxdur. */
+    /** Point the VirtualDisplay at the encoder surface. false → no VirtualDisplay. */
     synchronized boolean borrow(Surface target, int w, int h) {
         if (vd == null || target == null) return false;
         try {
@@ -98,7 +98,7 @@ final class ScreenCapture implements PhoneHost.Screen {
         }
     }
 
-    /** VirtualDisplay-i yenidən JPEG tutmaya (ImageReader) qaytar. */
+    /** Return the VirtualDisplay to JPEG capture (ImageReader). */
     synchronized void giveBack() {
         if (!borrowed) return;
         borrowed = false;
@@ -111,7 +111,7 @@ final class ScreenCapture implements PhoneHost.Screen {
             vd.setSurface(null);
             computeSize();
             ImageReader old = reader;
-            reader = newReader();                 // təzə oxuyucu — köhnə, ilişmiş buferlər qalmasın
+            reader = newReader();                 // fresh reader — no old, stuck buffers
             vd.resize(cw, ch, dpi);
             vd.setSurface(reader.getSurface());
             if (old != null) old.close();
@@ -119,7 +119,7 @@ final class ScreenCapture implements PhoneHost.Screen {
         }
     }
 
-    // ------------------------------------------------------------ ölçü / fırlanma
+    // ------------------------------------------------------------ size / rotation
 
     private Point realSize() {
         WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
@@ -151,8 +151,8 @@ final class ScreenCapture implements PhoneHost.Screen {
     private synchronized void onRotated() {
         try {
             if (borrowed) {
-                // VirtualDisplay kodlayıcıdadır — ona toxunma, yalnız yeni ölçünü bildir.
-                // streamVideo() ölçü dəyişdiyini görüb kodlayıcını yeni ölçüdə yenidən başladacaq.
+                // The VirtualDisplay is with the encoder — don't touch it, only report the new size.
+                // streamVideo() will notice the size change and restart the encoder at the new size.
                 computeSize();
                 size = new int[]{cw, ch};
                 return;

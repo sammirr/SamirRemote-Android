@@ -20,9 +20,9 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * SamirBeam protokolu (v3) — kompüter proqramı ilə eyni.
- * Mesaj: 1 bayt növ + 4 bayt uzunluq (big-endian) + məlumat.
- * Android-dən asılı deyil.
+ * SamirBeam protocol (v3) — same as the computer app.
+ * Message: 1 byte kind + 4 byte length (big-endian) + payload.
+ * No Android dependency.
  */
 public final class Proto {
     public static final int PROTO_VERSION = 3;
@@ -30,7 +30,7 @@ public final class Proto {
     public static final int PBKDF2_ROUNDS = 200_000;
     private static final int MAX_MSG = 64 * 1024 * 1024;
 
-    // ------------------------------------------------------------ tiplər
+    // ------------------------------------------------------------ types
     public static final class ConnectError extends Exception {
         public final String code;
 
@@ -42,13 +42,13 @@ public final class Proto {
 
     public static final class Cancelled extends Exception {}
 
-    /** Şifrə lazım olanda çağırılır (şəbəkə thread-indən). Açar qaytarır və ya null (ləğv). */
+    /** Called when a password is needed (from the network thread). Returns the key or null (cancel). */
     public interface KeyProvider {
         byte[] getKey(byte[] salt, String hostName) throws Exception;
     }
 
     public interface Listener {
-        /** Şəbəkə thread-indən. Qayıdandan sonra növbəti kadr istənir. */
+        /** From the network thread. The next frame is requested after it returns. */
         void onFrame(int fw, int fh, List<Patch> patches);
         void onStats(Map<String, Object> stats);
         void onResized(Map<String, Object> info);
@@ -73,7 +73,7 @@ public final class Proto {
         Msg(char kind, byte[] data) { this.kind = kind; this.data = data; }
     }
 
-    // ------------------------------------------------------------ vəziyyət
+    // ------------------------------------------------------------ state
     private final Socket sock;
     private final DataInputStream in;
     private final OutputStream out;
@@ -92,7 +92,7 @@ public final class Proto {
     private Msg recv() throws IOException {
         int kind = in.readUnsignedByte();
         int len = in.readInt();
-        if (len < 0 || len > MAX_MSG) throw new IOException("çox böyük mesaj");
+        if (len < 0 || len > MAX_MSG) throw new IOException("message too large");
         byte[] d = new byte[len];
         in.readFully(d);
         return new Msg((char) kind, d);
@@ -110,7 +110,7 @@ public final class Proto {
         }
     }
 
-    /** Xəta olsa bağlantını ölü sayır, istisna atmır. */
+    /** On error marks the connection dead, doesn't throw. */
     public boolean sendQuiet(char kind, byte[] data) {
         if (!alive) return false;
         try {
@@ -124,8 +124,8 @@ public final class Proto {
         }
     }
 
-    /** 5.4: hər 3 san "buradayam" — qarşı tərəf (PC 5.0+/telefon 5.4+) ölü bağlantını 20 san-yə tutur.
-     *  Köhnə versiyalar bilinməyən hadisəni sadəcə nəzərə almır. */
+    /** 5.4: "I'm here" every 3 s — the remote (PC 5.0+/phone 5.4+) detects a dead connection within 20 s.
+     *  Older versions simply ignore the unknown event. */
     private void startPing() {
         Thread t = new Thread(() -> {
             byte[] ping = Json.bytes(Json.obj("t", "ping"));
@@ -157,7 +157,7 @@ public final class Proto {
         try { sock.close(); } catch (Exception ignored) {}
     }
 
-    // ------------------------------------------------------------ qoşulma
+    // ------------------------------------------------------------ connecting
     public static Proto connect(String host, int port, KeyProvider keys, String clientName,
                                 Runnable onWaiting, int timeoutMs) throws Exception {
         return connect(host, port, keys, clientName, onWaiting, timeoutMs, true);
@@ -169,13 +169,13 @@ public final class Proto {
         s.connect(new InetSocketAddress(host, port), timeoutMs);
         s.setTcpNoDelay(true);
         if (useTls) {
-            for (int attempt = 0; attempt < 2; attempt++) {  // iki dəfə TLS — keçici xəta şifrəsizə salmasın
+            for (int attempt = 0; attempt < 2; attempt++) {  // TLS twice — a transient error shouldn't drop us to plain text
                 try {
-                    s = Tls.wrapClient(s, host, port);      // handshake + barmaq izi pin
+                    s = Tls.wrapClient(s, host, port);      // handshake + fingerprint pin
                     break;
                 } catch (Exception tlsEx) {
                     try { s.close(); } catch (Exception ignore) {}
-                    s = new Socket();                        // yenidən (sonda: düz mətn — köhnə/şifrəsiz host)
+                    s = new Socket();                        // again (last resort: plain text — old/unencrypted host)
                     s.connect(new InetSocketAddress(host, port), timeoutMs);
                     s.setTcpNoDelay(true);
                 }
@@ -185,7 +185,7 @@ public final class Proto {
         Proto p = new Proto(s);
         try {
             Msg m = p.recv();
-            if (m.kind == 'X') {                       // dərhal rədd (məs. yalnız TLS qəbul edir)
+            if (m.kind == 'X') {                       // immediate rejection (e.g. TLS-only)
                 Map<String, Object> d = Json.parseObj(m.data);
                 throw rejected(d);
             }
@@ -197,7 +197,7 @@ public final class Proto {
                 throw new ConnectError("proto", L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
             }
             p.hello = hello;
-            remotePhone = Json.bool(hello.get("phone"));     // 6.8: salamdan tip bilinir (PC göndərmir → kompüter)
+            remotePhone = Json.bool(hello.get("phone"));     // 6.8: the type is known from the hello (the PC doesn't send it → computer)
             if (Json.num(hello.get("v"), 1) < PROTO_VERSION)
                 throw new ConnectError("proto", L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
             String mac = "";
@@ -211,7 +211,7 @@ public final class Proto {
             s.setSoTimeout(timeoutMs);
             p.send('A', Json.bytes(Json.obj("mac", mac, "name", clientName, "v", PROTO_VERSION)));
             m = p.recv();
-            if (m.kind == 'Q') {                       // qarşı tərəfin təsdiqi gözlənilir
+            if (m.kind == 'Q') {                       // waiting for the remote's approval
                 if (onWaiting != null) onWaiting.run();
                 s.setSoTimeout(75_000);
                 m = p.recv();
@@ -222,7 +222,7 @@ public final class Proto {
             }
             if (m.kind != 'H') throw new ConnectError("proto", L.t("Gözlənilməz cavab.", "Unexpected reply."));
             p.info = Json.parseObj(m.data);
-            s.setSoTimeout(12_000);   // 5.2: bağlantı səssizcə ölərsə 12 san-yə bil və yenidən qoşul (PC hər saniyə "S" göndərir)
+            s.setSoTimeout(12_000);   // 5.2: if the connection dies silently, notice within 12 s and reconnect (the PC sends "S" every second)
             p.alive = true;
             p.startPing();
             return p;
@@ -232,8 +232,8 @@ public final class Proto {
         }
     }
 
-    /** Kompüterin vəziyyəti: {"online"|"busy"|"offline", ad və ya səbəb, telefon?"1":"", batareya}. */
-    /** 6.8: qarşı tərəf telefondursa mətnlər "kompüter" yox "telefon" desin (ViewerActivity təyin edir). */
+    /** Computer status: {"online"|"busy"|"offline", name or reason, phone?"1":"", battery}. */
+    /** 6.8: if the remote is a phone, texts say "phone" instead of "computer" (set by ViewerActivity). */
     public static volatile boolean remotePhone;
 
     public static String[] probe(String host, int port, int timeoutMs) {
@@ -242,7 +242,7 @@ public final class Proto {
             s.connect(new InetSocketAddress(host, port), timeoutMs);
             s.setSoTimeout(timeoutMs);
             Proto p = new Proto(s);
-            p.send('P', null);                         // dərhal göndər: host TLS salamını gözləməsin
+            p.send('P', null);                         // send right away: the host shouldn't wait for a TLS hello
             Msg m = p.recv();
             if (m.kind != 'N') return new String[]{"offline", "other"};
             Map<String, Object> hello = Json.parseObj(m.data);
@@ -265,7 +265,7 @@ public final class Proto {
         }
     }
 
-    /** 5.8: rədd mesajını kodla bu telefonun dilində göstər (qarşı tərəfin dilində yox). */
+    /** 5.8: show the rejection by its code in this phone's language (not the remote's). */
     static ConnectError rejected(Map<String, Object> d) {
         String code = Json.text(d.get("code"), "error");
         String srv = Json.text(d.get("msg"), L.t("Qoşulma rədd edildi.", "Connection refused."));
@@ -289,10 +289,10 @@ public final class Proto {
         return new ConnectError(code, msg);
     }
 
-    /** 6.1: işləyən bağlantı qopandan sonrakı təkrar cəhdlərin səbəbi — ən ehtimallı səbəblər əvvəldə. */
+    /** 6.1: reason for retries after a working connection dropped — most likely causes first. */
     public static String explainRetry(Exception ex) {
         if (ex instanceof ConnectError) return ex.getMessage();
-        if (remotePhone) {                              // 6.8: qarşı tərəf telefondur
+        if (remotePhone) {                              // 6.8: the remote is a phone
             if (ex instanceof ConnectException)
                 return L.t("Port bağlıdır.\n\n• Qarşı telefonda SamirBeam bağlanıb və ya ekran paylaşımı dayandırılıb.",
                         "Port closed.\n\n• SamirBeam was closed or screen sharing was stopped on the other phone.");
@@ -320,9 +320,16 @@ public final class Proto {
         return explain(ex);
     }
 
-    /** Qoşulma xətasını insan dilinə çevirir. */
+    /** Turns a connection error into plain language. */
     public static String explain(Exception ex) {
         if (ex instanceof ConnectError) return ex.getMessage();
+        if (remotePhone && ex instanceof ConnectException)             // 6.9: the remote is a phone
+            return L.t("Port bağlıdır.\n\n• Qarşı telefonda paylaşım dayanıb (telefon kilidlənib və ya \"Paylaşımı dayandır\" basılıb).\n"
+                    + "• Qarşı telefonda SamirBeam bağlanıb və ya \"Uzaqdan girişə icazə ver\" söndürülüb.\n"
+                    + "• Port fərqlidir (5900 olmalıdır).",
+                    "Port closed.\n\n• Sharing stopped on the other phone (it was locked or \"Stop sharing\" was pressed).\n"
+                    + "• SamirBeam was closed on the other phone or \"Allow remote access\" was turned off.\n"
+                    + "• The port is different (should be 5900).");
         if (ex instanceof ConnectException)
             return L.t("Port bağlıdır.\n\nQarşıda SamirBeam açıq deyil, \"Uzaqdan girişə icazə\" bağlıdır "
                     + "və ya port fərqlidir (5900 olmalıdır).",
@@ -347,7 +354,7 @@ public final class Proto {
         return L.t("Qoşulmaq olmadı: ", "Couldn't connect: ") + (m != null ? m : ex.getClass().getSimpleName());
     }
 
-    // ------------------------------------------------------------ qəbul dövrü
+    // ------------------------------------------------------------ receive loop
     public void loop(Listener l) {
         try {
             while (true) {
@@ -370,7 +377,7 @@ public final class Proto {
                         }
                         try {
                             l.onFrame(fw, fh, patches);
-                        } finally {                    // növbəti kadrı göndərə bilərsən
+                        } finally {                    // you may send the next frame
                             sendQuiet('a', ByteBuffer.allocate(4).putInt(seq).array());
                         }
                         break;
@@ -388,27 +395,27 @@ public final class Proto {
                     case 'O':
                         l.onAudio(m.data);
                         break;
-                    case 'X': {                        // 5.6: qarşı tərəf qəsdən kəsdi — avtomatik qayıtma
+                    case 'X': {                        // 5.6: the remote disconnected on purpose — don't auto-reconnect
                         Map<String, Object> d = Json.parseObj(m.data);
                         kicked = true;
                         closeReason = L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection.");
                         throw new IOException("kicked");
                     }
                     default:
-                        break;                         // fayl mesajları və s. — telefonda istifadə olunmur
+                        break;                         // file messages etc. — not used on the phone
                 }
             }
         } catch (Exception e) {
-            if (closeReason == null) closeReason = shortReason(e);   // 5.5: niyə qopdu — ekranda göstərilir
+            if (closeReason == null) closeReason = shortReason(e);   // 5.5: why it dropped — shown on screen
         }
         alive = false;
         close();
         l.onClosed();
     }
 
-    /** 5.5: bağlantı niyə bağlandı (null = məlum deyil). */
+    /** 5.5: why the connection closed (null = unknown). */
     public volatile String closeReason;
-    public volatile boolean kicked;                 // 5.6: qarşı tərəf "Bağlantını kəs" basdı
+    public volatile boolean kicked;                 // 5.6: the remote pressed "Disconnect"
 
     static String shortReason(Exception e) {
         if (e instanceof java.io.EOFException) return L.t("qarşı tərəf bağlantını bağladı", "the other side closed the connection");
@@ -418,10 +425,10 @@ public final class Proto {
         return e.getClass().getSimpleName() + (m != null ? ": " + m : "");
     }
 
-    // ------------------------------------------------------------ şifrə
+    // ------------------------------------------------------------ password
     public static byte[] deriveKey(String password, byte[] salt) throws Exception {
         byte[] pw = password.getBytes(StandardCharsets.UTF_8);
-        if (pw.length == 0) pw = new byte[1];         // boş şifrə onsuz da serverdə qəbul olunmur
+        if (pw.length == 0) pw = new byte[1];         // an empty password isn't accepted by the server anyway
         Mac mac = Mac.getInstance("HmacSHA256");
         mac.init(new SecretKeySpec(pw, "HmacSHA256"));
         mac.update(salt);

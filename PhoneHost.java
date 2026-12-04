@@ -78,6 +78,7 @@ public final class PhoneHost {
         VideoSource createVideoSource();                       // H.264 bacarırsa, yoxsa null
         void log(String msg);
         default boolean tlsRequired() { return false; }        // yalnız şifrəli qoşulma qəbul et
+        default void audioMute(boolean mute) { }               // 6.4: səs kompüterə gedəndə telefonun özündə səssiz
     }
 
     /** Fayllar: kök qovluqlar və qəbul qovluğu. */
@@ -655,6 +656,7 @@ public final class PhoneHost {
                     }
                     break;
                 case "audio": {
+                    if (e.containsKey("mute")) cb.audioMute(Json.bool(e.get("mute")));   // 6.4 (köhnə PC göndərmir)
                     boolean on = Json.bool(e.get("on"));
                     if (on != audioOn) {
                         audioOn = on;

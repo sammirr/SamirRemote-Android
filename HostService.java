@@ -138,6 +138,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         instance = null;
         activeClient = null;
         audioActive = false;
+        applyLocalMute();                                  // 6.4: səsi geri qaytar
         answer(askId, false);
         if (audio != null) audio.stop();
         if (clipListener != null) {
@@ -299,6 +300,8 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         activeClient = null;
         PhoneInput in = input;
         if (in != null) in.sessionAwake(false);         // 5.4: bağlantı kəsildi — normal sönmə vaxtına qayıt
+        audioActive = false;
+        main.post(this::applyLocalMute);                // 6.4: telefonun səsini geri qaytar
         Fx.play(this, Fx.BYE);                          // 5.6
         main.post(() -> updateRun(null));
     }
@@ -316,6 +319,32 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         if (on && allowed) a.start();
         else a.stop();
         audioActive = on && allowed;
+        applyLocalMute();                                  // 6.4
+    }
+
+    // ------------------------------------------------------------ 6.4: səs yalnız kompüterdə
+    // Android "səs ötürmə" (AudioPlaybackCapture) telefonun dinamikini özü söndürmür — TikTok və s. həm telefonda,
+    // həm kompüterdə səslənirdi. Ötürmə gedəndə media səsini telefonda "mute" edirik (ötürülən səsə təsir etmir),
+    // ötürmə dayananda / bağlantı bitəndə əvvəlki vəziyyətə qaytarırıq.
+    private boolean mutedByUs;
+
+    @Override
+    public void audioMute(boolean mute) {
+        HostPrefs.setMuteLocal(this, mute);
+        main.post(this::applyLocalMute);
+    }
+
+    private void applyLocalMute() {
+        boolean want = audioActive && activeClient != null && HostPrefs.muteLocal(this);
+        if (want == mutedByUs) return;
+        try {
+            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am == null || Build.VERSION.SDK_INT < 23) return;
+            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                    want ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, 0);
+            mutedByUs = want;
+        } catch (Exception ignored) {
+        }
     }
 
     @Override

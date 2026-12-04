@@ -277,7 +277,9 @@ final class PhoneInput implements PhoneHost.Input {
                     downTime = SystemClock.uptimeMillis();
                     startX = lastX = x;
                     startY = lastY = y;
-                    edge = y <= Math.max(s.y * 0.04f, 48) ? 1 : (y >= s.y - Math.max(s.y * 0.03f, 40) ? 2 : 0);
+                    // 6.4: yuxarı zona genişləndi (4% → 8%): status panelini "canlı barmaqla" çəkəndə bəzi telefonlarda
+                    // (vivo/Xiaomi) barmaq buraxılan an panel geri bağlanırdı — indi sistem əmri ilə açılır və açıq qalır
+                    edge = y <= Math.max(s.y * 0.08f, 64) ? 1 : (y >= s.y - Math.max(s.y * 0.03f, 40) ? 2 : 0);
                     if (edge != 0) {
                         // Sistem kənar jestləri əlçatımlılıq toxunuşu ilə etibarlı açılmır (xüsusən Samsung) —
                         // barmağı buraxanda istiqamətə görə sistem əmri veririk.
@@ -348,6 +350,7 @@ final class PhoneInput implements PhoneHost.Input {
                             Path p = new Path();
                             p.moveTo(lastX, lastY);
                             if (Math.hypot(x - lastX, y - lastY) >= 1) p.lineTo(x, y);
+                            else p.lineTo(lastX, Math.min(s.y - 1, lastY + 1));   // 6.4: boş yol olmasın — barmaq mütləq qalxsın
                             segment(p, false, false);
                             stroke = null;
                         } else {
@@ -431,7 +434,8 @@ final class PhoneInput implements PhoneHost.Input {
         float need = s.y * 0.06f;
         long now = SystemClock.uptimeMillis();
         if (e == 1 && y - startY > need) {
-            boolean quick = (y - startY) > s.y * 0.45f || now - shadeOpenedAt < 20_000;
+            // 6.4: sağ yarıdan çəkmək = idarə mərkəzi / sürətli ayarlar (Wi-Fi burada), sol yarı = bildirişlər
+            boolean quick = startX > s.x * 0.5f || (y - startY) > s.y * 0.45f || now - shadeOpenedAt < 20_000;
             global(quick ? AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS
                          : AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS);
             shadeOpenedAt = quick ? 0 : now;

@@ -52,6 +52,15 @@ final class HostPrefs {
         return p(c).getBoolean("audio", true);
     }
 
+    /** 6.4: səs kompüterə ötürüləndə telefonun öz dinamikini səssiz et (standart: bəli). */
+    static boolean muteLocal(Context c) {
+        return p(c).getBoolean("mute_local", true);
+    }
+
+    static void setMuteLocal(Context c, boolean on) {
+        p(c).edit().putBoolean("mute_local", on).apply();
+    }
+
     // ------------------------------------------------------------ video rejimi (5.3)
     // "auto" (standart) — H.264-ü özü sınayır; bu telefonda alınmasa JPEG-ə keçir və bunu 3 gün yadda saxlayır.
     // "h264" — həmişə H.264 sına.  "jpeg" — həmişə JPEG.

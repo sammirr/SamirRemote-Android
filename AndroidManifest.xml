@@ -31,6 +31,9 @@
     <queries>
         <package android:name="com.tailscale.ipn" />
         <package android:name="com.android.vending" />
+        <!-- the phone's own Settings labels (setup wizard shows the real menu names) -->
+        <package android:name="com.android.settings" />
+        <package android:name="com.samsung.android.settings" />
         <!-- brand security apps (autostart / pop-up / battery screens of the setup wizard) -->
         <package android:name="com.miui.securitycenter" />
         <package android:name="com.miui.powerkeeper" />
@@ -44,6 +47,11 @@
         <package android:name="com.hihonor.systemmanager" />
         <package android:name="com.transsion.phonemaster" />
         <package android:name="com.asus.mobilemanager" />
+        <package android:name="com.samsung.android.lool" />
+        <package android:name="com.oplus.battery" />
+        <package android:name="com.meizu.safe" />
+        <package android:name="com.zte.heartyservice" />
+        <package android:name="com.lenovo.security" />
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="https" />

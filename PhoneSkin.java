@@ -21,7 +21,7 @@ import java.util.Locale;
  * to THIS phone, with the exact menu path in AZ/EN.
  */
 final class PhoneSkin {
-    enum Family { XIAOMI, SAMSUNG, VIVO, OPPO, HUAWEI, HONOR, TRANSSION, ASUS, GOOGLE, MOTOROLA, OTHER }
+    enum Family { XIAOMI, SAMSUNG, VIVO, OPPO, HUAWEI, HONOR, TRANSSION, ASUS, MEIZU, ZTE, LENOVO, GOOGLE, MOTOROLA, OTHER }
 
     /** State of Android 13+'s "restricted settings" lock for this app. */
     enum Restrict {
@@ -51,70 +51,122 @@ final class PhoneSkin {
     }
 
     // ------------------------------------------------------------ detection
+    /**
+     * Three layers, so phones sold under other names are recognised too:
+     * 1) the system skin's own version property (POCO/Redmi = MIUI/HyperOS, OnePlus = ColorOS …),
+     * 2) the brand / manufacturer name, 3) the brand's security app installed on the phone.
+     * Anything else gets the standard Android steps (no extra hidden settings exist there).
+     */
     private static PhoneSkin detect(Context c) {
         String man = lower(Build.MANUFACTURER), br = lower(Build.BRAND);
         String both = man + " " + br;
+        String hyper = prop("ro.mi.os.version.name"), miui = prop("ro.miui.ui.version.name");
+        String oneui = prop("ro.build.version.oneui");
+        String vivoOs = prop("ro.vivo.os.build.display.id"), vivoVer = prop("ro.vivo.os.version");
+        String oplus = firstNonEmpty(prop("ro.build.version.oplusrom"), prop("ro.build.version.opporom"));
+        String magic = prop("ro.build.version.magic"), emui = prop("ro.build.version.emui");
+        String harmony = prop("hw_sc.build.platform.version"), flyme = prop("ro.build.display.id");
+
         Family f;
+        // 1) skin properties — the most reliable signal
+        if (!hyper.isEmpty() || !miui.isEmpty()) f = Family.XIAOMI;
+        else if (!oneui.isEmpty()) f = Family.SAMSUNG;
+        else if (!vivoOs.isEmpty() || !vivoVer.isEmpty()) f = Family.VIVO;
+        else if (!oplus.isEmpty()) f = Family.OPPO;
+        else if (!magic.isEmpty() || has(both, "honor")) f = Family.HONOR;
+        else if (!emui.isEmpty()) f = Family.HUAWEI;
+        // 2) brand / manufacturer
+        else if (has(both, "xiaomi", "redmi", "poco", "blackshark", "black shark")) f = Family.XIAOMI;
+        else if (has(both, "samsung")) f = Family.SAMSUNG;
+        else if (has(both, "vivo", "iqoo")) f = Family.VIVO;
+        else if (has(both, "oppo", "realme", "oneplus", "oplus")) f = Family.OPPO;
+        else if (has(both, "huawei")) f = Family.HUAWEI;
+        else if (has(both, "tecno", "infinix", "itel", "transsion")) f = Family.TRANSSION;
+        else if (has(both, "asus")) f = Family.ASUS;
+        else if (has(both, "meizu")) f = Family.MEIZU;
+        else if (has(both, "zte", "nubia", "redmagic")) f = Family.ZTE;
+        else if (has(both, "lenovo")) f = Family.LENOVO;
+        else if (has(both, "google")) f = Family.GOOGLE;
+        else if (has(both, "motorola")) f = Family.MOTOROLA;
+        // 3) the brand's security / power app on the phone (rebadged or unusual brand names)
+        else if (installed(c, "com.miui.securitycenter")) f = Family.XIAOMI;
+        else if (installed(c, "com.samsung.android.lool")) f = Family.SAMSUNG;
+        else if (installed(c, "com.vivo.permissionmanager") || installed(c, "com.iqoo.secure")) f = Family.VIVO;
+        else if (installed(c, "com.coloros.safecenter") || installed(c, "com.oplus.battery")) f = Family.OPPO;
+        else if (installed(c, "com.hihonor.systemmanager")) f = Family.HONOR;
+        else if (installed(c, "com.huawei.systemmanager")) f = Family.HUAWEI;
+        else if (installed(c, "com.transsion.phonemaster")) f = Family.TRANSSION;
+        else if (installed(c, "com.meizu.safe")) f = Family.MEIZU;
+        else if (installed(c, "com.zte.heartyservice")) f = Family.ZTE;
+        else if (installed(c, "com.asus.mobilemanager")) f = Family.ASUS;
+        else f = Family.OTHER;
+
         String brand, skin = "";
-        if (has(both, "xiaomi", "redmi", "poco", "blackshark")) {
-            f = Family.XIAOMI;
-            brand = has(br, "poco") ? "POCO" : has(br, "redmi") ? "Redmi" : "Xiaomi";
-            String hyper = prop("ro.mi.os.version.name");          // "OS2.0"
-            String miui = prop("ro.miui.ui.version.name");         // "V140"
-            if (!hyper.isEmpty()) skin = "HyperOS " + hyper.replaceFirst("(?i)^OS", "");
-            else if (!miui.isEmpty()) {
-                String d = miui.replaceAll("[^0-9]", "");                // "140" → 14, "125" → 12.5
-                skin = "MIUI " + (d.length() == 3 ? d.substring(0, 2) + (d.charAt(2) == '0' ? "" : "." + d.charAt(2)) : d);
-            }
-        } else if (has(both, "samsung")) {
-            f = Family.SAMSUNG;
-            brand = "Samsung";
-            String one = prop("ro.build.version.oneui");          // "60100" → 6.1
-            try {
-                int v = Integer.parseInt(one);
-                skin = "One UI " + (v / 10000) + "." + ((v / 100) % 100);
-            } catch (Exception ignored) {
-                skin = "One UI";
-            }
-        } else if (has(both, "vivo", "iqoo")) {
-            f = Family.VIVO;
-            brand = has(br, "iqoo") ? "iQOO" : "vivo";
-            String os = prop("ro.vivo.os.build.display.id");      // "OriginOS 4" / "FuntouchOS_14"
-            if (os.isEmpty()) os = prop("ro.vivo.os.name") + " " + prop("ro.vivo.os.version");
-            skin = os.replace('_', ' ').trim();
-        } else if (has(both, "oppo", "realme", "oneplus", "oplus")) {
-            f = Family.OPPO;
-            brand = has(both, "oneplus") ? "OnePlus" : has(both, "realme") ? "realme" : "OPPO";
-            String v = prop("ro.build.version.oplusrom");         // "V14.0"
-            if (v.isEmpty()) v = prop("ro.build.version.opporom");
-            String name = brand.equals("OnePlus") ? "OxygenOS" : brand.equals("realme") ? "realme UI" : "ColorOS";
-            skin = (name + " " + v.replaceFirst("(?i)^V", "")).trim();
-        } else if (has(both, "honor")) {
-            f = Family.HONOR;
-            brand = "HONOR";
-            skin = prop("ro.build.version.magic").replace('_', ' ').replace("MagicUI", "MagicOS").trim();
-        } else if (has(both, "huawei")) {
-            f = Family.HUAWEI;
-            brand = "Huawei";
-            String harmony = prop("hw_sc.build.platform.version");
-            skin = !harmony.isEmpty() ? "HarmonyOS " + harmony
-                    : prop("ro.build.version.emui").replace("EmotionUI_", "EMUI ").trim();
-        } else if (has(both, "tecno", "infinix", "itel", "transsion")) {
-            f = Family.TRANSSION;
-            brand = has(both, "tecno") ? "TECNO" : has(both, "infinix") ? "Infinix" : "itel";
-            skin = brand.equals("TECNO") ? "HiOS" : brand.equals("Infinix") ? "XOS" : "itel OS";
-        } else if (has(both, "asus")) {
-            f = Family.ASUS;
-            brand = "ASUS";
-        } else if (has(both, "google")) {
-            f = Family.GOOGLE;
-            brand = "Google";
-        } else if (has(both, "motorola", "lenovo")) {
-            f = Family.MOTOROLA;
-            brand = "Motorola";
-        } else {
-            f = Family.OTHER;
-            brand = Build.MANUFACTURER == null ? "Android" : cap(Build.MANUFACTURER);
+        switch (f) {
+            case XIAOMI:
+                brand = has(both, "poco") ? "POCO" : has(both, "redmi") ? "Redmi" : "Xiaomi";
+                if (!hyper.isEmpty()) skin = "HyperOS " + hyper.replaceFirst("(?i)^OS", "");
+                else if (!miui.isEmpty()) {
+                    String d = miui.replaceAll("[^0-9]", "");                // "140" → 14, "125" → 12.5
+                    skin = "MIUI " + (d.length() == 3 ? d.substring(0, 2) + (d.charAt(2) == '0' ? "" : "." + d.charAt(2)) : d);
+                } else skin = "MIUI / HyperOS";
+                break;
+            case SAMSUNG:
+                brand = "Samsung";
+                try {
+                    int v = Integer.parseInt(oneui);                        // "60100" → 6.1
+                    skin = "One UI " + (v / 10000) + "." + ((v / 100) % 100);
+                } catch (Exception ignored) {
+                    skin = "One UI";
+                }
+                break;
+            case VIVO:
+                brand = has(both, "iqoo") ? "iQOO" : "vivo";
+                skin = (!vivoOs.isEmpty() ? vivoOs : prop("ro.vivo.os.name") + " " + vivoVer).replace('_', ' ').trim();
+                if (skin.isEmpty()) skin = "Funtouch OS / OriginOS";
+                break;
+            case OPPO:
+                brand = has(both, "oneplus") ? "OnePlus" : has(both, "realme") ? "realme" : "OPPO";
+                String name = brand.equals("OnePlus") ? "OxygenOS" : brand.equals("realme") ? "realme UI" : "ColorOS";
+                skin = (name + " " + oplus.replaceFirst("(?i)^V", "")).trim();
+                break;
+            case HONOR:
+                brand = "HONOR";
+                skin = magic.isEmpty() ? "MagicOS" : magic.replace('_', ' ').replace("MagicUI", "MagicOS").trim();
+                break;
+            case HUAWEI:
+                brand = "Huawei";
+                skin = !harmony.isEmpty() ? "HarmonyOS " + harmony
+                        : emui.isEmpty() ? "EMUI" : emui.replace("EmotionUI_", "EMUI ").trim();
+                break;
+            case TRANSSION:
+                brand = has(both, "tecno") ? "TECNO" : has(both, "infinix") ? "Infinix" : has(both, "itel") ? "itel" : cap(man);
+                skin = brand.equals("TECNO") ? "HiOS" : brand.equals("Infinix") ? "XOS" : brand.equals("itel") ? "itel OS" : "HiOS / XOS";
+                break;
+            case MEIZU:
+                brand = "Meizu";
+                skin = flyme.toLowerCase(Locale.ROOT).contains("flyme") ? flyme : "Flyme";
+                break;
+            case ZTE:
+                brand = has(both, "nubia", "redmagic") ? "nubia" : "ZTE";
+                skin = "MyOS";
+                break;
+            case LENOVO:
+                brand = "Lenovo";
+                skin = "ZUI";
+                break;
+            case ASUS:
+                brand = "ASUS";
+                break;
+            case GOOGLE:
+                brand = "Google";
+                break;
+            case MOTOROLA:
+                brand = "Motorola";
+                break;
+            default:
+                brand = niceBrand(Build.BRAND, Build.MANUFACTURER);
+                break;
         }
         String model = firstNonEmpty(prop("ro.product.marketname"), prop("ro.product.vendor.marketname"),
                 prop("ro.vendor.oplus.market.name"), prop("ro.vivo.market.name"),
@@ -122,15 +174,42 @@ final class PhoneSkin {
         return new PhoneSkin(f, brand, skin, model == null ? "" : model);
     }
 
+    /** true if this brand hides extra settings (autostart / pop-ups / own battery saver). */
+    boolean hasBrandProfile() {
+        return autostartPath() != null || popupPath() != null || batteryPath() != null;
+    }
+
+    private static boolean installed(Context c, String pkg) {
+        try {
+            c.getPackageManager().getPackageInfo(pkg, 0);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /** "POCO X6 Pro · HyperOS 2.0 · Android 15" */
     String describe() {
-        StringBuilder b = new StringBuilder();
-        String m = model;
-        if (m.isEmpty() || !lower(m).contains(lower(brand))) b.append(brand).append(' ');
-        b.append(m);
+        String m = model.trim();
+        String name = m.isEmpty() ? brand : lower(m).contains(lower(brand)) ? m : brand + " " + m;
+        StringBuilder b = new StringBuilder(name);
         if (!skin.isEmpty()) b.append(" · ").append(skin);
         b.append(" · Android ").append(Build.VERSION.RELEASE);
-        return b.toString().trim();
+        return b.toString();
+    }
+
+    /** Brand as people know it: "Nokia" (not "HMD Global"), "LG" (not "LGE"). */
+    private static String niceBrand(String brand, String man) {
+        String b = brand == null ? "" : brand.trim(), m = man == null ? "" : man.trim();
+        String x = !b.isEmpty() && !lower(b).equals("android") ? b : m;
+        switch (lower(x)) {
+            case "": return "Android";
+            case "lge": case "lg": return "LG";
+            case "htc": return "HTC";
+            case "hmd global": return "Nokia";
+            case "tcl": case "sharp": case "blu": case "zte": return x.toUpperCase(Locale.ROOT);
+            default: return x.equals(lower(x)) || x.equals(x.toUpperCase(Locale.ROOT)) ? cap(lower(x)) : x;
+        }
     }
 
     // ------------------------------------------------------------ restricted settings
@@ -229,6 +308,15 @@ final class PhoneSkin {
             case ASUS:
                 return L.t("Mobile Manager → Avtomatik başlatma meneceri → SamirBeam → AÇ",
                         "Mobile Manager → Auto-start Manager → SamirBeam → ON");
+            case MEIZU:
+                return L.t("Təhlükəsizlik → İcazələr → Arxa fonda işləmə (Avtostart) → SamirBeam → AÇ",
+                        "Security → Permissions → Background running (Auto-start) → SamirBeam → ON");
+            case ZTE:
+                return L.t("Ayarlar → Tətbiqlər → Avtomatik başlatma → SamirBeam → AÇ",
+                        "Settings → Apps → Auto-start → SamirBeam → ON");
+            case LENOVO:
+                return L.t("Ayarlar → Tətbiqlər → Arxa fon idarəsi → SamirBeam → İcazə ver",
+                        "Settings → Apps → Background management → SamirBeam → Allow");
             default:
                 return null;
         }
@@ -282,7 +370,8 @@ final class PhoneSkin {
     /** Brands that clear apps from Recents aggressively. */
     boolean needsRecentsLock() {
         return family == Family.XIAOMI || family == Family.VIVO || family == Family.OPPO
-                || family == Family.HUAWEI || family == Family.HONOR || family == Family.TRANSSION;
+                || family == Family.HUAWEI || family == Family.HONOR || family == Family.TRANSSION
+                || family == Family.MEIZU || family == Family.ZTE;
     }
 
     String recentsLockHow() {
@@ -293,6 +382,79 @@ final class PhoneSkin {
                             + "When HyperOS clears it, Accessibility can be switched off by itself — the lock stops that.");
         return L.t("Son tətbiqlər düyməsi → SamirBeam kartını basıb saxla (və ya aşağı çək) → 🔒 Kilidlə.",
                 "Recents button → long-press (or pull down) the SamirBeam card → 🔒 Lock.");
+    }
+
+    // ------------------------------------------------------------ the phone's own words
+    /**
+     * Reads labels straight from this phone's Settings app (in the phone's language), e.g. the real name
+     * of the "Downloaded apps" section. Unknown resource names are skipped; returns "" if none exist.
+     */
+    static String sysLabel(Context c, String... names) {
+        for (String pkg : new String[]{"com.android.settings", "com.samsung.android.settings"}) {
+            try {
+                android.content.res.Resources r = c.getPackageManager().getResourcesForApplication(pkg);
+                for (String n : names) {
+                    int id = r.getIdentifier(n, "string", pkg);
+                    if (id != 0) {
+                        String v = r.getString(id).trim();
+                        if (!v.isEmpty() && v.length() < 60 && !v.contains("%")) return v;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return "";
+    }
+
+    /** "“Downloaded apps”" — the phone's own name of the section when it can be read, ours otherwise. */
+    String accessibilitySectionLive(Context c) {
+        String live = sysLabel(c, "user_installed_services_category_title", "downloaded_services_category_title");
+        return live.isEmpty() ? accessibilitySection() : "“" + live + "”";
+    }
+
+    /** The phone's own words for "Allow restricted settings" (empty if it can't be read). */
+    static String allowRestrictedLive(Context c) {
+        return sysLabel(c, "app_restricted_settings_lockscreen_title", "allow_restricted_settings");
+    }
+
+    /** Words the live pointer looks for on each brand screen, most specific first (several languages). */
+    List<String> autostartWords(Context c) {
+        List<String> w = words("autostart", "auto-start", "auto start", "auto launch", "auto-launch", "app launch",
+                "avtomatik başla", "avtostart", "автозапуск", "otomatik başlat", "background running",
+                "arxa fonda işlə", "запуск приложений");
+        return w;
+    }
+
+    List<String> popupWords(Context c) {
+        return words("pop-up", "popup", "background pop", "arxa fonda işləyərkən", "açılan pəncərə",
+                "всплывающ", "açılır pencere", "show on lock", "display on lock", "kilid ekran",
+                "экране блокировки", "kilit ekran");
+    }
+
+    List<String> batteryWords(Context c) {
+        List<String> w = words(sysLabel(c, "manager_battery_usage_unrestricted_title", "battery_unrestricted_title",
+                        "manager_battery_usage_unrestricted_only"),
+                "no restrictions", "unrestricted", "məhdudiyyət yoxdur", "məhdudiyyətsiz", "без ограничений",
+                "kısıtlama yok", "kısıtlamasız", "high background", "allow background activity",
+                "background activity", "never sleeping", "battery saver", "batareya qənaət", "контроль активности",
+                "экономия заряда", "pil tasarruf");
+        return w;
+    }
+
+    static List<String> overlayWords(Context c) {
+        return words(sysLabel(c, "permit_draw_overlay", "allow_overlay_description"),
+                "display over other apps", "appear on top", "üstündə göstər", "поверх других", "diğer uygulamaların üzerinde");
+    }
+
+    static List<String> storageWords(Context c) {
+        return words(sysLabel(c, "permit_manage_external_storage"),
+                "manage all files", "all files", "bütün fayllar", "всеми файлами", "tüm dosya");
+    }
+
+    private static List<String> words(String... w) {
+        List<String> l = new ArrayList<>();
+        for (String x : w) if (x != null && !x.trim().isEmpty()) l.add(x);
+        return l;
     }
 
     // ------------------------------------------------------------ intents
@@ -327,6 +489,16 @@ final class PhoneSkin {
             case ASUS:
                 l.add(cmp("com.asus.mobilemanager", "com.asus.mobilemanager.autostart.AutoStartActivity"));
                 l.add(cmp("com.asus.mobilemanager", "com.asus.mobilemanager.entry.FunctionActivity"));
+                break;
+            case MEIZU:
+                l.add(cmp("com.meizu.safe", "com.meizu.safe.permission.SmartBGActivity"));
+                l.add(cmp("com.meizu.safe", "com.meizu.safe.security.HomeActivity"));
+                break;
+            case ZTE:
+                l.add(cmp("com.zte.heartyservice", "com.zte.heartyservice.autorun.AppAutoRunManager"));
+                break;
+            case LENOVO:
+                l.add(cmp("com.lenovo.security", "com.lenovo.security.purebackground.PureBackgroundActivity"));
                 break;
             default:
                 break;

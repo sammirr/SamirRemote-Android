@@ -73,7 +73,14 @@ public class SetupActivity extends Activity {
         root.addView(sub);
 
         TextView dev = Ui.text(this, "📱 " + L.t("Bu telefon: ", "This phone: ") + skin.describe()
-                + "\n" + L.t("Addımlar bu telefona uyğun seçilib.", "The steps are tailored to this phone."),
+                + "\n" + (skin.hasBrandProfile()
+                        ? L.t("✓ Tanındı: " + skin.brand + " öz gizli ayarları da aşağıda göstərilir.",
+                        "✓ Recognised: " + skin.brand + "'s own hidden settings are shown below too.")
+                        : L.t("✓ Tanındı: bu telefonda standart Android addımları kifayətdir.",
+                        "✓ Recognised: the standard Android steps are enough on this phone."))
+                + (skin.family == PhoneSkin.Family.OTHER
+                        ? L.t("\nMenyu adları bir az fərqli ola bilər — düymələr özü düz ayarı açır.",
+                        "\nMenu names may differ a little — the buttons open the right setting themselves.") : ""),
                 13, Ui.TEXT, false);
         dev.setBackground(Ui.card(this, Ui.PANEL, 10, Ui.ACCENT_LINE));
         dev.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
@@ -98,6 +105,7 @@ public class SetupActivity extends Activity {
     protected void onResume() {
         super.onResume();
         OverlayGuide.stop(this);          // back in the wizard → the floating hint has done its job
+        Pointer.stop();
         rebuild();
     }
 
@@ -138,7 +146,8 @@ public class SetupActivity extends Activity {
         Req acc = req(L.t("İdarə icazəsi (Əlçatanlıq)", "Control permission (Accessibility)"),
                 L.t("Kompüter telefona toxunub yaza bilsin deyə lazımdır. Ən vacib addım budur.\n",
                         "Needed so the computer can tap and type on the phone. This is the most important step.\n")
-                        + "📍 " + skin.accessibilityPath() + accHint,
+                        + "📍 " + skin.accessibilityPath() + liveName(PhoneSkin.sysLabel(this,
+                        "user_installed_services_category_title", "downloaded_services_category_title")) + accHint,
                 L.t("Açıqdır", "On"), L.t("Bağlıdır — aç", "Off — turn on"),
                 () -> RemoteInputService.isEnabled(this) ? READY : NEEDED,
                 L.t("Əlçatanlığı aç", "Open Accessibility"), this::openAccessibilityGuided);
@@ -193,7 +202,8 @@ public class SetupActivity extends Activity {
                                     + "back by itself after a restart or after locking.\n") + "📍 " + as,
                     L.t("Avtostart ayarını aç", "Open Autostart setting"),
                     () -> openBrand(skin.autostartIntents(this),
-                            L.t("👇 SamirBeam-ı tap → Avtostart AÇ", "👇 Find SamirBeam → Autostart ON"), as)));
+                            L.t("👇 SamirBeam-ı tap → Avtostart AÇ", "👇 Find SamirBeam → Autostart ON"), as,
+                            skin.autostartWords(this))));
         }
         String pp = skin.popupPath();
         if (pp != null) {
@@ -203,7 +213,8 @@ public class SetupActivity extends Activity {
                             + "📍 " + pp,
                     L.t("İcazələri aç", "Open permissions"),
                     () -> openBrand(skin.popupIntents(this),
-                            L.t("👇 Arxa fonda pəncərə → İcazə ver", "👇 Background pop-ups → Allow"), pp)));
+                            L.t("👇 Arxa fonda pəncərə → İcazə ver", "👇 Background pop-ups → Allow"), pp,
+                            skin.popupWords(this))));
         }
         String bp = skin.batteryPath();
         if (bp != null) {
@@ -213,7 +224,8 @@ public class SetupActivity extends Activity {
                                     + "Android's battery optimization.\n") + "📍 " + bp,
                     L.t("Batareya ayarını aç", "Open battery setting"),
                     () -> openBrand(skin.batteryIntents(this),
-                            L.t("👇 Məhdudiyyət yoxdur / Unrestricted seç", "👇 Choose No restrictions / Unrestricted"), bp)));
+                            L.t("👇 Məhdudiyyət yoxdur / Unrestricted seç", "👇 Choose No restrictions / Unrestricted"), bp,
+                            skin.batteryWords(this))));
         }
         if (skin.needsRecentsLock()) {
             Req lk = manual("recents_lock", L.t("Son tətbiqlərdə kilidlə 🔒", "Lock in Recents 🔒"),
@@ -262,7 +274,8 @@ public class SetupActivity extends Activity {
                 L.t("Tətbiqlər siyahısı açılacaq → SamirBeam-a ÖZÜN toxun (proqramın açdığı səhifədə Android bu "
                                 + "seçimi gizlədir) → ", "The app list opens → tap SamirBeam YOURSELF (Android hides this "
                                 + "option on a page the app opens itself) → ")
-                        + skin.restrictedWhere() + L.t(" → PIN/barmaq izi.", " → PIN/fingerprint.")
+                        + skin.restrictedWhere() + liveName(PhoneSkin.allowRestrictedLive(this))
+                        + L.t(" → PIN/barmaq izi.", " → PIN/fingerprint.")
                         + L.t("\nVə ya: ana ekranda SamirBeam ikonunu basıb saxla → ⓘ Tətbiq məlumatı.",
                         "\nOr: long-press the SamirBeam icon on the home screen → ⓘ App info."),
                 L.t("Tətbiqlər siyahısını aç", "Open the app list"), this::openAppListForRestricted);
@@ -290,6 +303,11 @@ public class SetupActivity extends Activity {
                 null, null);
         s4.sub = true;
         r.add(s4);
+    }
+
+    /** " (on this phone: “…”)" when the phone's own label could be read. */
+    private static String liveName(String live) {
+        return live == null || live.isEmpty() ? "" : L.t(" (bu telefonda: “", " (on this phone: “") + live + "”)";
     }
 
     private Req req(String title, String desc, String done, String todo, Check check, String label, Runnable action) {
@@ -338,6 +356,11 @@ public class SetupActivity extends Activity {
                 : L.t("Çatışmayan: ", "Missing: ") + need + L.t(" addım. Narıncı kartlara bax.", " step(s). See the orange cards.");
         if (manual > 0) txt += L.t("\nBu telefon üçün əl ilə: ", "\nManual for this phone: ") + manual
                 + L.t(" (mavi kartlar)", " (blue cards)");
+        txt += RemoteInputService.instance != null
+                ? L.t("\n👉 Canlı göstərici açıqdır: düyməyə basanda ayarlarda düz yeri özü tapıb çərçivə ilə göstərəcək.",
+                "\n👉 Live pointer is on: after a button, it finds the right place in Settings and frames it for you.")
+                : L.t("\nƏlçatanlıq açılandan sonra sihirbaz ayarlarda düz yeri özü tapıb göstərəcək.",
+                "\nOnce Accessibility is on, the wizard will find and show the right place in Settings itself.");
         banner.setText(txt);
         banner.setTextColor(Ui.TEXT);
         banner.setBackground(Ui.round(this, ready ? Ui.GREEN : Ui.PANEL, 10));
@@ -428,7 +451,8 @@ public class SetupActivity extends Activity {
         l.add(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
         l.add(PhoneSkin.appDetails(this));
         if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
-        else toast(L.t("SamirBeam → “İcazə ver” açarını aç", "SamirBeam → turn on “Allow”"));
+        else if (!Pointer.start(this, PhoneSkin.overlayWords(this), L.t("SamirBeam → icazə ver", "SamirBeam → allow")))
+            toast(L.t("SamirBeam → “İcazə ver” açarını aç", "SamirBeam → turn on “Allow”"));
     }
 
     private void notificationFlow() {
@@ -460,6 +484,7 @@ public class SetupActivity extends Activity {
                     Uri.parse("package:" + getPackageName())));
             l.add(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
+            else Pointer.start(this, PhoneSkin.storageWords(this), L.t("icazə ver", "allow"));
         } else {
             requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE",
                     "android.permission.READ_EXTERNAL_STORAGE"}, REQ_STORAGE);
@@ -475,13 +500,23 @@ public class SetupActivity extends Activity {
     }
 
     /** Opens a brand screen (first that exists) and floats the path above it. */
-    private void openBrand(List<Intent> intents, String hintTitle, String path) {
+    private void openBrand(List<Intent> intents, String hintTitle, String path, List<String> words) {
         if (PhoneSkin.startFirst(this, intents)) {
-            if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, hintTitle, "📍 " + path, false);
-            else toast(hintTitle);
+            guide(hintTitle, "📍 " + path, words);
         } else {
             toast(L.t("Bu ayarı əl ilə aç: ", "Open this setting manually: ") + path);
         }
+    }
+
+    /**
+     * After the control permission is on, the live pointer reads the open Settings page, scrolls to the
+     * right row and frames it. Before that (Android doesn't let any app read the screen yet) the
+     * floating text hint is used instead.
+     */
+    private void guide(String title, String body, List<String> words) {
+        if (Pointer.start(this, words, title.replace("👇", "").trim())) return;
+        if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, title, body, false);
+        else toast(title);
     }
 
     private void openPlayProtect() {
@@ -513,11 +548,11 @@ public class SetupActivity extends Activity {
             toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
             return;
         }
+        String sec = skin.accessibilitySectionLive(this);
         if (OverlayGuide.canDraw(this)) {
-            OverlayGuide.start(this, L.t("👇 " + skin.accessibilitySection() + " → SamirBeam",
-                    "👇 " + skin.accessibilitySection() + " → SamirBeam"), null, true);
+            OverlayGuide.start(this, "👇 " + sec + " → SamirBeam", null, true);
         } else {
-            toast(L.t(skin.accessibilitySection() + " → SamirBeam → aç", skin.accessibilitySection() + " → SamirBeam → on"));
+            toast(sec + " → SamirBeam → " + L.t("aç", "on"));
         }
     }
 
@@ -528,7 +563,10 @@ public class SetupActivity extends Activity {
             return;
         }
         String t = L.t("👇 Siyahıda SamirBeam-a toxun", "👇 Tap SamirBeam in the list");
-        if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, t, "→ " + skin.restrictedWhere(), false);
+        String live = PhoneSkin.allowRestrictedLive(this);
+        String where = live.isEmpty() ? skin.restrictedWhere()
+                : skin.restrictedWhere() + L.t("\nBu telefonda adı: “", "\nOn this phone it is called: “") + live + "”";
+        if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, t, "→ " + where, false);
         else toast(t);
     }
 

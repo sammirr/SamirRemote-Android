@@ -203,7 +203,7 @@ public class SetupActivity extends Activity {
                     L.t("Avtostart ayarını aç", "Open Autostart setting"),
                     () -> openBrand(skin.autostartIntents(this),
                             L.t("👇 SamirBeam-ı tap → Avtostart AÇ", "👇 Find SamirBeam → Autostart ON"), as,
-                            skin.autostartWords(this))));
+                            skin.autostartWords(this), "autostart")));
         }
         String pp = skin.popupPath();
         if (pp != null) {
@@ -214,18 +214,19 @@ public class SetupActivity extends Activity {
                     L.t("İcazələri aç", "Open permissions"),
                     () -> openBrand(skin.popupIntents(this),
                             L.t("👇 Arxa fonda pəncərə → İcazə ver", "👇 Background pop-ups → Allow"), pp,
-                            skin.popupWords(this))));
+                            skin.popupWords(this), "popup")));
         }
         String bp = skin.batteryPath();
         if (bp != null) {
-            r.add(manual("battery_" + skin.family.name().toLowerCase(), L.t(brand + " batareya qənaəti", brand + " battery saver"),
+            String bkey = "battery_" + skin.family.name().toLowerCase(java.util.Locale.ROOT);
+            r.add(manual(bkey, L.t(brand + " batareya qənaəti", brand + " battery saver"),
                     L.t(brand + " Android-in öz batareya ayarından əlavə, özünün ayrıca qənaət rejimi ilə də "
                                     + "proqramları bağlayır.\n", brand + " also stops apps with its own saver on top of "
                                     + "Android's battery optimization.\n") + "📍 " + bp,
                     L.t("Batareya ayarını aç", "Open battery setting"),
                     () -> openBrand(skin.batteryIntents(this),
                             L.t("👇 Məhdudiyyət yoxdur / Unrestricted seç", "👇 Choose No restrictions / Unrestricted"), bp,
-                            skin.batteryWords(this))));
+                            skin.batteryWords(this), bkey)));
         }
         if (skin.needsRecentsLock()) {
             Req lk = manual("recents_lock", L.t("Son tətbiqlərdə kilidlə 🔒", "Lock in Recents 🔒"),
@@ -357,8 +358,10 @@ public class SetupActivity extends Activity {
         if (manual > 0) txt += L.t("\nBu telefon üçün əl ilə: ", "\nManual for this phone: ") + manual
                 + L.t(" (mavi kartlar)", " (blue cards)");
         txt += RemoteInputService.instance != null
-                ? L.t("\n👉 Canlı göstərici açıqdır: düyməyə basanda ayarlarda düz yeri özü tapıb çərçivə ilə göstərəcək.",
-                "\n👉 Live pointer is on: after a button, it finds the right place in Settings and frames it for you.")
+                ? L.t("\n👉 Canlı göstərici açıqdır: düyməyə bas — ayarlarda düz yeri özü tapıb ekranın ortasına "
+                        + "gətirir, çərçivə ilə göstərir, sən açanda “✓ Hazırdır” deyib səni bura qaytarır.",
+                "\n👉 Live pointer is on: tap a button — it finds the right place in Settings, brings it to the middle "
+                        + "of the screen, frames it, and when you turn it on says “✓ Done” and brings you back here.")
                 : L.t("\nƏlçatanlıq açılandan sonra sihirbaz ayarlarda düz yeri özü tapıb göstərəcək.",
                 "\nOnce Accessibility is on, the wizard will find and show the right place in Settings itself.");
         banner.setText(txt);
@@ -451,8 +454,12 @@ public class SetupActivity extends Activity {
         l.add(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
         l.add(PhoneSkin.appDetails(this));
         if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
-        else if (!Pointer.start(this, PhoneSkin.overlayWords(this), L.t("SamirBeam → icazə ver", "SamirBeam → allow")))
-            toast(L.t("SamirBeam → “İcazə ver” açarını aç", "SamirBeam → turn on “Allow”"));
+        else {
+            Context a = getApplicationContext();
+            if (!Pointer.start(this, PhoneSkin.overlayWords(this), L.t("SamirBeam → açarı aç", "SamirBeam → turn on"),
+                    () -> OverlayGuide.canDraw(a), null))
+                toast(L.t("SamirBeam → “İcazə ver” açarını aç", "SamirBeam → turn on “Allow”"));
+        }
     }
 
     private void notificationFlow() {
@@ -461,8 +468,11 @@ public class SetupActivity extends Activity {
                 || !prefs().getBoolean("asked_notif", false)) {
             prefs().edit().putBoolean("asked_notif", true).apply();
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+            pointAt(PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), "android.permission.POST_NOTIFICATIONS");
         } else {
             openNotificationSettings();
+            pointAt(PhoneSkin.notificationWords(this), L.t("bildirişləri aç", "turn notifications on"),
+                    "android.permission.POST_NOTIFICATIONS");
         }
     }
 
@@ -471,9 +481,11 @@ public class SetupActivity extends Activity {
         if (shouldShowRequestPermissionRationale(perm) || !prefs().getBoolean(k, false)) {
             prefs().edit().putBoolean(k, true).apply();
             requestPermissions(new String[]{perm}, code);
+            pointAt(PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), perm);
         } else {                                      // "don't ask again" → app permissions page
             PhoneSkin.startFirst(this, single(PhoneSkin.appDetails(this)));
-            toast(L.t("İcazələr → Mikrofon → İcazə ver", "Permissions → Microphone → Allow"));
+            if (!pointAt(PhoneSkin.micWords(), L.t("Mikrofon → İcazə ver", "Microphone → Allow"), perm))
+                toast(L.t("İcazələr → Mikrofon → İcazə ver", "Permissions → Microphone → Allow"));
         }
     }
 
@@ -484,7 +496,11 @@ public class SetupActivity extends Activity {
                     Uri.parse("package:" + getPackageName())));
             l.add(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
             if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
-            else Pointer.start(this, PhoneSkin.storageWords(this), L.t("icazə ver", "allow"));
+            else {
+                Context a = getApplicationContext();
+                Pointer.start(this, PhoneSkin.storageWords(this), L.t("açarı aç", "turn on"),
+                        () -> HostPrefs.storageGranted(a), null);
+            }
         } else {
             requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE",
                     "android.permission.READ_EXTERNAL_STORAGE"}, REQ_STORAGE);
@@ -496,13 +512,28 @@ public class SetupActivity extends Activity {
         List<Intent> l = new ArrayList<>();
         l.add(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
         l.add(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
-        if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
+        if (!PhoneSkin.startFirst(this, l)) {
+            toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
+            return;
+        }
+        Context a = getApplicationContext();
+        Pointer.start(this, PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), () -> {
+            PowerManager pm = (PowerManager) a.getSystemService(POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(a.getPackageName());
+        }, null);
+    }
+
+    /** Frames the right button of a permission dialog / page; finished when the permission is granted. */
+    private boolean pointAt(List<String> words, String hint, String perm) {
+        Context a = getApplicationContext();
+        return Pointer.start(this, words, hint,
+                () -> a.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED, null);
     }
 
     /** Opens a brand screen (first that exists) and floats the path above it. */
-    private void openBrand(List<Intent> intents, String hintTitle, String path, List<String> words) {
+    private void openBrand(List<Intent> intents, String hintTitle, String path, List<String> words, String key) {
         if (PhoneSkin.startFirst(this, intents)) {
-            guide(hintTitle, "📍 " + path, words);
+            guide(hintTitle, "📍 " + path, words, key);
         } else {
             toast(L.t("Bu ayarı əl ilə aç: ", "Open this setting manually: ") + path);
         }
@@ -513,8 +544,8 @@ public class SetupActivity extends Activity {
      * right row and frames it. Before that (Android doesn't let any app read the screen yet) the
      * floating text hint is used instead.
      */
-    private void guide(String title, String body, List<String> words) {
-        if (Pointer.start(this, words, title.replace("👇", "").trim())) return;
+    private void guide(String title, String body, List<String> words, String doneKey) {
+        if (Pointer.start(this, words, title.replace("👇", "").trim(), null, doneKey)) return;
         if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, title, body, false);
         else toast(title);
     }
@@ -612,7 +643,17 @@ public class SetupActivity extends Activity {
         if (!PhoneSkin.startFirst(this, single(store))
                 && !PhoneSkin.startFirst(this, single(new Intent(Intent.ACTION_VIEW, Uri.parse(url))))) {
             toast(L.t("Play Store açılmadı", "Couldn't open Play Store"));
+            return;
         }
+        Context a = getApplicationContext();
+        Pointer.start(this, PhoneSkin.installWords(), L.t("Tailscale-i qur", "install Tailscale"), () -> {
+            try {
+                a.getPackageManager().getPackageInfo("com.tailscale.ipn", 0);
+                return true;
+            } catch (Exception e) {
+                return false;
+            }
+        }, null);
     }
 
     @Override

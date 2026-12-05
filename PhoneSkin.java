@@ -121,7 +121,7 @@ final class PhoneSkin {
                 }
                 break;
             case VIVO:
-                brand = has(both, "iqoo") ? "iQOO" : "vivo";
+                brand = has(both + " " + lower(Build.MODEL) + " " + lower(prop("ro.vivo.market.name")), "iqoo") ? "iQOO" : "vivo";
                 skin = (!vivoOs.isEmpty() ? vivoOs : prop("ro.vivo.os.name") + " " + vivoVer).replace('_', ' ').trim();
                 if (skin.isEmpty()) skin = "Funtouch OS / OriginOS";
                 break;
@@ -449,6 +449,26 @@ final class PhoneSkin {
     static List<String> storageWords(Context c) {
         return words(sysLabel(c, "permit_manage_external_storage"),
                 "manage all files", "all files", "bütün fayllar", "всеми файлами", "tüm dosya");
+    }
+
+    /** "Allow" buttons of permission dialogs ("Don't allow" is excluded by the pointer itself). */
+    static List<String> allowWords() {
+        return words("while using the app", "istifadə edərkən", "при использовании", "kullanırken",
+                "allow", "icazə ver", "разрешить", "izin ver", "permitir", "zulassen");
+    }
+
+    static List<String> notificationWords(Context c) {
+        return words(sysLabel(c, "notifications_enabled", "app_notifications_switch_label", "allow_notifications"),
+                "allow notifications", "show notifications", "all samirbeam notifications", "bildirişlərə icazə",
+                "bildirişləri göstər", "разрешить уведомления", "показывать уведомления", "bildirimlere izin");
+    }
+
+    static List<String> micWords() {
+        return words("microphone", "mikrofon", "микрофон");
+    }
+
+    static List<String> installWords() {
+        return words("install", "quraşdır", "установить", "yükle", "yüklə", "instalar", "installieren");
     }
 
     private static List<String> words(String... w) {

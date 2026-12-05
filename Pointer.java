@@ -63,7 +63,8 @@ final class Pointer {
     private String centeredFor = "";      // the target we already moved to the middle
     private Boolean firstChecked;         // the framed switch's state when first seen (null = no switch)
     private String firstFor = "";
-    private boolean finishing;
+    private boolean finishing, typed, gaveUp;
+    private long pageSince;
 
     private Pointer(AccessibilityService s, Context app, List<String> keys, String hint, Done done, String doneKey) {
         this.svc = s;
@@ -147,11 +148,19 @@ final class Pointer {
             hide();
             return;
         }
-        String screen = root.getPackageName() + "|" + firstText(root);
+        int sh = svc.getResources().getDisplayMetrics().heightPixels;
+        int topLimit = (int) (sh * 0.10);
+        // Page identity = window + the texts in the title bar. NOT the first text of the tree: on some
+        // phones (vivo) that is a list row, it changed on every scroll and the search restarted forever
+        // ("goes up and down and never finds the app").
+        String screen = root.getPackageName() + "|" + root.getWindowId() + "|" + headerText(root, (int) (sh * 0.16));
         if (!screen.equals(lastScreen)) {        // another page: start the search afresh
             lastScreen = screen;
             scrolls = 0;
             backward = false;
+            typed = false;
+            gaveUp = false;
+            pageSince = SystemClock.uptimeMillis();
             centeredFor = "";
             stableTicks = 0;
             hide();
@@ -161,9 +170,6 @@ final class Pointer {
             hide();
             return;
         }
-
-        int sh = svc.getResources().getDisplayMetrics().heightPixels;
-        int topLimit = (int) (sh * 0.10);
         AccessibilityNodeInfo bestNode = null;
         Rect best = null;
         int bestRank = Integer.MAX_VALUE;
@@ -177,6 +183,7 @@ final class Pointer {
         Rect r = new Rect();
         List<Object[]> cands = new ArrayList<>();
         boolean appOnScreen = false;
+        AccessibilityNodeInfo searchBox = null;
         while (!q.isEmpty() && seen++ < MAX_NODES) {
             AccessibilityNodeInfo n = q.poll();
             if (n == null || !n.isVisibleToUser()) continue;
@@ -186,6 +193,7 @@ final class Pointer {
                 scrollerRect = new Rect(r);
                 scrollerArea = r.width() * r.height();
             }
+            if (searchBox == null && n.isEditable() && r.top < sh * 0.45) searchBox = n;
             int rank = rank(n);
             if (rank == keys.size() - 1 || textHas(n, "samirbeam")) appOnScreen = true;
             if (rank < Integer.MAX_VALUE && r.top >= topLimit) {
@@ -215,10 +223,23 @@ final class Pointer {
         }
 
         if (best == null) {
-            hide();
             stableTicks = 0;
+            if (gaveUp) return;
+            if (scrolls >= MAX_SCROLLS || scroller == null) {
+                if (scroller == null && SystemClock.uptimeMillis() - pageSince < 3000) return;   // page still loading
+                if (!typed && searchBox != null && typeApp(searchBox)) return;
+                gaveUp = true;                   // say so once instead of moving the list forever
+                showMessage(L.t("Bu səhifədə lazım olan yeri tapa bilmədim. Kartdakı 📍 yolla get və ya siyahıda SamirBeam-ı özün tap.",
+                        "I couldn't find the right place on this page. Follow the 📍 path on the card or find SamirBeam yourself."));
+                return;
+            }
+            hide();
             searchScroll(scroller);
             return;
+        }
+        if (gaveUp) {                            // found after all (user scrolled / typed)
+            gaveUp = false;
+            hide();
         }
 
         String id = bestRank + "|" + keys.get(Math.min(bestRank, keys.size() - 1));
@@ -271,18 +292,76 @@ final class Pointer {
     /** Page through the list looking for the row: down first, then back up. */
     private void searchScroll(AccessibilityNodeInfo scroller) {
         if (scroller == null || scrolls >= MAX_SCROLLS) return;
+        String sig = listSignature(scroller);
         boolean ok = scroller.performAction(backward ? AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                 : AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
-        if (!ok && !backward) {                  // end of the list → try upwards
+        if (ok && sig.equals(lastSig)) ok = false;   // some lists say "ok" at the end without moving
+        lastSig = sig;
+        if (!ok && !backward) {                  // end of the list → search upwards once
             backward = true;
+            lastSig = "";
             ok = scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
         }
         if (ok) {
             scrolls++;
             movedAt = SystemClock.uptimeMillis();
         } else {
-            scrolls = MAX_SCROLLS;               // can't move at all
+            scrolls = MAX_SCROLLS;               // both ends seen → stop moving the list
         }
+    }
+
+    private String lastSig = "";
+
+    /** Texts of the visible rows — equal before/after a scroll means the list didn't move. */
+    private static String listSignature(AccessibilityNodeInfo list) {
+        StringBuilder b = new StringBuilder();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(list);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 120) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            if (n.getText() != null) b.append(n.getText()).append('|');
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+        }
+        return b.toString();
+    }
+
+    /** Types "SamirBeam" into the list's own search box (only a filter — nothing is switched). */
+    private boolean typeApp(AccessibilityNodeInfo box) {
+        typed = true;
+        try {
+            android.os.Bundle a = new android.os.Bundle();
+            a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "SamirBeam");
+            box.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            if (box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a)) {
+                scrolls = 0;
+                backward = false;
+                lastSig = "";
+                movedAt = SystemClock.uptimeMillis();
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /** Texts in the title-bar area (page name), used to tell pages apart. */
+    private static String headerText(AccessibilityNodeInfo root, int maxBottom) {
+        StringBuilder b = new StringBuilder();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(root);
+        int seen = 0;
+        Rect r = new Rect();
+        while (!q.isEmpty() && seen++ < 300) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            n.getBoundsInScreen(r);
+            if (r.top > maxBottom) continue;     // nothing of this subtree is in the title bar
+            if (n.getText() != null && r.bottom <= maxBottom && !n.isEditable()) b.append(n.getText()).append('|');
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+        }
+        return b.toString();
     }
 
     /**
@@ -388,13 +467,37 @@ final class Pointer {
     }
 
     /** The row the user would tap: the node itself or its nearest clickable / checkable parent. */
-    private static AccessibilityNodeInfo tappable(AccessibilityNodeInfo n) {
+    private AccessibilityNodeInfo tappable(AccessibilityNodeInfo n) {
         AccessibilityNodeInfo x = n;
         for (int i = 0; i < 5 && x != null; i++) {
             if (x.isClickable() || x.isCheckable() || x.isLongClickable()) return x;
             x = x.getParent();
         }
+        // Some lists (vivo Autostart…) make only the SWITCH clickable, not the row: take the smallest
+        // parent that holds both the text and a switch/button, as long as it is row-sized.
+        int maxH = (int) (svc.getResources().getDisplayMetrics().heightPixels * 0.22);
+        Rect r = new Rect();
+        x = n.getParent();
+        for (int i = 0; i < 4 && x != null; i++) {
+            x.getBoundsInScreen(r);
+            if (r.height() > maxH) break;
+            if (hasControl(x)) return x;
+            x = x.getParent();
+        }
         return null;
+    }
+
+    private static boolean hasControl(AccessibilityNodeInfo row) {
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(row);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 40) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            if (n.isCheckable() || n.isClickable()) return true;
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+        }
+        return false;
     }
 
     /** Root of the top app window that isn't SamirBeam (Settings, a permission dialog, Play Store…). */
@@ -412,19 +515,6 @@ final class Pointer {
         }
         AccessibilityNodeInfo r = svc.getRootInActiveWindow();
         return r != null && !me.contentEquals(String.valueOf(r.getPackageName())) ? r : null;
-    }
-
-    private static String firstText(AccessibilityNodeInfo root) {
-        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
-        q.add(root);
-        int seen = 0;
-        while (!q.isEmpty() && seen++ < 60) {
-            AccessibilityNodeInfo n = q.poll();
-            if (n == null) continue;
-            if (n.getText() != null && n.getText().length() > 0) return n.getText().toString();
-            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
-        }
-        return "";
     }
 
     // ------------------------------------------------------------ drawing
@@ -448,6 +538,14 @@ final class Pointer {
         } catch (Throwable e) {
             frame = null;
         }
+    }
+
+    /** A note at the top of the screen without a frame (e.g. "not in this list"). */
+    private void showMessage(String s) {
+        int w = svc.getResources().getDisplayMetrics().widthPixels;
+        int h = svc.getResources().getDisplayMetrics().heightPixels;
+        show(new Rect(0, (int) (h * 0.12), w, (int) (h * 0.12)));
+        if (frame != null) frame.setMessage(s);
     }
 
     private void hide() {
@@ -492,6 +590,14 @@ final class Pointer {
             invalidate();
         }
 
+        private boolean messageMode;
+
+        void setMessage(String s) {
+            messageMode = true;
+            text = s;
+            invalidate();
+        }
+
         void setDone(String s) {
             doneMode = true;
             text = s;
@@ -499,9 +605,33 @@ final class Pointer {
             invalidate();
         }
 
+        private List<String> wrap(String s, float maxW) {
+            List<String> out = new ArrayList<>();
+            StringBuilder line = new StringBuilder();
+            for (String w : s.split(" ")) {
+                String t = line.length() == 0 ? w : line + " " + w;
+                if (label.measureText(t) > maxW && line.length() > 0) {
+                    out.add(line.toString());
+                    line = new StringBuilder(w);
+                } else {
+                    line = new StringBuilder(t);
+                }
+            }
+            if (line.length() > 0) out.add(line.toString());
+            return out;
+        }
+
         @Override
         protected void onDraw(Canvas c) {
             getLocationOnScreen(loc);                   // screen → this view's coordinates
+            if (messageMode) {                          // wrapped note box near the top
+                float pad = 12 * dp, w = getWidth() - 32 * dp, y = target.top - loc[1];
+                List<String> lines = wrap(text, w - 2 * pad);
+                float lh = 20 * dp;
+                c.drawRoundRect(new RectF(16 * dp, y, 16 * dp + w, y + lines.size() * lh + 2 * pad), 10 * dp, 10 * dp, labelBg);
+                for (int i = 0; i < lines.size(); i++) c.drawText(lines.get(i), 16 * dp + pad, y + pad + (i + 1) * lh - 5 * dp, label);
+                return;
+            }
             float pulse = doneMode ? 1f : (float) (0.5 + 0.5 * Math.sin(SystemClock.uptimeMillis() / 180.0));
             float pad = (3 + 3 * pulse) * dp;
             RectF f = new RectF(target.left - loc[0] - pad, target.top - loc[1] - pad,

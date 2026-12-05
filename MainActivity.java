@@ -439,7 +439,7 @@ public class MainActivity extends Activity {
             myAddrNote.setText(L.t("İnternet yoxdur", "No internet"));
         }
         if (wizardBtn != null) {
-            boolean ready = SetupActivity.allReady(this);
+            boolean ready = SetupActivity.complete(this);
             wizardBtn.setText(ready ? L.t("✓ Quraşdırma tamamdır", "✓ Setup complete")
                     : L.t("🧭 Quraşdırma sihirbazı (lazımdır)", "🧭 Setup wizard (needed)"));
             wizardBtn.setBackground(Ui.round(this, ready ? Ui.GREEN : Ui.ACCENT, 8));

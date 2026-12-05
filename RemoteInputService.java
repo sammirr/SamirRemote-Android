@@ -17,6 +17,7 @@ public class RemoteInputService extends AccessibilityService {
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        SetupActivity.returnIfWaiting(this, "acc");
     }
 
     @Override

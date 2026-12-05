@@ -385,7 +385,22 @@ final class PhoneSkin {
      * Reads labels straight from this phone's Settings app (in the phone's language), e.g. the real name
      * of the "Downloaded apps" section. Unknown resource names are skipped; returns "" if none exist.
      */
+    private static final java.util.Map<String, String> LABELS = new java.util.HashMap<>();
+
     static String sysLabel(Context c, String... names) {
+        String key = L.isEn() + "|" + java.util.Arrays.toString(names) + "|" + Locale.getDefault();
+        synchronized (LABELS) {
+            String v = LABELS.get(key);
+            if (v != null) return v;
+        }
+        String v = readLabel(c, names);
+        synchronized (LABELS) {
+            LABELS.put(key, v);
+        }
+        return v;
+    }
+
+    private static String readLabel(Context c, String... names) {
         for (String pkg : new String[]{"com.android.settings", "com.samsung.android.settings"}) {
             try {
                 android.content.res.Resources r = c.getPackageManager().getResourcesForApplication(pkg);

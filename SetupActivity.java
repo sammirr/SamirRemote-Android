@@ -42,11 +42,14 @@ public class SetupActivity extends Activity {
     private LinearLayout list;
     private TextView banner;
     private PhoneSkin skin;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Check watching;                 // condition of the step the user is doing in Settings
+    private long watchUntil, askedAt;
 
     private interface Check { int state(); }
 
     private static final class Req {
-        String title, desc, shortName, actionLabel, action2Label, key, more;
+        String title, desc, shortName, actionLabel, action2Label, key, more, skipKey, skipLabel;
         Check check;
         Runnable action, action2;
         boolean optional;
@@ -90,7 +93,72 @@ public class SetupActivity extends Activity {
         super.onResume();
         OverlayGuide.stop(this);          // back in the wizard → the floating hint has done its job
         Pointer.stop();
+        stopWatch();
+        prefs().edit().remove("wiz_return_until").apply();
         rebuild();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopWatch();
+        super.onDestroy();
+    }
+
+    // ------------------------------------------------------------ coming back by itself
+    /**
+     * While the user is in Settings for a step, check its condition every second; once it's done, bring
+     * the wizard back (works without the control permission too; if Android blocks it, nothing happens).
+     */
+    private void watch(Check done) {
+        stopWatch();
+        watching = done;
+        watchUntil = android.os.SystemClock.uptimeMillis() + 180_000;
+        ui.postDelayed(watchTick, 1000);
+    }
+
+    private void stopWatch() {
+        watching = null;
+        ui.removeCallbacks(watchTick);
+    }
+
+    private final Runnable watchTick = new Runnable() {
+        @Override
+        public void run() {
+            Check w = watching;
+            if (w == null || android.os.SystemClock.uptimeMillis() > watchUntil) return;
+            int st;
+            try {
+                st = w.state();
+            } catch (Throwable t) {
+                st = NEEDED;
+            }
+            if (st == READY) {
+                watching = null;
+                bringBack(SetupActivity.this);
+                return;
+            }
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    static void bringBack(Context c) {
+        try {
+            c.startActivity(new Intent(c, SetupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Called when the control permission switches on: if the user went there from the wizard, go back. */
+    static void returnIfWaiting(Context c, String what) {
+        try {
+            SharedPreferences p = c.getSharedPreferences(PREFS, MODE_PRIVATE);
+            if (System.currentTimeMillis() < p.getLong("wiz_return_until", 0)) {
+                p.edit().remove("wiz_return_until").apply();
+                new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> bringBack(c), 900);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     // ------------------------------------------------------------ what this phone needs
@@ -122,11 +190,15 @@ public class SetupActivity extends Activity {
         r.add(controlCard());
 
         // 2. internet
-        r.add(req(L.t("Tailscale (internet üzərindən qoşulmaq)", "Tailscale (connect over the internet)"),
+        Req ts = req(L.t("Tailscale (internet üzərindən qoşulmaq)", "Tailscale (connect over the internet)"),
                 L.t("Telefona 100.x.x.x ünvanı verir. Hər iki cihazda EYNİ hesabla daxil ol.",
                         "Gives the phone a 100.x.x.x address. Sign in with the SAME account on both devices."),
-                "Tailscale", () -> isInstalled("com.tailscale.ipn") ? READY : NEEDED,
-                L.t("Tailscale-i qur", "Install Tailscale"), this::openTailscale, false));
+                "Tailscale", () -> isInstalled("com.tailscale.ipn") || prefs().getBoolean("wiz_skip_ts", false)
+                        ? READY : NEEDED,
+                L.t("Tailscale-i qur", "Install Tailscale"), this::openTailscale, false);
+        ts.skipKey = "wiz_skip_ts";
+        ts.skipLabel = L.t("Lazım deyil — yalnız eyni Wi-Fi-da istifadə edirəm", "Not needed — I only use the same Wi-Fi");
+        r.add(ts);
 
         // 3. the "Allow" prompt (only in "ask" mode — with a password nobody needs to tap Allow)
         if (Build.VERSION.SDK_INT >= 33) {
@@ -227,6 +299,7 @@ public class SetupActivity extends Activity {
      */
     private Req controlCard() {
         boolean on = RemoteInputService.isEnabled(this);
+        if (on && prefs().getBoolean("acc_tried", false)) prefs().edit().remove("acc_tried").apply();
         PhoneSkin.Restrict rs = on ? PhoneSkin.Restrict.NONE : PhoneSkin.restrict(this);
         // safety net: some skins report "not restricted" wrongly — if we already sent the user there and
         // it is still off, show the full way
@@ -248,6 +321,12 @@ public class SetupActivity extends Activity {
                         "Accessibility opens → SamirBeam → tap the switch → “Restricted setting” appears → tap OK and "
                                 + "come BACK here. (This unlocks the option for the next step.)")
                         + "\n📍 " + where;
+                if (prefs().getBoolean("acc_tried", false)) {     // some skins never report "seen" → let them go on
+                    q.desc += L.t("\n\n“Məhdud ayar” pəncərəsini artıq gördün və OK basdın? Onda 2-ci addıma keç:",
+                            "\n\nAlready saw “Restricted setting” and tapped OK? Then go to step 2:");
+                    q.action2Label = L.t("2-ci addım: Tətbiqlər siyahısı", "Step 2: App list");
+                    q.action2 = this::openAppListForRestricted;
+                }
                 break;
             case MENU_READY:
                 q.stepTag = L.t("Addım 2/3", "Step 2/3");
@@ -323,16 +402,18 @@ public class SetupActivity extends Activity {
     // ------------------------------------------------------------ screen
     private void rebuild() {
         list.removeAllViews();
-        List<Req> need = new ArrayList<>(), extra = new ArrayList<>();
+        List<Req> need = new ArrayList<>(), extra = new ArrayList<>(), done = new ArrayList<>();
         StringBuilder ready = new StringBuilder();
         for (Req q : requirements()) {
             int st = q.check.state();
             if (st == READY) {
                 ready.append(ready.length() == 0 ? "" : " · ").append(q.shortName);
+                done.add(q);
                 continue;
             }
             (q.optional ? extra : need).add(q);
         }
+        prefs().edit().putInt("wiz_left", need.size()).apply();   // main screen's "Setup complete" uses it
 
         int n = 0;
         for (Req q : need) list.addView(card(q, q.check.state(), ++n));
@@ -372,9 +453,28 @@ public class SetupActivity extends Activity {
         }
 
         if (ready.length() > 0) {
-            TextView rd = Ui.text(this, "✓ " + L.t("Hazır: ", "Ready: ") + ready, 13, Ui.GREEN, false);
-            rd.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), 0, 0);
+            boolean open = prefs().getBoolean("wiz_ready_open", false);
+            TextView rd = Ui.text(this, (open ? "▾ " : "▸ ") + "✓ " + L.t("Hazır: ", "Ready: ") + ready, 13, Ui.GREEN, false);
+            rd.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), 0, Ui.dp(this, 4));
+            rd.setOnClickListener(v -> {
+                prefs().edit().putBoolean("wiz_ready_open", !open).apply();
+                rebuild();
+            });
             list.addView(rd);
+            if (open) {                               // what you confirmed yourself can be taken back
+                for (Req q : done) {
+                    String undoKey = q.key != null ? DONE + q.key
+                            : q.skipKey != null && prefs().getBoolean(q.skipKey, false) ? q.skipKey : null;
+                    TextView row = Ui.text(this, "   ✓ " + q.title + (undoKey != null ? "   ↺ " + L.t("geri al", "undo") : ""),
+                            13, Ui.MUTED, false);
+                    row.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, Ui.dp(this, 6));
+                    if (undoKey != null) row.setOnClickListener(v -> {
+                        prefs().edit().remove(undoKey).apply();
+                        rebuild();
+                    });
+                    list.addView(row);
+                }
+            }
         }
 
         String txt = need.isEmpty() ? L.t("Bütün vacib addımlar hazırdır.", "All required steps are done.")
@@ -442,6 +542,16 @@ public class SetupActivity extends Activity {
             lp.topMargin = Ui.dp(this, 8);
             c.addView(t, lp);
         }
+        if (q.skipKey != null) {
+            TextView sk = Ui.text(this, q.skipLabel, 13, Ui.MUTED, false);
+            sk.setGravity(Gravity.CENTER);
+            sk.setPadding(0, Ui.dp(this, 10), 0, 0);
+            sk.setOnClickListener(v -> {
+                prefs().edit().putBoolean(q.skipKey, true).apply();
+                rebuild();
+            });
+            c.addView(sk);
+        }
         if (q.more != null) {                         // rarely needed → folded
             TextView m = Ui.text(this, "▸ " + L.t("Yenə alınmırsa", "Still not working?"), 13, Ui.MUTED, true);
             m.setPadding(0, Ui.dp(this, 10), 0, 0);
@@ -481,6 +591,7 @@ public class SetupActivity extends Activity {
         if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
         else {
             Context a = getApplicationContext();
+            watch(() -> OverlayGuide.canDraw(a) ? READY : NEEDED);
             if (!Pointer.start(this, PhoneSkin.overlayWords(this), L.t("SamirBeam → açarı aç", "SamirBeam → turn on"),
                     () -> OverlayGuide.canDraw(a), null))
                 toast(L.t("SamirBeam → “İcazə ver” açarını aç", "SamirBeam → turn on “Allow”"));
@@ -492,10 +603,12 @@ public class SetupActivity extends Activity {
         if (shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")
                 || !prefs().getBoolean("asked_notif", false)) {
             prefs().edit().putBoolean("asked_notif", true).apply();
+            askedAt = android.os.SystemClock.uptimeMillis();
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
             pointAt(PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), "android.permission.POST_NOTIFICATIONS");
         } else {
             openNotificationSettings();
+            watchPerm("android.permission.POST_NOTIFICATIONS");
             pointAt(PhoneSkin.notificationWords(this), L.t("bildirişləri aç", "turn notifications on"),
                     "android.permission.POST_NOTIFICATIONS");
         }
@@ -505,10 +618,12 @@ public class SetupActivity extends Activity {
         String k = "asked_" + code;
         if (shouldShowRequestPermissionRationale(perm) || !prefs().getBoolean(k, false)) {
             prefs().edit().putBoolean(k, true).apply();
+            askedAt = android.os.SystemClock.uptimeMillis();
             requestPermissions(new String[]{perm}, code);
             pointAt(PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), perm);
         } else {                                      // "don't ask again" → app permissions page
             PhoneSkin.startFirst(this, single(PhoneSkin.appDetails(this)));
+            watchPerm(perm);
             if (!pointAt(PhoneSkin.micWords(), L.t("Mikrofon → İcazə ver", "Microphone → Allow"), perm))
                 toast(L.t("İcazələr → Mikrofon → İcazə ver", "Permissions → Microphone → Allow"));
         }
@@ -523,10 +638,12 @@ public class SetupActivity extends Activity {
             if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
             else {
                 Context a = getApplicationContext();
+                watch(() -> HostPrefs.storageGranted(a) ? READY : NEEDED);
                 Pointer.start(this, PhoneSkin.storageWords(this), L.t("açarı aç", "turn on"),
                         () -> HostPrefs.storageGranted(a), null);
             }
         } else {
+            askedAt = android.os.SystemClock.uptimeMillis();
             requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE",
                     "android.permission.READ_EXTERNAL_STORAGE"}, REQ_STORAGE);
         }
@@ -546,6 +663,11 @@ public class SetupActivity extends Activity {
             PowerManager pm = (PowerManager) a.getSystemService(POWER_SERVICE);
             return pm != null && pm.isIgnoringBatteryOptimizations(a.getPackageName());
         }, null);
+    }
+
+    private void watchPerm(String perm) {
+        Context a = getApplicationContext();
+        watch(() -> a.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED ? READY : NEEDED);
     }
 
     /** Frames the right button of a permission dialog / page; finished when the permission is granted. */
@@ -586,13 +708,15 @@ public class SetupActivity extends Activity {
             return;
         }
         Context a = getApplicationContext();
+        watch(() -> fullScreenOk(a) ? READY : NEEDED);
         Pointer.start(this, java.util.Arrays.asList("full screen", "full-screen", "tam ekran", "полноэкранн", "tam ekran bildirim"),
                 L.t("açarı aç", "turn on"), () -> fullScreenOk(a), null);
     }
 
     /** Opens Accessibility (SamirBeam row highlighted where supported) + the floating pointer. */
     private void openAccessibilityGuided() {
-        prefs().edit().putBoolean("acc_tried", true).apply();
+        prefs().edit().putBoolean("acc_tried", true)
+                .putLong("wiz_return_until", System.currentTimeMillis() + 10 * 60_000L).apply();
         String comp = getPackageName() + "/" + RemoteInputService.class.getName();
         List<Intent> l = new ArrayList<>();
         Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
@@ -621,6 +745,8 @@ public class SetupActivity extends Activity {
             toast(L.t("Ayarlar → Tətbiqlər → SamirBeam", "Settings → Apps → SamirBeam"));
             return;
         }
+        Context a = getApplicationContext();
+        watch(() -> PhoneSkin.restrict(a) == PhoneSkin.Restrict.NONE ? READY : NEEDED);   // allowed → back here
         String t = L.t("👇 Siyahıda SamirBeam-a toxun", "👇 Tap SamirBeam in the list");
         String live = PhoneSkin.allowRestrictedLive(this);
         String where = live.isEmpty() ? skin.restrictedWhere()
@@ -674,6 +800,7 @@ public class SetupActivity extends Activity {
             return;
         }
         Context a = getApplicationContext();
+        watch(() -> isInstalled("com.tailscale.ipn") ? READY : NEEDED);
         Pointer.start(this, PhoneSkin.installWords(), L.t("Tailscale-i qur", "install Tailscale"), () -> {
             try {
                 a.getPackageManager().getPackageInfo("com.tailscale.ipn", 0);
@@ -687,11 +814,41 @@ public class SetupActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int code, String[] perms, int[] res) {
         super.onRequestPermissionsResult(code, perms, res);
+        boolean denied = res == null || res.length == 0 || res[0] != PackageManager.PERMISSION_GRANTED;
+        // answered faster than a person can → Android didn't show the dialog at all ("don't ask again")
+        if (denied && perms != null && perms.length > 0 && android.os.SystemClock.uptimeMillis() - askedAt < 450
+                && !shouldShowRequestPermissionRationale(perms[0])) {
+            // run after onResume (which comes right after this callback and would cancel the guide)
+            final String perm = perms[0];
+            ui.post(() -> openPermissionPage(code, perm));
+            return;
+        }
         rebuild();
     }
 
+    private void openPermissionPage(int code, String perm) {
+        Pointer.stop();
+        toast(L.t("Android bu icazəni artıq soruşmur — ayarlarda özün aç", "Android no longer asks for this — turn it on in Settings"));
+        if (code == REQ_NOTIF) {
+            openNotificationSettings();
+            watchPerm(perm);
+            pointAt(PhoneSkin.notificationWords(this), L.t("bildirişləri aç", "turn notifications on"), perm);
+        } else {
+            PhoneSkin.startFirst(this, single(PhoneSkin.appDetails(this)));
+            watchPerm(perm);
+            pointAt(code == REQ_AUDIO ? PhoneSkin.micWords() : PhoneSkin.storageWords(this),
+                    L.t("İcazələr → İcazə ver", "Permissions → Allow"), perm);
+        }
+    }
+
+    /** The must-haves (control + the "Allow" prompt). Used to open the wizard automatically. */
     static boolean allReady(Context c) {
         boolean notif = Build.VERSION.SDK_INT < 33 || !askMode(c) || granted(c, "android.permission.POST_NOTIFICATIONS");
         return RemoteInputService.isEnabled(c) && notif;
+    }
+
+    /** Everything the wizard lists as required for this phone is done (main screen's "Setup complete"). */
+    static boolean complete(Context c) {
+        return allReady(c) && c.getSharedPreferences(PREFS, MODE_PRIVATE).getInt("wiz_left", 1) == 0;
     }
 }

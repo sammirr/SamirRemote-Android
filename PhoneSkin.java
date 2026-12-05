@@ -346,11 +346,7 @@ final class PhoneSkin {
             case XIAOMI:
                 return L.t("SamirBeam → Batareya qənaəti → “Məhdudiyyət yoxdur”",
                         "SamirBeam → Battery saver → “No restrictions”");
-            case SAMSUNG:
-                return L.t("SamirBeam → Batareya → “Məhdudiyyətsiz”. Sonra: Ayarlar → Batareya → Arxa fon istifadə "
-                                + "limitləri → “Heç vaxt yatmayan tətbiqlər” → + SamirBeam",
-                        "SamirBeam → Battery → “Unrestricted”. Then: Settings → Battery → Background usage limits → "
-                                + "“Never sleeping apps” → + SamirBeam");
+            // Samsung: its "Unrestricted" IS Android's battery optimization switch (own card already) → no extra step
             case VIVO:
                 return L.t("Ayarlar → Batareya → Arxa fon enerji istifadəsi → SamirBeam → “Arxa fonda yüksək "
                                 + "enerji istifadəsinə icazə ver”",

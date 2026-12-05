@@ -50,7 +50,7 @@ public class SetupActivity extends Activity {
     private interface Check { int state(); }
 
     private static final class Req {
-        String title, desc, shortName, actionLabel, action2Label, key, more, skipKey, skipLabel;
+        String title, desc, shortName, actionLabel, action2Label, key, more, skipKey, skipLabel, undoKey;
         Check check;
         Runnable action, action2;
         boolean optional;
@@ -220,51 +220,9 @@ public class SetupActivity extends Activity {
                     L.t("İcazə ver", "Grant"), this::fullScreenFlow, false));
         }
 
-        // 4. staying alive in the background
-        r.add(req(L.t("Batareya məhdudiyyətini söndür", "Turn off battery optimization"),
-                L.t("Telefon proqramı arxa fonda bağlamasın, qoşulma qırılmasın.",
-                        "So the phone doesn't kill the app in the background and the connection doesn't drop."),
-                L.t("Batareya", "Battery"),
-                () -> {
-                    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-                    return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()) ? READY : NEEDED;
-                },
-                L.t("Söndür", "Turn off"), this::batteryFlow, false));
-
-        // 5. brand-only switches (Android can't report them → "✓ Done", or ✓ by itself via the live pointer)
-        String as = skin.autostartPath();
-        if (as != null && scan.autostart.how != DeviceScan.How.NONE) {
-            r.add(manual("autostart", L.t("Avtomatik başlatma", "Autostart"),
-                    L.t(brand + "-da bunsuz telefon yenidən başlayanda və kiliddən sonra paylaşım bərpa olunmur.",
-                            "On " + brand + " sharing doesn't come back after a restart or lock without it."),
-                    as, L.t("Avtostart", "Autostart"), L.t("Aç", "Open"),
-                    () -> openScanned(scan.autostart,
-                            L.t("👇 SamirBeam → Avtostart AÇ", "👇 SamirBeam → Autostart ON"), as,
-                            skin.autostartWords(this), "autostart"), false));
-        }
-        String bp = skin.batteryPath();
-        if (bp != null && scan.battery.how != DeviceScan.How.NONE) {
-            String bkey = "battery_" + skin.family.name().toLowerCase(java.util.Locale.ROOT);
-            r.add(manual(bkey, L.t(brand + " batareya qənaəti", brand + " battery saver"),
-                    L.t(brand + " Android-dən ayrı, öz qənaət rejimi ilə də proqramı bağlayır.",
-                            brand + " also closes apps with its own saver, separate from Android's."),
-                    bp, L.t(brand + " batareya", brand + " battery"), L.t("Aç", "Open"),
-                    () -> openScanned(scan.battery,
-                            L.t("👇 Məhdudiyyət yoxdur seç", "👇 Choose No restrictions"), bp,
-                            skin.batteryWords(this), bkey), false));
-        }
-        String pp = skin.popupPath();
-        if (pp != null && scan.popup.how != DeviceScan.How.NONE) {
-            r.add(manual("popup", L.t("Arxa fonda pəncərə", "Background pop-ups"),
-                    ask ? L.t(brand + "-da “İcazə ver” pəncərəsi başqa proqram açıq olanda yalnız bununla çıxır.",
-                            "On " + brand + " the \"Allow\" window appears over other apps only with this.")
-                            : L.t("Paylaşım avtomatik başlayanda pəncərə açıla bilsin deyə.",
-                            "Lets the window open when sharing starts automatically."),
-                    pp, L.t("Arxa fonda pəncərə", "Background pop-ups"), L.t("Aç", "Open"),
-                    () -> openScanned(scan.popup,
-                            L.t("👇 Arxa fonda pəncərə → İcazə ver", "👇 Background pop-ups → Allow"), pp,
-                            skin.popupWords(this), "popup"), !ask));
-        }
+        // 4. battery — ONE card: Android's own "Allow" first, then (only on brands that have it) the brand's
+        //    own saver. Autostart / background pop-ups are not asked for at all: SamirBeam works without them.
+        r.add(batteryCard());
 
         // ---- extras: only for a feature, folded by default
         r.add(req(L.t("Fayl ötürmə", "File transfer"),
@@ -293,6 +251,48 @@ public class SetupActivity extends Activity {
             r.add(lk);
         }
         return r;
+    }
+
+    private boolean batteryOk() {
+        PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+        return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+    }
+
+    /** Key of the brand battery step, or null when this phone has none (scan: NONE). */
+    private String brandBatteryKey() {
+        if (skin.batteryPath() == null || scan.battery.how == DeviceScan.How.NONE) return null;
+        return "battery_" + skin.family.name().toLowerCase(java.util.Locale.ROOT);
+    }
+
+    private Req batteryCard() {
+        String bkey = brandBatteryKey();
+        String brand = skin.brand;
+        Req q = req(L.t("Batareya icazəsi 🔋", "Battery permission 🔋"), "", L.t("Batareya", "Battery"),
+                () -> batteryOk() && (bkey == null || prefs().getBoolean(DONE + bkey, false)) ? READY : NEEDED,
+                L.t("İcazə ver", "Allow"), this::batteryFlow, false);
+        q.undoKey = bkey == null ? null : DONE + bkey;
+        String why = L.t("Telefon SamirBeam-ı arxa fonda bağlamasın, qoşulma qırılmasın.",
+                "So the phone doesn't close SamirBeam in the background and the connection doesn't drop.");
+        if (bkey == null) {                           // plain Android: one tap on "Allow"
+            q.desc = why + L.t("\nDüyməyə bas → açılan pəncərədə “İcazə ver”.", "\nTap the button → “Allow” in the window.");
+            return q;
+        }
+        String bp = skin.batteryPath();
+        if (!batteryOk()) {
+            q.stepTag = L.t("Addım 1/2", "Step 1/2");
+            q.desc = why + L.t("\n1) Düyməyə bas → “İcazə ver”.\n2) Sonra telefonun öz batareya ayarı (" + brand + ").",
+                    "\n1) Tap the button → “Allow”.\n2) Then " + brand + "'s own battery setting.");
+        } else {
+            q.stepTag = L.t("Addım 2/2", "Step 2/2");
+            q.desc = why + L.t("\n" + brand + " Android-dən ayrı, öz qənaət rejimi ilə də bağlayır:\n📍 ",
+                    "\n" + brand + " also closes apps with its own saver:\n📍 ") + bp;
+            q.actionLabel = L.t(brand + " batareya: icazə ver", brand + " battery: allow");
+            q.action = () -> openScanned(scan.battery,
+                    L.t("👇 Məhdudiyyət yoxdur / icazə ver", "👇 No restrictions / allow"), bp,
+                    skin.batteryWords(this), bkey);
+            q.key = bkey;                             // "✓ Done" for this brand step
+        }
+        return q;
     }
 
     /**
@@ -487,7 +487,8 @@ public class SetupActivity extends Activity {
             list.addView(rd);
             if (open) {                               // what you confirmed yourself can be taken back
                 for (Req q : done) {
-                    String undoKey = q.key != null ? DONE + q.key
+                    String undoKey = q.undoKey != null && prefs().getBoolean(q.undoKey, false) ? q.undoKey
+                            : q.key != null ? DONE + q.key
                             : q.skipKey != null && prefs().getBoolean(q.skipKey, false) ? q.skipKey : null;
                     TextView row = Ui.text(this, "   ✓ " + q.title + (undoKey != null ? "   ↺ " + L.t("geri al", "undo") : ""),
                             13, Ui.MUTED, false);

@@ -156,11 +156,9 @@ final class DeviceScan {
         List<String> r = new ArrayList<>();
         r.add(line(accDetails, L.t("İdarə açarı birbaşa açılır", "Control switch opens directly"),
                 L.t("İdarə: Əlçatanlıq siyahısı ilə", "Control: through the Accessibility list")));
-        r.add(brand(L.t("Avtostart", "Autostart"), autostart));
-        r.add(brand(L.t("Batareya qənaəti (" + s.brand + ")", "Battery saver (" + s.brand + ")"), battery));
-        r.add(brand(L.t("Arxa fonda pəncərə", "Background pop-ups"), popup));
-        r.add(line(batteryDialog, L.t("Batareya pəncərəsi var", "Battery dialog available"),
+        r.add(line(batteryDialog, L.t("Batareya: bir toxunuşla “İcazə ver” pəncərəsi", "Battery: one-tap “Allow” window"),
                 L.t("Batareya: siyahı ilə", "Battery: through the list")));
+        r.add(brand(L.t("Telefonun öz batareya qənaəti (" + s.brand + ")", s.brand + "'s own battery saver"), battery));
         return r;
     }
 

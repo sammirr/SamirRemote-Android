@@ -577,28 +577,12 @@ public class MainActivity extends Activity {
         }
     }
 
+    /**
+     * The wizard knows this phone's brand, the real "restricted settings" state and the right path
+     * (and opens App info the way Android still shows "Allow restricted settings"), so go there.
+     */
     private void openAccessibility() {
-        String msg = L.t("1) Açılan Ayarlarda \"Quraşdırılmış tətbiqlər\" (Installed apps / Downloaded apps) bölməsində "
-                + "\"SamirBeam\"-u tap və aç.\n\n"
-                + "2) Düymə BOZ-dursa və ya \"Məhdud ayar\" yazırsa (Android 13+):\n"
-                + "   Ayarlar → Tətbiqlər → SamirBeam → sağ yuxarıda ⋮ → \"Məhdud ayarlara icazə ver\" "
-                + "(Allow restricted settings), sonra yenidən 1-ci addım.",
-                "1) In Settings, under \"Installed apps / Downloaded apps\", find \"SamirBeam\" and turn it on.\n\n"
-                + "2) If the toggle is GREY or says \"Restricted setting\" (Android 13+):\n"
-                + "   Settings → Apps → SamirBeam → ⋮ (top right) → \"Allow restricted settings\", then repeat step 1.");
-        new AlertDialog.Builder(this, DIALOG_THEME)
-                .setTitle(L.t("İdarəyə icazə", "Grant control"))
-                .setMessage(msg)
-                .setPositiveButton(L.t("Əlçatımlılığı aç", "Open Accessibility"), (d, w) -> {
-                    try {
-                        startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                    } catch (Exception e) {
-                        toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
-                    }
-                })
-                .setNeutralButton(L.t("Tətbiq ayarları", "App settings"), (d, w) -> openAppSettings())
-                .setNegativeButton(L.t("Bağla", "Close"), null)
-                .show();
+        startActivity(new Intent(this, SetupActivity.class));
     }
 
     private void openAppSettings() {

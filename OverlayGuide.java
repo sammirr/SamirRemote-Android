@@ -23,23 +23,38 @@ import android.widget.TextView;
  */
 public class OverlayGuide extends Service {
     static final String ACTION_STOP = "stop";
+    static final String EX_TITLE = "title", EX_BODY = "body", EX_WATCH_ACC = "watch_acc";
     private WindowManager wm;
     private View bubble;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private int ticks;
     private TextView line1, line2;
+    private boolean watchAcc = true;
+    private String title, body;
 
     static boolean canDraw(Context c) {
         return Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(c);
     }
 
     static void start(Context c) {
+        start(c, null, null, true);
+    }
+
+    /** Floating hint above the Settings screen we just opened. title/body null → the Accessibility texts. */
+    static void start(Context c, String title, String body, boolean watchAccessibility) {
         if (!canDraw(c)) return;
-        c.startService(new Intent(c, OverlayGuide.class));
+        try {
+            c.startService(new Intent(c, OverlayGuide.class).putExtra(EX_TITLE, title)
+                    .putExtra(EX_BODY, body).putExtra(EX_WATCH_ACC, watchAccessibility));
+        } catch (Exception ignored) {          // background-start limits: the hint is optional
+        }
     }
 
     static void stop(Context c) {
-        c.startService(new Intent(c, OverlayGuide.class).setAction(ACTION_STOP));
+        try {
+            c.stopService(new Intent(c, OverlayGuide.class));
+        } catch (Exception ignored) {
+        }
     }
 
     @Override
@@ -53,7 +68,14 @@ public class OverlayGuide extends Service {
             stopSelf();
             return START_NOT_STICKY;
         }
+        if (intent != null) {
+            title = intent.getStringExtra(EX_TITLE);
+            body = intent.getStringExtra(EX_BODY);
+            watchAcc = intent.getBooleanExtra(EX_WATCH_ACC, true);
+        }
+        ticks = 0;
         if (bubble == null) show();
+        else applyTexts();
         return START_NOT_STICKY;
     }
 
@@ -68,13 +90,12 @@ public class OverlayGuide extends Service {
             card.setPadding(p, p, p, p);
             card.setElevation(Ui.dp(this, 8));
 
-            line1 = Ui.text(this, L.t("👇  Siyahıda “SamirBeam”-u tap", "👇  Find “SamirBeam” in the list"), 15, Ui.TEXT, true);
+            line1 = Ui.text(this, "", 15, Ui.TEXT, true);
             card.addView(line1);
-            line2 = Ui.text(this, L.t("sonra açarı aç. Blok çıxsa — OK, sonra App info → ⋮ → Allow restricted settings.",
-                    "then turn the switch on. If it's blocked — OK, then App info → ⋮ → Allow restricted settings."),
-                    12, Ui.MUTED, false);
+            line2 = Ui.text(this, "", 12, Ui.MUTED, false);
             line2.setPadding(0, Ui.dp(this, 4), 0, 0);
             card.addView(line2);
+            applyTexts();
 
             LinearLayout row = new LinearLayout(this);
             row.setPadding(0, Ui.dp(this, 8), 0, 0);
@@ -108,6 +129,17 @@ public class OverlayGuide extends Service {
         } catch (Exception e) {
             stopSelf();
         }
+    }
+
+    private void applyTexts() {
+        if (line1 == null) return;
+        line1.setTextColor(Ui.TEXT);
+        line1.setText(title != null ? title
+                : L.t("👇  Siyahıda “SamirBeam”-u tap", "👇  Find “SamirBeam” in the list"));
+        line2.setText(body != null ? body
+                : L.t("sonra açarı aç. “Məhdud ayar” çıxsa — OK bas və proqrama qayıt, sihirbaz növbəti addımı göstərəcək.",
+                "then turn the switch on. If “Restricted setting” appears — tap OK and go back to the app, "
+                        + "the wizard will show the next step."));
     }
 
     /** Drag with a finger to move it. */
@@ -144,7 +176,7 @@ public class OverlayGuide extends Service {
         @Override
         public void run() {
             ticks++;
-            if (RemoteInputService.isEnabled(OverlayGuide.this)) {
+            if (watchAcc && RemoteInputService.isEnabled(OverlayGuide.this)) {
                 if (line1 != null) {
                     line1.setText(L.t("✓ İdarə icazəsi açıldı!", "✓ Control permission enabled!"));
                     line1.setTextColor(Ui.GREEN);

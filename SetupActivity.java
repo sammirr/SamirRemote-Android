@@ -3,6 +3,7 @@ package az.samir.remote;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
@@ -21,27 +22,39 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Setup wizard: checks the permissions needed to make the phone controllable
- * and takes you straight to each setting with a button. Explains the three-dot trick itself.
+ * Setup wizard. Recognises the phone (brand + system skin, see {@link PhoneSkin}) and shows only
+ * the steps that apply to it, with that brand's exact menu path. Checkable steps turn green by
+ * themselves; brand-only steps that Android can't report are confirmed with "✓ Done".
+ * For Android 13+'s "restricted settings" lock it reads the real state and highlights the one
+ * step to do right now.
  */
 public class SetupActivity extends Activity {
     private static final int REQ_NOTIF = 21, REQ_AUDIO = 22, REQ_STORAGE = 23;
+    private static final String PREFS = "samir_remote", DONE = "wizard_done_";
+
+    // card states
+    private static final int READY = 0, NEEDED = 1, INFO = 2, MANUAL = 3;
+
     private LinearLayout list;
     private TextView banner;
+    private PhoneSkin skin;
 
-    // one requirement
-    private interface Check { int state(); }   // 0=ready(green) · 1=needed(orange) · 2=info(gray)
+    private interface Check { int state(); }
+
     private static final class Req {
-        String title, desc, done, todo;
+        String title, desc, done, todo, actionLabel, key;
         Check check;
         Runnable action;
-        String actionLabel;
+        boolean sub;       // ①②③ sub-step (not numbered)
+        boolean current;   // "do this now" highlight
+        boolean passed;    // sub-step already behind us (dimmed, ✓)
     }
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         L.load(this);
+        skin = PhoneSkin.get(this);
         ScrollView sc = new ScrollView(this);
         sc.setBackgroundColor(Ui.BG);
         sc.setFillViewport(true);
@@ -51,14 +64,22 @@ public class SetupActivity extends Activity {
         root.setPadding(p, p, p, p);
         sc.addView(root);
 
-        TextView title = Ui.text(this, L.t("Quraşdırma sihirbazı", "Setup wizard"), 24, Ui.TEXT, true);
-        root.addView(title);
+        root.addView(Ui.text(this, L.t("Quraşdırma sihirbazı", "Setup wizard"), 24, Ui.TEXT, true));
         TextView sub = Ui.text(this, L.t("Telefonu uzaqdan idarə olunan etmək üçün aşağıdakıları aç. "
-                + "Hər düymə səni düz ayara aparır.",
+                        + "Hər düymə səni düz ayara aparır.",
                 "Turn on the items below to make this phone remotely controllable. "
-                + "Each button takes you straight to the right setting."), 13, Ui.MUTED, false);
-        sub.setPadding(0, 0, 0, Ui.dp(this, 14));
+                        + "Each button takes you straight to the right setting."), 13, Ui.MUTED, false);
+        sub.setPadding(0, 0, 0, Ui.dp(this, 10));
         root.addView(sub);
+
+        TextView dev = Ui.text(this, "📱 " + L.t("Bu telefon: ", "This phone: ") + skin.describe()
+                + "\n" + L.t("Addımlar bu telefona uyğun seçilib.", "The steps are tailored to this phone."),
+                13, Ui.TEXT, false);
+        dev.setBackground(Ui.card(this, Ui.PANEL, 10, Ui.ACCENT_LINE));
+        dev.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, -2);
+        dl.bottomMargin = Ui.dp(this, 12);
+        root.addView(dev, dl);
 
         banner = Ui.text(this, "", 15, Ui.TEXT, true);
         banner.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
@@ -76,6 +97,7 @@ public class SetupActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        OverlayGuide.stop(this);          // back in the wizard → the floating hint has done its job
         rebuild();
     }
 
@@ -83,230 +105,361 @@ public class SetupActivity extends Activity {
     private List<Req> requirements() {
         List<Req> r = new ArrayList<>();
 
-        Req ts = new Req();
-        ts.title = L.t("1. Tailscale qur (internet üçün)", "1. Install Tailscale (for internet)");
-        ts.desc = L.t("İnternet üzərindən qoşulmaq üçün ən vacib addım budur. Tailscale telefona 100.x.x.x "
-                + "ünvanı verir. Hər iki cihazda EYNİ hesabla daxil ol.",
-                "The most important step for connecting over the internet. Tailscale gives the phone a "
-                + "100.x.x.x address. Sign in with the SAME account on both devices.");
-        ts.done = L.t("Qurulub", "Installed");
-        ts.todo = L.t("Qurulmayıb — qur", "Not installed — install");
-        ts.check = () -> isInstalled("com.tailscale.ipn") ? 0 : 1;
-        ts.actionLabel = L.t("Tailscale-i qur", "Install Tailscale");
-        ts.action = this::openTailscale;
+        Req ts = req(L.t("Tailscale qur (internet üçün)", "Install Tailscale (for internet)"),
+                L.t("İnternet üzərindən qoşulmaq üçün ən vacib addım budur. Tailscale telefona 100.x.x.x "
+                                + "ünvanı verir. Hər iki cihazda EYNİ hesabla daxil ol.",
+                        "The most important step for connecting over the internet. Tailscale gives the phone a "
+                                + "100.x.x.x address. Sign in with the SAME account on both devices."),
+                L.t("Qurulub", "Installed"), L.t("Qurulmayıb — qur", "Not installed — install"),
+                () -> isInstalled("com.tailscale.ipn") ? READY : NEEDED,
+                L.t("Tailscale-i qur", "Install Tailscale"), this::openTailscale);
         r.add(ts);
 
-        Req acc = new Req();
-        acc.title = L.t("2. İdarə icazəsi (Əlçatımlılıq)", "2. Control permission (Accessibility)");
-        acc.desc = L.t("Kompüter telefona toxunub yaza bilsin deyə lazımdır. Ən vacib addım budur.",
-                "Needed so the computer can tap and type on the phone. This is the most important step.");
-        acc.done = L.t("Açıqdır", "On");
-        acc.todo = L.t("Bağlıdır — aç", "Off — turn on");
-        acc.check = () -> RemoteInputService.isEnabled(this) ? 0 : 1;
-        acc.actionLabel = L.t("Accessibility-ni aç", "Open Accessibility");
-        acc.action = this::openAccessibilityHighlighted;
+        Req ov = req(L.t("Digər tətbiqlərin üstündə göstər", "Display over other apps"),
+                L.t("Ekran oyaq qalsın deyə və Ayarlarda sənə yol göstərən üzən ipucu üçün lazımdır. "
+                                + "Siyahıda SamirBeam-ı tap və icazə ver.",
+                        "Keeps the screen awake while controlled and lets the floating hint guide you inside "
+                                + "Settings. Find SamirBeam in the list and allow it."),
+                L.t("Verilib", "Granted"), L.t("Verilməyib — ver", "Not granted — grant"),
+                () -> OverlayGuide.canDraw(this) ? READY : NEEDED,
+                L.t("İcazə ver", "Grant"), this::overlayFlow);
+        r.add(ov);
+
+        boolean accOn = RemoteInputService.isEnabled(this);
+        PhoneSkin.Restrict rs = accOn ? PhoneSkin.Restrict.NONE : PhoneSkin.restrict(this);
+        // Safety net: if Android reports "not restricted" but the user already went to Accessibility from
+        // here and it is still off, some skin hides the real state → show all the restricted steps anyway.
+        if (!accOn && rs == PhoneSkin.Restrict.NONE && Build.VERSION.SDK_INT >= 33
+                && prefs().getBoolean("acc_tried", false)) rs = PhoneSkin.Restrict.UNKNOWN;
+        String accHint = rs == PhoneSkin.Restrict.NONE && !accOn
+                ? L.t("\n\nAçar bozdursa və ya “Məhdud ayar” çıxırsa — OK bas və bura qayıt, sihirbaz növbəti addımı göstərəcək.",
+                "\n\nIf the switch is grey or “Restricted setting” appears — tap OK and come back here, the wizard "
+                        + "will show the next step.") : "";
+        Req acc = req(L.t("İdarə icazəsi (Əlçatanlıq)", "Control permission (Accessibility)"),
+                L.t("Kompüter telefona toxunub yaza bilsin deyə lazımdır. Ən vacib addım budur.\n",
+                        "Needed so the computer can tap and type on the phone. This is the most important step.\n")
+                        + "📍 " + skin.accessibilityPath() + accHint,
+                L.t("Açıqdır", "On"), L.t("Bağlıdır — aç", "Off — turn on"),
+                () -> RemoteInputService.isEnabled(this) ? READY : NEEDED,
+                L.t("Əlçatanlığı aç", "Open Accessibility"), this::openAccessibilityGuided);
         r.add(acc);
 
-        // If Accessibility is off — 3 CONSECUTIVE steps to lift the "three dots ⋮" restriction.
-        // Each button opens exactly the right screen; once enabled these steps disappear by themselves.
-        if (!RemoteInputService.isEnabled(this)) {
-            r.add(info(L.t("① Addım 1 — açarı sına (məhdudiyyəti oyat)",
-                            "① Step 1 — try the toggle (wake the restriction)"),
-                    L.t("Accessibility açılacaq. SamirBeam açarını bas. “Restricted setting / giriş "
-                            + "verilmədi” çıxarsa OK bas (bu, üç nöqtəni ⋮ oyadır), sonra GERİ qayıt.",
-                            "Accessibility will open. Tap the SamirBeam toggle. If \"Restricted setting\" "
-                            + "appears, tap OK (this wakes the ⋮ menu), then go BACK."),
-                    L.t("Accessibility-ni aç", "Open Accessibility"), this::openAccessibilityHighlighted));
-            r.add(info(L.t("② Addım 2 — üç nöqtə ⋮ → məhdudiyyəti sil",
-                            "② Step 2 — three-dot ⋮ → allow restricted"),
-                    L.t("App məlumat səhifəsi açılacaq. Sağ yuxarıda üç nöqtə ⋮ → “Allow restricted "
-                            + "settings / Məhdud ayarlara icazə ver” → PIN/barmaq izi ilə təsdiq et.",
-                            "The app info page will open. Top-right three-dot ⋮ → \"Allow restricted "
-                            + "settings\" → confirm with PIN/fingerprint."),
-                    L.t("⋮ App məlumatını aç", "⋮ Open app info"), this::openAppDetails));
-            r.add(info(L.t("③ Addım 3 — Accessibility-ni yenidən aç",
-                            "③ Step 3 — turn on Accessibility again"),
-                    L.t("İndi Accessibility → SamirBeam → açarı aç. Bu dəfə açılacaq.",
-                            "Now Accessibility → SamirBeam → turn on the toggle. It works now."),
-                    L.t("Accessibility-ni aç", "Open Accessibility"), this::openAccessibilityHighlighted));
-        }
+        if (!accOn && rs != PhoneSkin.Restrict.NONE) restrictedSteps(r, rs);
 
         if (Build.VERSION.SDK_INT >= 33) {
-            Req n = new Req();
-            n.title = L.t("3. Bildiriş icazəsi", "3. Notification permission");
-            n.desc = L.t("Kimsə qoşulmaq istəyəndə “İcazə ver” bildirişi çıxsın deyə lazımdır.",
-                    "Needed so an \"Allow\" notification appears when someone wants to connect.");
-            n.done = L.t("Verilib", "Granted");
-            n.todo = L.t("Verilməyib — ver", "Not granted — grant");
-            n.check = () -> checkSelfPermission("android.permission.POST_NOTIFICATIONS")
-                    == PackageManager.PERMISSION_GRANTED ? 0 : 1;
-            n.actionLabel = L.t("İcazə ver", "Grant");
-            n.action = () -> requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
-            r.add(n);
+            r.add(req(L.t("Bildiriş icazəsi", "Notification permission"),
+                    L.t("Kimsə qoşulmaq istəyəndə “İcazə ver” bildirişi çıxsın deyə lazımdır.",
+                            "Needed so an \"Allow\" notification appears when someone wants to connect."),
+                    L.t("Verilib", "Granted"), L.t("Verilməyib — ver", "Not granted — grant"),
+                    () -> checkSelfPermission("android.permission.POST_NOTIFICATIONS")
+                            == PackageManager.PERMISSION_GRANTED ? READY : NEEDED,
+                    L.t("İcazə ver", "Grant"), this::notificationFlow));
         }
 
-        Req st = new Req();
-        st.title = L.t("4. Fayllara icazə", "4. File access");
-        st.desc = L.t("Kompüterdən telefona fayl atmaq və telefondan fayl götürmək üçün.",
-                "For sending files to the phone and taking files from it.");
-        st.done = L.t("Verilib", "Granted");
-        st.todo = L.t("Verilməyib — ver", "Not granted — grant");
-        st.check = () -> HostPrefs.storageGranted(this) ? 0 : 1;
-        st.actionLabel = L.t("İcazə ver", "Grant");
-        st.action = this::storageFlow;
-        r.add(st);
+        r.add(req(L.t("Fayllara icazə", "File access"),
+                L.t("Kompüterdən telefona fayl atmaq və telefondan fayl götürmək üçün.",
+                        "For sending files to the phone and taking files from it."),
+                L.t("Verilib", "Granted"), L.t("Verilməyib — ver", "Not granted — grant"),
+                () -> HostPrefs.storageGranted(this) ? READY : NEEDED,
+                L.t("İcazə ver", "Grant"), this::storageFlow));
 
         if (AudioCapture.supported()) {
-            Req au = new Req();
-            au.title = L.t("5. Səs icazəsi (mikrofon)", "5. Audio permission (microphone)");
-            au.desc = L.t("Telefonun səsini (video, musiqi) kompüterdə eşitmək üçün.",
-                    "To hear the phone's sound (video, music) on the computer.");
-            au.done = L.t("Verilib", "Granted");
-            au.todo = L.t("Verilməyib — ver", "Not granted — grant");
-            au.check = () -> checkSelfPermission("android.permission.RECORD_AUDIO")
-                    == PackageManager.PERMISSION_GRANTED ? 0 : 1;
-            au.actionLabel = L.t("İcazə ver", "Grant");
-            au.action = () -> requestPermissions(new String[]{"android.permission.RECORD_AUDIO"}, REQ_AUDIO);
-            r.add(au);
+            r.add(req(L.t("Səs icazəsi (mikrofon)", "Audio permission (microphone)"),
+                    L.t("Telefonun səsini (video, musiqi) kompüterdə eşitmək üçün.",
+                            "To hear the phone's sound (video, music) on the computer."),
+                    L.t("Verilib", "Granted"), L.t("Verilməyib — ver", "Not granted — grant"),
+                    () -> checkSelfPermission("android.permission.RECORD_AUDIO")
+                            == PackageManager.PERMISSION_GRANTED ? READY : NEEDED,
+                    L.t("İcazə ver", "Grant"), () -> askPermission("android.permission.RECORD_AUDIO", REQ_AUDIO)));
         }
 
-        Req bat = new Req();
-        bat.title = L.t("6. Batareya məhdudiyyətini söndür", "6. Turn off battery optimization");
-        bat.desc = L.t("Telefon arxa fonda proqramı bağlamasın deyə (qoşulma qırılmasın).",
-                "So the phone doesn't kill the app in the background (connection won't drop).");
-        bat.done = L.t("Söndürülüb", "Turned off");
-        bat.todo = L.t("Tövsiyə olunur — söndür", "Recommended — turn off");
-        bat.check = () -> {
-            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
-            return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()) ? 0 : 1;
-        };
-        bat.actionLabel = L.t("Söndür", "Turn off");
-        bat.action = this::batteryFlow;
-        r.add(bat);
+        r.add(req(L.t("Batareya məhdudiyyətini söndür", "Turn off battery optimization"),
+                L.t("Telefon arxa fonda proqramı bağlamasın deyə (qoşulma qırılmasın).",
+                        "So the phone doesn't kill the app in the background (connection won't drop)."),
+                L.t("Söndürülüb", "Turned off"), L.t("Tövsiyə olunur — söndür", "Recommended — turn off"),
+                () -> {
+                    PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+                    return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()) ? READY : NEEDED;
+                },
+                L.t("Söndür", "Turn off"), this::batteryFlow));
 
-        Req aus = new Req();
-        aus.title = L.t("7. Avtomatik işə düşmə (Xiaomi/POCO/Oppo…)", "7. Auto-launch (Xiaomi/POCO/Oppo…)");
-        aus.desc = L.t("Bu telefonlarda VACİBDİR: avtomatik başlat və kiliddən sonra yenidən "
-                + "qoşulma yalnız “Avtostart / Auto-launch” icazəsi açıq olanda işləyir. "
-                + "Düyməyə bas → siyahıda SamirBeam-u tap → AÇ. (Proqramla açmaq mümkün deyil.)",
-                "REQUIRED on these phones: auto-start and reconnect-after-lock only work if the "
-                + "\"Autostart / Auto-launch\" permission is ON. Tap the button → find SamirBeam "
-                + "in the list → turn it ON. (This can't be done programmatically.)");
-        aus.done = "";
-        aus.todo = "";
-        aus.check = () -> 2;                      // can't be checked, only shows the way
-        aus.actionLabel = L.t("Avtostart ayarını aç", "Open Autostart setting");
-        aus.action = this::openAutostart;
-        r.add(aus);
+        // ---- brand-only steps (Android can't report them → confirmed with "✓ Done")
+        String brand = skin.brand;
+        String as = skin.autostartPath();
+        if (as != null) {
+            r.add(manual("autostart", L.t("Avtomatik başlatma (" + brand + ")", "Autostart (" + brand + ")"),
+                    L.t("Bu telefonda VACİBDİR: bunsuz telefon yenidən başlayanda və kiliddən sonra paylaşım "
+                                    + "özü bərpa olunmur.\n", "REQUIRED on this phone: without it sharing doesn't come "
+                                    + "back by itself after a restart or after locking.\n") + "📍 " + as,
+                    L.t("Avtostart ayarını aç", "Open Autostart setting"),
+                    () -> openBrand(skin.autostartIntents(this),
+                            L.t("👇 SamirBeam-ı tap → Avtostart AÇ", "👇 Find SamirBeam → Autostart ON"), as)));
+        }
+        String pp = skin.popupPath();
+        if (pp != null) {
+            r.add(manual("popup", L.t("Arxa fonda pəncərə (" + brand + ")", "Background pop-ups (" + brand + ")"),
+                    L.t("“İcazə ver” pəncərəsi ekran bağlı və ya başqa proqram açıq olanda da çıxsın deyə.\n",
+                            "So the \"Allow\" window can appear even when the screen is off or another app is open.\n")
+                            + "📍 " + pp,
+                    L.t("İcazələri aç", "Open permissions"),
+                    () -> openBrand(skin.popupIntents(this),
+                            L.t("👇 Arxa fonda pəncərə → İcazə ver", "👇 Background pop-ups → Allow"), pp)));
+        }
+        String bp = skin.batteryPath();
+        if (bp != null) {
+            r.add(manual("battery_" + skin.family.name().toLowerCase(), L.t(brand + " batareya qənaəti", brand + " battery saver"),
+                    L.t(brand + " Android-in öz batareya ayarından əlavə, özünün ayrıca qənaət rejimi ilə də "
+                                    + "proqramları bağlayır.\n", brand + " also stops apps with its own saver on top of "
+                                    + "Android's battery optimization.\n") + "📍 " + bp,
+                    L.t("Batareya ayarını aç", "Open battery setting"),
+                    () -> openBrand(skin.batteryIntents(this),
+                            L.t("👇 Məhdudiyyət yoxdur / Unrestricted seç", "👇 Choose No restrictions / Unrestricted"), bp)));
+        }
+        if (skin.needsRecentsLock()) {
+            Req lk = manual("recents_lock", L.t("Son tətbiqlərdə kilidlə 🔒", "Lock in Recents 🔒"),
+                    L.t(brand + " “təmizlə” düyməsi ilə proqramı bağlayır. ", brand + "'s “clear all” closes the app. ")
+                            + skin.recentsLockHow(), null, null);
+            r.add(lk);
+        }
 
-        Req pp = new Req();
-        pp.title = L.t("8. Google Play Protect", "8. Google Play Protect");
-        pp.desc = L.t("Tətbiqi qurarkən blok çıxırsa: Play Store → profil → Play Protect → ⚙ → "
-                + "“Scan apps with Play Protect” və “Improve harmful app detection” söndür.",
-                "If install is blocked: Play Store → profile → Play Protect → ⚙ → turn off "
-                + "\"Scan apps with Play Protect\" and \"Improve harmful app detection\".");
-        pp.done = "";
-        pp.todo = "";
-        pp.check = () -> 2;                       // can't be checked, info only
-        pp.actionLabel = L.t("Play Protect ayarlarını aç", "Open Play Protect settings");
-        pp.action = this::openPlayProtect;
-        r.add(pp);
+        r.add(info(L.t("Google Play Protect", "Google Play Protect"),
+                L.t("Tətbiqi qurarkən blok çıxırsa: Play Store → profil → Play Protect → ⚙ → "
+                                + "“Tətbiqləri Play Protect ilə skan et” söndür.",
+                        "If install is blocked: Play Store → profile → Play Protect → ⚙ → turn off "
+                                + "\"Scan apps with Play Protect\"."),
+                L.t("Play Protect ayarlarını aç", "Open Play Protect settings"), this::openPlayProtect));
 
-        Req sh = new Req();
-        sh.title = L.t("9. Paylaşımı başlat", "9. Start sharing");
-        sh.desc = L.t("Hər şey hazır olandan sonra: “Bütün ekranı paylaş” seç. Telefonun ünvanı görünəcək.",
-                "Once everything is ready: choose \"Share entire screen\". The phone's address will appear.");
-        sh.done = L.t("Açıqdır", "On");
-        sh.todo = L.t("Başlat", "Start");
-        sh.check = () -> HostService.running ? 0 : 1;
-        sh.actionLabel = L.t("Əsas ekrana qayıt", "Back to main screen");
-        sh.action = this::finish;
-        r.add(sh);
-
+        r.add(req(L.t("Paylaşımı başlat", "Start sharing"),
+                L.t("Hər şey hazır olandan sonra: “Bütün ekranı paylaş” seç. Telefonun ünvanı görünəcək.",
+                        "Once everything is ready: choose \"Share entire screen\". The phone's address will appear."),
+                L.t("Açıqdır", "On"), L.t("Başlat", "Start"),
+                () -> HostService.running ? READY : NEEDED,
+                L.t("Əsas ekrana qayıt", "Back to main screen"), this::finish));
         return r;
     }
 
-    /** Ordered step that can't be checked, only shows the way (gray ○, with a button). */
-    private Req info(String title, String desc, String label, Runnable action) {
+    /**
+     * Android 13+ "restricted settings": the ⋮ item appears only after the "Restricted setting" dialog
+     * was seen once, and NOT when App info is opened by the app itself — so step ② goes through the
+     * system app list. The real state picks the step to highlight.
+     */
+    private void restrictedSteps(List<Req> r, PhoneSkin.Restrict rs) {
+        boolean known = rs != PhoneSkin.Restrict.UNKNOWN;
+        boolean step1Done = rs == PhoneSkin.Restrict.MENU_READY;
+
+        Req s1 = info(L.t("① Açarı bir dəfə bas (kilidi oyat)", "① Tap the switch once (wake the lock)"),
+                L.t("Əlçatanlıq açılacaq → SamirBeam → açarı bas. “Məhdud ayar” pəncərəsi çıxacaq → OK. "
+                                + "Bu, ② addımdakı seçimi görünən edir. Sonra bura QAYIT.",
+                        "Accessibility opens → SamirBeam → tap the switch. A “Restricted setting” window appears → OK. "
+                                + "This makes the option in step ② visible. Then come BACK here."),
+                L.t("Əlçatanlığı aç", "Open Accessibility"), this::openAccessibilityGuided);
+        s1.sub = true;
+        s1.passed = step1Done;
+        s1.current = known && !step1Done;
+        r.add(s1);
+
+        Req s2 = info(L.t("② “Məhdud ayarlara icazə ver”", "② “Allow restricted settings”"),
+                L.t("Tətbiqlər siyahısı açılacaq → SamirBeam-a ÖZÜN toxun (proqramın açdığı səhifədə Android bu "
+                                + "seçimi gizlədir) → ", "The app list opens → tap SamirBeam YOURSELF (Android hides this "
+                                + "option on a page the app opens itself) → ")
+                        + skin.restrictedWhere() + L.t(" → PIN/barmaq izi.", " → PIN/fingerprint.")
+                        + L.t("\nVə ya: ana ekranda SamirBeam ikonunu basıb saxla → ⓘ Tətbiq məlumatı.",
+                        "\nOr: long-press the SamirBeam icon on the home screen → ⓘ App info."),
+                L.t("Tətbiqlər siyahısını aç", "Open the app list"), this::openAppListForRestricted);
+        s2.sub = true;
+        s2.current = known && step1Done;
+        s2.passed = false;
+        r.add(s2);
+
+        Req s3 = info(L.t("③ Əlçatanlığı yenidən aç", "③ Turn on Accessibility again"),
+                L.t("İndi Əlçatanlıq → SamirBeam → açarı aç. Bu dəfə açılacaq.",
+                        "Now Accessibility → SamirBeam → turn the switch on. It works now."),
+                L.t("Əlçatanlığı aç", "Open Accessibility"), this::openAccessibilityGuided);
+        s3.sub = true;
+        r.add(s3);
+
+        Req s4 = info(L.t("Yenə alınmırsa", "Still not working?"),
+                L.t("a) SamirBeam-ı sil və APK-nı brauzerdən/Telegram-dan YOX, telefonun Fayl menecerindən "
+                                + "(Yükləmələr qovluğu) aç və qur — çox telefonda kilid ümumiyyətlə qoyulmur.\n"
+                                + "b) Kompüterdə ADB varsa: adb shell appops set " + getPackageName()
+                                + " ACCESS_RESTRICTED_SETTINGS allow",
+                        "a) Uninstall SamirBeam and install the APK from the phone's File manager (Downloads folder), "
+                                + "NOT from the browser/Telegram — on many phones the lock isn't applied at all.\n"
+                                + "b) If you have ADB on a computer: adb shell appops set " + getPackageName()
+                                + " ACCESS_RESTRICTED_SETTINGS allow"),
+                null, null);
+        s4.sub = true;
+        r.add(s4);
+    }
+
+    private Req req(String title, String desc, String done, String todo, Check check, String label, Runnable action) {
         Req q = new Req();
         q.title = title;
         q.desc = desc;
-        q.done = "";
-        q.todo = "";
-        q.check = () -> 2;
+        q.done = done;
+        q.todo = todo;
+        q.check = check;
         q.actionLabel = label;
         q.action = action;
         return q;
     }
 
+    /** Ordered step that can't be checked, only shows the way (gray ○). */
+    private Req info(String title, String desc, String label, Runnable action) {
+        Req q = req(title, desc, "", "", () -> INFO, label, action);
+        return q;
+    }
+
+    /** Brand step Android can't report — the user confirms it with "✓ Done". */
+    private Req manual(String key, String title, String desc, String label, Runnable action) {
+        Req q = req(title, desc, L.t("Etdin (sən təsdiqlədin)", "Done (confirmed by you)"),
+                L.t("Et və “✓ Etdim” bas", "Do it, then tap “✓ Done”"),
+                () -> prefs().getBoolean(DONE + key, false) ? READY : MANUAL, label, action);
+        q.key = key;
+        return q;
+    }
+
+    private SharedPreferences prefs() {
+        return getSharedPreferences(PREFS, MODE_PRIVATE);
+    }
+
     private void rebuild() {
         list.removeAllViews();
-        List<Req> reqs = requirements();
-        int need = 0, needReady = 0;
-        for (Req q : reqs) {
+        int need = 0, manual = 0, n = 0;
+        for (Req q : requirements()) {
             int s = q.check.state();
-            if (s != 2) {
-                needReady++;
-                if (s == 1) need++;
-            }
+            if (s == NEEDED) need++;
+            if (s == MANUAL) manual++;
+            if (!q.sub) q.title = (++n) + ". " + q.title;
             list.addView(card(q, s));
         }
         boolean ready = need == 0;
-        banner.setText(ready ? L.t("✓ Hər şey hazırdır! Telefon idarəyə hazırdır.", "✓ All set! The phone is ready to be controlled.")
-                : L.t("Çatışmayan: ", "Missing: ") + need + L.t(" addım. Narıncı düymələrə bas.", " step(s). Tap the orange buttons."));
-        banner.setTextColor(ready ? Ui.TEXT : Ui.TEXT);
+        String txt = ready ? L.t("✓ Əsas addımlar hazırdır!", "✓ The main steps are done!")
+                : L.t("Çatışmayan: ", "Missing: ") + need + L.t(" addım. Narıncı kartlara bax.", " step(s). See the orange cards.");
+        if (manual > 0) txt += L.t("\nBu telefon üçün əl ilə: ", "\nManual for this phone: ") + manual
+                + L.t(" (mavi kartlar)", " (blue cards)");
+        banner.setText(txt);
+        banner.setTextColor(Ui.TEXT);
         banner.setBackground(Ui.round(this, ready ? Ui.GREEN : Ui.PANEL, 10));
     }
+
+    private static final int BLUE = 0xff4a9eff;
 
     private View card(Req q, int state) {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
-        c.setBackground(Ui.round(this, Ui.CARD, 12));
+        c.setBackground(q.current ? Ui.card(this, Ui.CARD, 12, Ui.ORANGE) : Ui.round(this, Ui.CARD, 12));
         int p = Ui.dp(this, 14);
         c.setPadding(p, p, p, p);
+        if (q.passed) c.setAlpha(0.55f);
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        String dot = state == 0 ? "●  " : state == 1 ? "●  " : "○  ";
-        TextView d = Ui.text(this, dot, 16, state == 0 ? Ui.GREEN : state == 1 ? Ui.ORANGE : Ui.GRAY, true);
-        head.addView(d);
-        head.addView(Ui.text(this, q.title, 16, Ui.TEXT, true));
+        String dot = q.passed ? "✓  " : state == INFO ? "○  " : "●  ";
+        int dc = q.passed || state == READY ? Ui.GREEN : state == NEEDED ? Ui.ORANGE : state == MANUAL ? BLUE : Ui.GRAY;
+        head.addView(Ui.text(this, dot, 16, dc, true));
+        head.addView(Ui.text(this, q.title, q.sub ? 15 : 16, Ui.TEXT, true),
+                new LinearLayout.LayoutParams(0, -2, 1));
         c.addView(head);
+
+        if (q.current) {
+            TextView now = Ui.text(this, L.t("👉 İNDİ BU ADDIM", "👉 DO THIS STEP NOW"), 12, Ui.ORANGE, true);
+            now.setPadding(0, Ui.dp(this, 4), 0, 0);
+            c.addView(now);
+        }
 
         TextView desc = Ui.text(this, q.desc, 13, Ui.MUTED, false);
         desc.setPadding(0, Ui.dp(this, 4), 0, 0);
+        desc.setTextIsSelectable(true);              // the ADB command can be copied
         c.addView(desc);
 
-        if (state != 2) {
-            TextView status = Ui.text(this, state == 0 ? "✓ " + q.done : "⚠ " + q.todo, 13,
-                    state == 0 ? Ui.GREEN : Ui.ORANGE, true);
+        if (state == READY || state == NEEDED || state == MANUAL) {
+            TextView status = Ui.text(this, (state == READY ? "✓ " + q.done : (state == MANUAL ? "• " : "⚠ ") + q.todo), 13,
+                    state == READY ? Ui.GREEN : state == MANUAL ? BLUE : Ui.ORANGE, true);
             status.setPadding(0, Ui.dp(this, 6), 0, 0);
             c.addView(status);
         }
 
-        if (state != 0) {                        // show a button if not ready
-            Button b = Ui.button(this, q.actionLabel, state == 1 ? Ui.ACCENT : Ui.CARD_HOVER);
-            b.setOnClickListener(v -> q.action.run());
+        boolean showAction = q.action != null && q.actionLabel != null && !q.passed
+                && (state != READY || q.key != null);   // manual steps keep their button (to check again)
+        if (showAction) {
+            Button b = Ui.button(this, q.actionLabel, state == NEEDED || q.current ? Ui.ACCENT : Ui.CARD_HOVER);
+            b.setOnClickListener(v -> safe(q.action));
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
             lp.topMargin = Ui.dp(this, 10);
             c.addView(b, lp);
         }
+        if (q.key != null) {                          // ✓ Done / undo for brand steps
+            boolean done = state == READY;
+            TextView t = Ui.text(this, done ? L.t("↺ Geri al", "↺ Undo") : L.t("✓ Etdim", "✓ Done"), 14,
+                    done ? Ui.MUTED : Ui.TEXT, true);
+            t.setGravity(Gravity.CENTER);
+            t.setBackground(Ui.card(this, done ? Ui.CARD : Ui.CARD_HOVER, 10, done ? Ui.BORDER : BLUE));
+            t.setPadding(0, Ui.dp(this, 10), 0, Ui.dp(this, 10));
+            t.setOnClickListener(v -> {
+                prefs().edit().putBoolean(DONE + q.key, !done).apply();
+                rebuild();
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = Ui.dp(this, 8);
+            c.addView(t, lp);
+        }
 
         LinearLayout.LayoutParams cl = new LinearLayout.LayoutParams(-1, -2);
-        cl.bottomMargin = Ui.dp(this, 12);
+        cl.bottomMargin = Ui.dp(this, q.sub ? 8 : 12);
+        if (q.sub) cl.leftMargin = Ui.dp(this, 14);
         c.setLayoutParams(cl);
         return c;
     }
 
+    private void safe(Runnable r) {
+        try {
+            r.run();
+        } catch (Throwable t) {
+            toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
+        }
+    }
+
     // ------------------------------------------------------------ flows
+    private void overlayFlow() {
+        if (Build.VERSION.SDK_INT < 23) return;
+        List<Intent> l = new ArrayList<>();
+        l.add(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+        l.add(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION));
+        l.add(PhoneSkin.appDetails(this));
+        if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
+        else toast(L.t("SamirBeam → “İcazə ver” açarını aç", "SamirBeam → turn on “Allow”"));
+    }
+
+    private void notificationFlow() {
+        // once refused twice Android stops showing the dialog → go to the app's notification page instead
+        if (shouldShowRequestPermissionRationale("android.permission.POST_NOTIFICATIONS")
+                || !prefs().getBoolean("asked_notif", false)) {
+            prefs().edit().putBoolean("asked_notif", true).apply();
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
+        } else {
+            openNotificationSettings();
+        }
+    }
+
+    private void askPermission(String perm, int code) {
+        String k = "asked_" + code;
+        if (shouldShowRequestPermissionRationale(perm) || !prefs().getBoolean(k, false)) {
+            prefs().edit().putBoolean(k, true).apply();
+            requestPermissions(new String[]{perm}, code);
+        } else {                                      // "don't ask again" → app permissions page
+            PhoneSkin.startFirst(this, single(PhoneSkin.appDetails(this)));
+            toast(L.t("İcazələr → Mikrofon → İcazə ver", "Permissions → Microphone → Allow"));
+        }
+    }
+
     private void storageFlow() {
         if (Build.VERSION.SDK_INT >= 30) {
-            try {
-                startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                        Uri.parse("package:" + getPackageName())));
-            } catch (Exception e) {
-                open(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION);
-            }
+            List<Intent> l = new ArrayList<>();
+            l.add(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:" + getPackageName())));
+            l.add(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+            if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
         } else {
             requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE",
                     "android.permission.READ_EXTERNAL_STORAGE"}, REQ_STORAGE);
@@ -315,106 +468,89 @@ public class SetupActivity extends Activity {
 
     @SuppressWarnings("BatteryLife")
     private void batteryFlow() {
-        try {
-            startActivity(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
-                    Uri.parse("package:" + getPackageName())));
-        } catch (Exception e) {
-            open(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-        }
+        List<Intent> l = new ArrayList<>();
+        l.add(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
+        l.add(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+        if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
     }
 
-    /** Tries to open the OEM "Autostart / Auto-launch" page (MIUI/POCO, Oppo, Vivo, Huawei…). */
-    private void openAutostart() {
-        String[][] comps = {
-                {"com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"},
-                {"com.letv.android.letvsafe", "com.letv.android.letvsafe.AutobootManageActivity"},
-                {"com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"},
-                {"com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"},
-                {"com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"},
-                {"com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"},
-                {"com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"},
-                {"com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"},
-                {"com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity"},
-                {"com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity"},
-        };
-        for (String[] cmp : comps) {
-            try {
-                Intent i = new Intent();
-                i.setClassName(cmp[0], cmp[1]);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                if (getPackageManager().resolveActivity(i, 0) != null) {
-                    startActivity(i);
-                    Toast.makeText(this, L.t("Siyahıda SamirBeam-u tap və Avtostart-ı AÇ",
-                            "Find SamirBeam in the list and turn Autostart ON"), Toast.LENGTH_LONG).show();
-                    return;
-                }
-            } catch (Exception ignored) {
-            }
+    /** Opens a brand screen (first that exists) and floats the path above it. */
+    private void openBrand(List<Intent> intents, String hintTitle, String path) {
+        if (PhoneSkin.startFirst(this, intents)) {
+            if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, hintTitle, "📍 " + path, false);
+            else toast(hintTitle);
+        } else {
+            toast(L.t("Bu ayarı əl ilə aç: ", "Open this setting manually: ") + path);
         }
-        // not found — app details page + explanation
-        openAppDetails();
-        Toast.makeText(this, L.t("Avtomatik işə düşmə / Auto-launch ayarını əl ilə aç",
-                "Open the Autostart / Auto-launch setting manually"), Toast.LENGTH_LONG).show();
     }
 
     private void openPlayProtect() {
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setClassName("com.android.vending",
-                    "com.google.android.finsky.systemupdateactivity.PlayProtectSettingsActivity");
-            startActivity(i);
-        } catch (Exception e) {
-            try {
-                startActivity(getPackageManager().getLaunchIntentForPackage("com.android.vending"));
-                Toast.makeText(this, L.t("Play Store → profil → Play Protect → ⚙", "Play Store → profile → Play Protect → ⚙"), Toast.LENGTH_LONG).show();
-            } catch (Exception ex) {
-                Toast.makeText(this, L.t("Play Store-u aç → profil → Play Protect", "Open Play Store → profile → Play Protect"), Toast.LENGTH_LONG).show();
-            }
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setClassName("com.android.vending", "com.google.android.finsky.systemupdateactivity.PlayProtectSettingsActivity");
+        if (PhoneSkin.startFirst(this, single(i))) return;
+        Intent store = getPackageManager().getLaunchIntentForPackage("com.android.vending");
+        if (store != null && PhoneSkin.startFirst(this, single(store))) {
+            toast(L.t("Play Store → profil → Play Protect → ⚙", "Play Store → profile → Play Protect → ⚙"));
+        } else {
+            toast(L.t("Play Store-u aç → profil → Play Protect", "Open Play Store → profile → Play Protect"));
         }
     }
 
-    /** Opens accessibility settings and highlights the SamirBeam row. */
-    private void openAccessibilityHighlighted() {
+    /** Opens Accessibility (SamirBeam row highlighted where supported) + the floating pointer. */
+    private void openAccessibilityGuided() {
+        prefs().edit().putBoolean("acc_tried", true).apply();
         String comp = getPackageName() + "/" + RemoteInputService.class.getName();
-        try {
-            Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
-            android.os.Bundle args = new android.os.Bundle();
-            args.putString(":settings:fragment_args_key", comp);
-            i.putExtra(":settings:fragment_args_key", comp);
-            i.putExtra(":settings:show_fragment_args", args);
-            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(i);
-        } catch (Exception e) {
-            open(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        List<Intent> l = new ArrayList<>();
+        Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+        Bundle args = new Bundle();
+        args.putString(":settings:fragment_args_key", comp);
+        i.putExtra(":settings:fragment_args_key", comp);
+        i.putExtra(":settings:show_fragment_args", args);
+        l.add(i);
+        l.add(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+        l.add(new Intent(Settings.ACTION_SETTINGS));
+        if (!PhoneSkin.startFirst(this, l)) {
+            toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
+            return;
+        }
+        if (OverlayGuide.canDraw(this)) {
+            OverlayGuide.start(this, L.t("👇 " + skin.accessibilitySection() + " → SamirBeam",
+                    "👇 " + skin.accessibilitySection() + " → SamirBeam"), null, true);
+        } else {
+            toast(L.t(skin.accessibilitySection() + " → SamirBeam → aç", skin.accessibilitySection() + " → SamirBeam → on"));
         }
     }
 
-    /** Opens the app's notification page directly. */
+    /** Step ②: the system app list, so App info is opened by Settings (only then Android shows the option). */
+    private void openAppListForRestricted() {
+        if (!PhoneSkin.startFirst(this, PhoneSkin.appListIntents())) {
+            toast(L.t("Ayarlar → Tətbiqlər → SamirBeam", "Settings → Apps → SamirBeam"));
+            return;
+        }
+        String t = L.t("👇 Siyahıda SamirBeam-a toxun", "👇 Tap SamirBeam in the list");
+        if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, t, "→ " + skin.restrictedWhere(), false);
+        else toast(t);
+    }
+
     private void openNotificationSettings() {
-        try {
+        List<Intent> l = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 26) {
             Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS);
             i.putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
-            startActivity(i);
-        } catch (Exception e) {
-            openAppDetails();
+            l.add(i);
         }
+        l.add(PhoneSkin.appDetails(this));
+        if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
     }
 
-    private void open(String action) {
-        try {
-            startActivity(new Intent(action));
-        } catch (Exception e) {
-            Toast.makeText(this, L.t("Ayarları açmaq olmadı", "Couldn't open settings"), Toast.LENGTH_SHORT).show();
-        }
+    private static List<Intent> single(Intent i) {
+        List<Intent> l = new ArrayList<>();
+        l.add(i);
+        return l;
     }
 
-    private void openAppDetails() {
-        try {
-            startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                    Uri.parse("package:" + getPackageName())));
-        } catch (Exception e) {
-            Toast.makeText(this, L.t("Ayarları açmaq olmadı", "Couldn't open settings"), Toast.LENGTH_SHORT).show();
-        }
+    private void toast(String s) {
+        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
     }
 
     private boolean isInstalled(String pkg) {
@@ -424,7 +560,6 @@ public class SetupActivity extends Activity {
             return true;
         } catch (Exception ignored) {
         }
-        // fallback: if there's a launch intent it's installed
         try {
             if (pm.getLaunchIntentForPackage(pkg) != null) return true;
         } catch (Exception ignored) {
@@ -435,16 +570,10 @@ public class SetupActivity extends Activity {
     /** Opens Tailscale's Play Store page (as a Play Market link). */
     private void openTailscale() {
         String url = "https://play.google.com/store/apps/details?id=com.tailscale.ipn";
-        try {
-            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
-            i.setPackage("com.android.vending");          // directly in the Play Market app
-            startActivity(i);
-        } catch (Exception e) {
-            try {
-                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));   // in the browser
-            } catch (Exception e2) {
-                Toast.makeText(this, L.t("Play Store açılmadı", "Couldn't open Play Store"), Toast.LENGTH_SHORT).show();
-            }
+        Intent store = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.android.vending");
+        if (!PhoneSkin.startFirst(this, single(store))
+                && !PhoneSkin.startFirst(this, single(new Intent(Intent.ACTION_VIEW, Uri.parse(url))))) {
+            toast(L.t("Play Store açılmadı", "Couldn't open Play Store"));
         }
     }
 

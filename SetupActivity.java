@@ -42,6 +42,7 @@ public class SetupActivity extends Activity {
     private LinearLayout list;
     private TextView banner;
     private PhoneSkin skin;
+    private DeviceScan scan;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private Check watching;                 // condition of the step the user is doing in Settings
     private long watchUntil, askedAt;
@@ -61,6 +62,7 @@ public class SetupActivity extends Activity {
         super.onCreate(b);
         L.load(this);
         skin = PhoneSkin.get(this);
+        scan = DeviceScan.get(this);      // first look at what this phone really has, then build the steps
         ScrollView sc = new ScrollView(this);
         sc.setBackgroundColor(Ui.BG);
         sc.setFillViewport(true);
@@ -231,35 +233,35 @@ public class SetupActivity extends Activity {
 
         // 5. brand-only switches (Android can't report them → "✓ Done", or ✓ by itself via the live pointer)
         String as = skin.autostartPath();
-        if (as != null) {
+        if (as != null && scan.autostart.how != DeviceScan.How.NONE) {
             r.add(manual("autostart", L.t("Avtomatik başlatma", "Autostart"),
                     L.t(brand + "-da bunsuz telefon yenidən başlayanda və kiliddən sonra paylaşım bərpa olunmur.",
                             "On " + brand + " sharing doesn't come back after a restart or lock without it."),
                     as, L.t("Avtostart", "Autostart"), L.t("Aç", "Open"),
-                    () -> openBrand(skin.autostartIntents(this),
+                    () -> openScanned(scan.autostart,
                             L.t("👇 SamirBeam → Avtostart AÇ", "👇 SamirBeam → Autostart ON"), as,
                             skin.autostartWords(this), "autostart"), false));
         }
         String bp = skin.batteryPath();
-        if (bp != null) {
+        if (bp != null && scan.battery.how != DeviceScan.How.NONE) {
             String bkey = "battery_" + skin.family.name().toLowerCase(java.util.Locale.ROOT);
             r.add(manual(bkey, L.t(brand + " batareya qənaəti", brand + " battery saver"),
                     L.t(brand + " Android-dən ayrı, öz qənaət rejimi ilə də proqramı bağlayır.",
                             brand + " also closes apps with its own saver, separate from Android's."),
                     bp, L.t(brand + " batareya", brand + " battery"), L.t("Aç", "Open"),
-                    () -> openBrand(skin.batteryIntents(this),
+                    () -> openScanned(scan.battery,
                             L.t("👇 Məhdudiyyət yoxdur seç", "👇 Choose No restrictions"), bp,
                             skin.batteryWords(this), bkey), false));
         }
         String pp = skin.popupPath();
-        if (pp != null) {
+        if (pp != null && scan.popup.how != DeviceScan.How.NONE) {
             r.add(manual("popup", L.t("Arxa fonda pəncərə", "Background pop-ups"),
                     ask ? L.t(brand + "-da “İcazə ver” pəncərəsi başqa proqram açıq olanda yalnız bununla çıxır.",
                             "On " + brand + " the \"Allow\" window appears over other apps only with this.")
                             : L.t("Paylaşım avtomatik başlayanda pəncərə açıla bilsin deyə.",
                             "Lets the window open when sharing starts automatically."),
                     pp, L.t("Arxa fonda pəncərə", "Background pop-ups"), L.t("Aç", "Open"),
-                    () -> openBrand(skin.popupIntents(this),
+                    () -> openScanned(scan.popup,
                             L.t("👇 Arxa fonda pəncərə → İcazə ver", "👇 Background pop-ups → Allow"), pp,
                             skin.popupWords(this), "popup"), !ask));
         }
@@ -276,7 +278,7 @@ public class SetupActivity extends Activity {
                     L.t("Səs", "Sound"), () -> granted(this, "android.permission.RECORD_AUDIO") ? READY : NEEDED,
                     L.t("İcazə ver", "Grant"), () -> askPermission("android.permission.RECORD_AUDIO", REQ_AUDIO), true));
         }
-        if (Build.VERSION.SDK_INT >= 23) {
+        if (scan.overlayPage) {
             r.add(req(L.t("Ekran oyaq qalsın", "Keep the screen awake"),
                     L.t("İdarə zamanı ekran sönməsin deyə (“Digər tətbiqlərin üstündə göstər”).",
                             "So the screen doesn't turn off while controlled (\"Display over other apps\")."),
@@ -306,7 +308,9 @@ public class SetupActivity extends Activity {
         if (!on && rs == PhoneSkin.Restrict.NONE && Build.VERSION.SDK_INT >= 33
                 && prefs().getBoolean("acc_tried", false)) rs = PhoneSkin.Restrict.UNKNOWN;
 
-        String where = skin.accessibilityPath() + liveName(PhoneSkin.sysLabel(this,
+        String where = scan.accDetails
+                ? L.t("Düymə birbaşa SamirBeam açarını açır.", "The button opens the SamirBeam switch directly.")
+                : skin.accessibilityPath() + liveName(PhoneSkin.sysLabel(this,
                 "user_installed_services_category_title", "downloaded_services_category_title"));
         Req q = req(L.t("İdarə icazəsi (Əlçatanlıq)", "Control permission (Accessibility)"), "",
                 L.t("İdarə", "Control"), () -> RemoteInputService.isEnabled(this) ? READY : NEEDED,
@@ -414,6 +418,26 @@ public class SetupActivity extends Activity {
             (q.optional ? extra : need).add(q);
         }
         prefs().edit().putInt("wiz_left", need.size()).apply();   // main screen's "Setup complete" uses it
+
+        boolean repOpen = prefs().getBoolean("wiz_scan_open", false);
+        TextView rh = Ui.text(this, (repOpen ? "▾ " : "▸ ") + "🔍 " + L.t("Telefon yoxlandı: ", "Phone scanned: ")
+                + scan.checked + L.t(" ayar yoxlanıldı, bu telefona lazım olanlar aşağıdadır", " settings checked, what this phone needs is below"),
+                12, Ui.MUTED, false);
+        rh.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 10));
+        rh.setOnClickListener(v -> {
+            prefs().edit().putBoolean("wiz_scan_open", !repOpen).apply();
+            rebuild();
+        });
+        list.addView(rh);
+        if (repOpen) {
+            for (String line : scan.report(skin)) {
+                TextView t = Ui.text(this, "    " + line, 12, Ui.MUTED, false);
+                t.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 4));
+                list.addView(t);
+            }
+            TextView sp = Ui.text(this, "", 6, Ui.MUTED, false);
+            list.addView(sp);
+        }
 
         int n = 0;
         for (Req q : need) list.addView(card(q, q.check.state(), ++n));
@@ -677,13 +701,23 @@ public class SetupActivity extends Activity {
                 () -> a.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED, null);
     }
 
-    /** Opens a brand screen (first that exists) and floats the path above it. */
-    private void openBrand(List<Intent> intents, String hintTitle, String path, List<String> words, String key) {
-        if (PhoneSkin.startFirst(this, intents)) {
-            guide(hintTitle, "📍 " + path, words, key);
-        } else {
+    /** Opens the way the scan found for this phone (brand screen / App info / Settings search). */
+    private void openScanned(DeviceScan.Item it, String hint, String path, List<String> words, String key) {
+        List<Intent> l = new ArrayList<>();
+        if (it.intent != null) l.add(it.intent);
+        l.add(PhoneSkin.appDetails(this));
+        if (!PhoneSkin.startFirst(this, l)) {
             toast(L.t("Bu ayarı əl ilə aç: ", "Open this setting manually: ") + path);
+            return;
         }
+        if (it.how == DeviceScan.How.SEARCH) {       // the pointer types the word, then frames the result
+            List<String> w = new ArrayList<>(words);
+            w.add(0, it.searchWord);
+            if (!Pointer.start(this, w, hint.replace("👇", "").trim(), null, key, it.searchWord))
+                toast(L.t("Axtarışa yaz: ", "Type in the search: ") + it.searchWord + "  →  📍 " + path);
+            return;
+        }
+        guide(hint, "📍 " + path, words, key);
     }
 
     /**
@@ -719,6 +753,10 @@ public class SetupActivity extends Activity {
                 .putLong("wiz_return_until", System.currentTimeMillis() + 10 * 60_000L).apply();
         String comp = getPackageName() + "/" + RemoteInputService.class.getName();
         List<Intent> l = new ArrayList<>();
+        if (scan.accDetails) {                        // Android 13+: straight to SamirBeam's own switch
+            l.add(new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
+                    .putExtra(Intent.EXTRA_COMPONENT_NAME, comp));
+        }
         Intent i = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
         Bundle args = new Bundle();
         args.putString(":settings:fragment_args_key", comp);
@@ -732,11 +770,10 @@ public class SetupActivity extends Activity {
             return;
         }
         String sec = skin.accessibilitySectionLive(this);
-        if (OverlayGuide.canDraw(this)) {
-            OverlayGuide.start(this, "👇 " + sec + " → SamirBeam", null, true);
-        } else {
-            toast(sec + " → SamirBeam → " + L.t("aç", "on"));
-        }
+        String hint = scan.accDetails ? L.t("👇 SamirBeam açarını aç", "👇 Turn on the SamirBeam switch")
+                : "👇 " + sec + " → SamirBeam";
+        if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, hint, null, true);
+        else toast(hint.replace("👇 ", ""));
     }
 
     /** Step ②: the system app list, so App info is opened by Settings (only then Android shows the option). */

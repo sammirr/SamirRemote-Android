@@ -63,7 +63,8 @@ final class Pointer {
     private String centeredFor = "";      // the target we already moved to the middle
     private Boolean firstChecked;         // the framed switch's state when first seen (null = no switch)
     private String firstFor = "";
-    private boolean finishing, typed, gaveUp;
+    private boolean finishing, typed, gaveUp, typedFirst;
+    private String typeFirst;
     private long pageSince;
 
     private Pointer(AccessibilityService s, Context app, List<String> keys, String hint, Done done, String doneKey) {
@@ -94,6 +95,12 @@ final class Pointer {
      * @param doneKey  wizard pref of a brand step to mark ✓ automatically when finished, or null
      */
     static synchronized boolean start(Context c, List<String> words, String hint, Done done, String doneKey) {
+        return start(c, words, hint, done, doneKey, null);
+    }
+
+    /** @param typeFirst word to type into the page's search box first (Settings search), or null */
+    static synchronized boolean start(Context c, List<String> words, String hint, Done done, String doneKey,
+                                      String typeFirst) {
         RemoteInputService s = RemoteInputService.instance;
         if (s == null || Build.VERSION.SDK_INT < 24) return false;
         stop();
@@ -105,6 +112,7 @@ final class Pointer {
         }
         if (!k.contains("samirbeam")) k.add("samirbeam");
         cur = new Pointer(s, c, k, hint, done, doneKey);
+        cur.typeFirst = typeFirst;
         cur.ui.postDelayed(cur.tick, 500);           // let the Settings screen open first
         return true;
     }
@@ -194,7 +202,7 @@ final class Pointer {
                 scrollerArea = r.width() * r.height();
             }
             if (searchBox == null && n.isEditable() && r.top < sh * 0.45) searchBox = n;
-            int rank = rank(n);
+            int rank = n.isEditable() ? Integer.MAX_VALUE : rank(n);   // never frame the search box itself
             if (rank == keys.size() - 1 || textHas(n, "samirbeam")) appOnScreen = true;
             if (rank < Integer.MAX_VALUE && r.top >= topLimit) {
                 AccessibilityNodeInfo tap = tappable(n);
@@ -210,6 +218,18 @@ final class Pointer {
                 AccessibilityNodeInfo ch = n.getChild(i);
                 if (ch != null) q.add(ch);
             }
+        }
+
+        // Settings search: type the word first, then frame the result
+        if (typeFirst != null && !typedFirst) {
+            if (searchBox != null) {
+                typedFirst = true;
+                typeInto(searchBox, typeFirst);
+                lastScreen = "";                 // results replace the page → fresh search afterwards
+                return;
+            }
+            if (SystemClock.uptimeMillis() - pageSince < 2500) return;   // search box not there yet
+            typedFirst = true;
         }
 
         // "@" words (generic, like "battery saver") count only on SamirBeam's own page — on a phone-wide
@@ -331,10 +351,7 @@ final class Pointer {
     private boolean typeApp(AccessibilityNodeInfo box) {
         typed = true;
         try {
-            android.os.Bundle a = new android.os.Bundle();
-            a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "SamirBeam");
-            box.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
-            if (box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a)) {
+            if (typeInto(box, "SamirBeam")) {
                 scrolls = 0;
                 backward = false;
                 lastSig = "";
@@ -344,6 +361,19 @@ final class Pointer {
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    private boolean typeInto(AccessibilityNodeInfo box, String text) {
+        try {
+            android.os.Bundle a = new android.os.Bundle();
+            a.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, text);
+            box.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+            boolean ok = box.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, a);
+            if (ok) movedAt = SystemClock.uptimeMillis();
+            return ok;
+        } catch (Throwable t) {
+            return false;
+        }
     }
 
     /** Texts in the title-bar area (page name), used to tell pages apart. */

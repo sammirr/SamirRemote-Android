@@ -437,19 +437,38 @@ final class PhoneSkin {
     }
 
     List<String> popupWords(Context c) {
-        return words("pop-up", "popup", "background pop", "arxa fonda işləyərkən", "açılan pəncərə",
-                "всплывающ", "açılır pencere", "show on lock", "display on lock", "kilid ekran",
-                "экране блокировки", "kilit ekran");
+        // all "@": they're only meaningful on SamirBeam's own permission page
+        return words("@background pop", "@pop-up", "@popup", "@arxa fonda işləyərkən", "@açılan pəncərə",
+                "@всплывающ", "@açılır pencere", "@show on lock", "@display on lock", "@kilid ekran",
+                "@экране блокировки", "@kilit ekran");
     }
 
+    /**
+     * Words for the brand's own "don't kill this app" setting. Generic ones ("battery saver") carry "@":
+     * the pointer uses them only on SamirBeam's own page, never on the phone-wide battery page where the
+     * same words mean a power-saving MODE (turning that on would do the opposite).
+     */
     List<String> batteryWords(Context c) {
-        List<String> w = words(sysLabel(c, "manager_battery_usage_unrestricted_title", "battery_unrestricted_title",
-                        "manager_battery_usage_unrestricted_only"),
-                "no restrictions", "unrestricted", "məhdudiyyət yoxdur", "məhdudiyyətsiz", "без ограничений",
-                "kısıtlama yok", "kısıtlamasız", "high background", "allow background activity",
-                "background activity", "never sleeping", "battery saver", "batareya qənaət", "контроль активности",
-                "экономия заряда", "pil tasarruf");
-        return w;
+        String unr = sysLabel(c, "manager_battery_usage_unrestricted_title", "battery_unrestricted_title",
+                "manager_battery_usage_unrestricted_only");
+        switch (family) {
+            case XIAOMI:
+                return words(unr, "no restrictions", "məhdudiyyət yoxdur", "без ограничений", "kısıtlama yok",
+                        "@battery saver", "@batareya qənaəti", "@контроль активности", "@экономия заряда", "@pil tasarrufu");
+            case VIVO:
+                return words("allow high background", "high background power", "yüksək enerji", "высокое энергопотребление",
+                        "yüksek arka plan", "background power", "arxa fon enerji", "фоновое энергопотребление",
+                        "фоновым энергопотреблением", "arka plan güç");
+            case OPPO:
+                return words("allow background activity", "background activity", "arxa fon fəaliyyəti",
+                        "фоновая активность", "фоновую активность", "arka plan etkinliği",
+                        "@battery usage", "@batareya istifadəsi", "@использование батареи", "@pil kullanımı");
+            case TRANSSION:
+                return words(unr, "unrestricted", "no restrictions", "məhdudiyyətsiz", "без ограничений",
+                        "kısıtlamasız", "@battery", "@batareya", "@батарея", "@pil");
+            default:
+                return words(unr, "unrestricted", "no restrictions", "məhdudiyyətsiz", "без ограничений", "kısıtlamasız");
+        }
     }
 
     static List<String> overlayWords(Context c) {

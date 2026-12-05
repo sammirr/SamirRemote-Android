@@ -46,6 +46,7 @@ final class Pointer {
     private final Context app;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<String> keys;      // lower-case, priority order (step words first, "samirbeam" last)
+    private final boolean[] scoped;       // "@word": valid only on SamirBeam's own page (its name is on screen)
     private final String hint;
     private final Done done;
     private final String doneKey;         // wizard "✓ Done" pref to set automatically, or null
@@ -67,6 +68,13 @@ final class Pointer {
     private Pointer(AccessibilityService s, Context app, List<String> keys, String hint, Done done, String doneKey) {
         this.svc = s;
         this.app = app.getApplicationContext() != null ? app.getApplicationContext() : app;
+        this.scoped = new boolean[keys.size()];
+        for (int i = 0; i < keys.size(); i++) {
+            if (keys.get(i).startsWith("@")) {
+                scoped[i] = true;
+                keys.set(i, keys.get(i).substring(1));
+            }
+        }
         this.keys = keys;
         this.hint = hint;
         this.done = done;
@@ -92,7 +100,7 @@ final class Pointer {
         for (String w : words) {
             if (w == null) continue;
             String x = norm(w.trim());
-            if (x.length() >= 3 && !k.contains(x)) k.add(x);
+            if (x.replace("@", "").length() >= 3 && !k.contains(x)) k.add(x);
         }
         if (!k.contains("samirbeam")) k.add("samirbeam");
         cur = new Pointer(s, c, k, hint, done, doneKey);
@@ -167,6 +175,8 @@ final class Pointer {
         q.add(root);
         int seen = 0;
         Rect r = new Rect();
+        List<Object[]> cands = new ArrayList<>();
+        boolean appOnScreen = false;
         while (!q.isEmpty() && seen++ < MAX_NODES) {
             AccessibilityNodeInfo n = q.poll();
             if (n == null || !n.isVisibleToUser()) continue;
@@ -177,15 +187,14 @@ final class Pointer {
                 scrollerArea = r.width() * r.height();
             }
             int rank = rank(n);
-            if (rank < bestRank && r.top >= topLimit) {
+            if (rank == keys.size() - 1 || textHas(n, "samirbeam")) appOnScreen = true;
+            if (rank < Integer.MAX_VALUE && r.top >= topLimit) {
                 AccessibilityNodeInfo tap = tappable(n);
                 if (tap != null) {
                     Rect tr = new Rect();
                     tap.getBoundsInScreen(tr);
                     if (tr.top >= topLimit && tr.height() > 0 && tr.width() > 0) {
-                        best = tr;
-                        bestNode = tap;
-                        bestRank = rank;
+                        cands.add(new Object[]{rank, tr, tap});
                     }
                 }
             }
@@ -193,6 +202,16 @@ final class Pointer {
                 AccessibilityNodeInfo ch = n.getChild(i);
                 if (ch != null) q.add(ch);
             }
+        }
+
+        // "@" words (generic, like "battery saver") count only on SamirBeam's own page — on a phone-wide
+        // page they could be a different switch (e.g. vivo's "Super Battery Saver")
+        for (Object[] cnd : cands) {
+            int rk = (Integer) cnd[0];
+            if (rk >= bestRank || (scoped[rk] && !appOnScreen)) continue;
+            bestRank = rk;
+            best = (Rect) cnd[1];
+            bestNode = (AccessibilityNodeInfo) cnd[2];
         }
 
         if (best == null) {
@@ -340,6 +359,11 @@ final class Pointer {
         }, 1300);
     }
 
+    private static boolean textHas(AccessibilityNodeInfo n, String w) {
+        CharSequence t = n.getText();
+        return t != null && norm(t.toString()).contains(w);
+    }
+
     /** Index of the first key contained in the node's text, or MAX if none. */
     private int rank(AccessibilityNodeInfo n) {
         CharSequence t = n.getText();
@@ -353,7 +377,10 @@ final class Pointer {
 
     /** Buttons that say NO in several languages — the pointer must never frame these. */
     private static final String[] NEGATIVE = {"don't", "don’t", "do not", "deny", "not allow", "icazə vermə",
-            "icazə verməyin", "не разреш", "запрет", "izin verme", "reddet", "cancel", "ləğv", "отмена", "iptal"};
+            "icazə verməyin", "не разреш", "запрет", "izin verme", "reddet", "cancel", "ləğv", "отмена", "iptal",
+            // phone-wide power savers — turning these ON is the opposite of what SamirBeam needs
+            "super battery", "super power", "ultra battery", "ultra power", "extreme battery", "power saving mode",
+            "battery saver mode", "low power mode", "энергосбережени", "ультра", "süper pil", "aşırı pil"};
 
     /** Lower-case that also works for Azerbaijani/Turkish "İ" (Java's lower-case adds a combining dot). */
     static String norm(String s) {

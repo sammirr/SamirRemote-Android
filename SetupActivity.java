@@ -172,6 +172,20 @@ public class SetupActivity extends Activity {
         return c.checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** App notifications on and the "Connection requests" channel still pops up (importance HIGH). */
+    static boolean askChannelOk(Context c) {
+        try {
+            NotificationManager nm = (NotificationManager) c.getSystemService(NOTIFICATION_SERVICE);
+            if (nm == null) return true;
+            if (!nm.areNotificationsEnabled()) return false;
+            if (Build.VERSION.SDK_INT < 26) return true;
+            android.app.NotificationChannel ch = nm.getNotificationChannel(HostService.CH_ASK);
+            return ch == null || ch.getImportance() >= NotificationManager.IMPORTANCE_HIGH;
+        } catch (Throwable t) {
+            return true;
+        }
+    }
+
     /** Android 14+: may this app show the full-screen "Allow" prompt? (false only when it was revoked) */
     static boolean fullScreenOk(Context c) {
         if (Build.VERSION.SDK_INT < 34) return true;
@@ -211,6 +225,22 @@ public class SetupActivity extends Activity {
                     L.t("Bildiriş", "Notifications"),
                     () -> granted(this, "android.permission.POST_NOTIFICATIONS") ? READY : NEEDED,
                     L.t("İcazə ver", "Grant"), this::notificationFlow, !ask));
+        }
+        // the request itself must be able to appear: app notifications on + "Connection requests" channel
+        // not silenced (vivo/Xiaomi and users often lower it) — without it nobody sees "Allow"
+        if (ask && Build.VERSION.SDK_INT >= 26
+                && (Build.VERSION.SDK_INT < 33 || granted(this, "android.permission.POST_NOTIFICATIONS"))) {
+            HostService.ensureChannels(this);
+            Req rq = req(L.t("Qoşulma sorğusu ekranda görünsün", "Connection request shows on screen"),
+                    L.t("Kimsə qoşulanda “İcazə ver” sorğusu bildiriş kimi ekranın yuxarısında çıxmalıdır. "
+                                    + "Bu telefonda o, səssiz və ya gizli qoyulub.",
+                            "When someone connects, the \"Allow\" request must pop up at the top of the screen. "
+                                    + "On this phone it is set to silent or hidden."),
+                    L.t("Sorğu bildirişi", "Request notification"), () -> askChannelOk(this) ? READY : NEEDED,
+                    L.t("Aç", "Open"), this::askChannelFlow, false);
+            rq.action2Label = L.t("🔔 Sına: sınaq sorğusu göndər", "🔔 Test: send a test request");
+            rq.action2 = this::testRequest;
+            r.add(rq);
         }
         if (ask && Build.VERSION.SDK_INT >= 34 && !fullScreenOk(this)) {
             r.add(req(L.t("Tam ekran sorğu", "Full-screen request"),
@@ -453,6 +483,13 @@ public class SetupActivity extends Activity {
                     "Tap \"Start sharing\" on the main screen — the address will appear."), 13, Ui.TEXT, false);
             t.setPadding(0, Ui.dp(this, 4), 0, 0);
             ok.addView(t);
+            if (askMode(this)) {
+                Button tb = Ui.button(this, L.t("🔔 Sorğunu sına", "🔔 Test the request"), Ui.CARD_HOVER);
+                tb.setOnClickListener(v -> testRequest());
+                LinearLayout.LayoutParams tl = new LinearLayout.LayoutParams(-1, -2);
+                tl.topMargin = Ui.dp(this, 12);
+                ok.addView(tb, tl);
+            }
             Button b = Ui.button(this, L.t("Əsas ekrana qayıt", "Back to main screen"), Ui.CARD_HOVER);
             b.setOnClickListener(v -> finish());
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -730,6 +767,38 @@ public class SetupActivity extends Activity {
         if (Pointer.start(this, words, title.replace("👇", "").trim(), null, doneKey)) return;
         if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, title, body, false);
         else toast(title);
+    }
+
+    private void askChannelFlow() {
+        Context a = getApplicationContext();
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm != null && !nm.areNotificationsEnabled()) {          // the whole app is muted
+            openNotificationSettings();
+            watch(() -> askChannelOk(a) ? READY : NEEDED);
+            Pointer.start(this, PhoneSkin.notificationWords(this), L.t("bildirişləri aç", "turn notifications on"),
+                    () -> askChannelOk(a), null);
+            return;
+        }
+        List<Intent> l = new ArrayList<>();
+        if (Build.VERSION.SDK_INT >= 26) {
+            l.add(new Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())
+                    .putExtra(Settings.EXTRA_CHANNEL_ID, HostService.CH_ASK));
+        }
+        if (!PhoneSkin.startFirst(this, l)) {
+            openNotificationSettings();
+        }
+        watch(() -> askChannelOk(a) ? READY : NEEDED);
+        Pointer.start(this, PhoneSkin.popWords(this), L.t("açarı aç", "turn on"), () -> askChannelOk(a), null);
+    }
+
+    private void testRequest() {
+        try {
+            HostService.testRequest(this);
+            toast(L.t("Sınaq sorğusu göndərildi — ekranın yuxarısında görünməlidir", "Test request sent — it should appear at the top of the screen"));
+        } catch (Throwable t) {
+            toast(L.t("Bildiriş göndərmək olmadı", "Couldn't send the notification"));
+        }
     }
 
     /** Android 14+: the app's "full-screen notifications" switch. */

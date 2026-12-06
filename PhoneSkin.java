@@ -493,6 +493,15 @@ final class PhoneSkin {
                 "bildirişləri göstər", "разрешить уведомления", "показывать уведомления", "bildirimlere izin");
     }
 
+    /** "Pop on screen" switches of a notification channel page. */
+    static List<String> popWords(Context c) {
+        return words(sysLabel(c, "notification_importance_high_title", "notification_importance_high",
+                        "notification_importance_high_label"),
+                "pop on screen", "pop-up", "popup", "banner", "floating notification", "show on screen",
+                "heads-up", "ekranda göstər", "açılan bildiriş", "всплывающ", "баннер", "açılır", "ekranda göster",
+                "allow notifications", "show notifications");
+    }
+
     static List<String> micWords() {
         return words("microphone", "mikrofon", "микрофон");
     }

@@ -35,7 +35,8 @@ import java.util.concurrent.TimeUnit;
 public class HostService extends Service implements PhoneHost.Callbacks {
     static final String ACT_START = "start", ACT_STOP = "stop", ACT_KICK = "kick",
             ACT_ALLOW = "allow", ACT_DENY = "deny";
-    private static final String CH_RUN = "host_run", CH_ASK = "host_ask";
+    static final String CH_RUN = "host_run", CH_ASK = "host_ask";
+    private static final int NOTIF_TEST = 7777;
     private static final int NOTIF_RUN = 1, NOTIF_ASK = 2, NOTIF_FILES = 3;
 
     static volatile boolean running;
@@ -171,14 +172,20 @@ public class HostService extends Service implements PhoneHost.Callbacks {
 
     // ------------------------------------------------------------ notifications
     private void channels() {
+        ensureChannels(this);
+    }
+
+    /** Also called by the wizard, so it can check the "Connection requests" channel before sharing starts. */
+    static void ensureChannels(Context c) {
         if (Build.VERSION.SDK_INT < 26) return;
-        NotificationManager nm = getSystemService(NotificationManager.class);
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
         NotificationChannel run = new NotificationChannel(CH_RUN, L.t("Paylaşım", "Sharing"), NotificationManager.IMPORTANCE_LOW);
         run.setDescription(L.t("Telefon uzaqdan girişə açıq olanda görünür", "Shown while the phone is open to remote access"));
         nm.createNotificationChannel(run);
         NotificationChannel ask = new NotificationChannel(CH_ASK, L.t("Qoşulma sorğuları", "Connection requests"), NotificationManager.IMPORTANCE_HIGH);
         ask.setDescription(L.t("Kimsə qoşulmaq istəyəndə \"İcazə ver\" soruşulur", "Asks \"Allow\" when someone wants to connect"));
         ask.enableVibration(true);
+        ask.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);   // visible on the lock screen too
         nm.createNotificationChannel(ask);
     }
 
@@ -261,6 +268,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                         name + " (" + ip + ")" + L.t(" bu telefonu görmək və idarə etmək istəyir. 30 saniyə ərzində cavab ver.", " wants to see and control this phone. Answer within 30 seconds.") + note))
                 .setPriority(Notification.PRIORITY_MAX)
                 .setCategory(Notification.CATEGORY_CALL)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .setAutoCancel(false)
                 .addAction(new Notification.Action.Builder(null, L.t("✓ İcazə ver", "✓ Allow"), act(ACT_ALLOW, id)).build())
                 .addAction(new Notification.Action.Builder(null, L.t("✕ Rədd et", "✕ Deny"), act(ACT_DENY, id)).build())
@@ -277,6 +285,24 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         nm.cancel(NOTIF_ASK);
         pendingAskId = -1;
         return ok;
+    }
+
+    /** Wizard's "Test the request": shows exactly how a connection request will look on this phone. */
+    @SuppressWarnings("deprecation")
+    static void testRequest(Context c) {
+        ensureChannels(c);
+        Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CH_ASK) : new Notification.Builder(c);
+        if (Build.VERSION.SDK_INT >= 26) nb.setTimeoutAfter(20_000);
+        Notification n = nb.setSmallIcon(R.mipmap.ic_launcher)
+                .setContentTitle(L.t("SamirBeam — sınaq sorğusu", "SamirBeam — test request"))
+                .setContentText(L.t("Kimsə qoşulanda “İcazə ver” sorğusu belə görünəcək.",
+                        "This is how the \"Allow\" request will look when someone connects."))
+                .setPriority(Notification.PRIORITY_MAX)
+                .setCategory(Notification.CATEGORY_CALL)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setAutoCancel(true)
+                .build();
+        c.getSystemService(NotificationManager.class).notify(NOTIF_TEST, n);
     }
 
     private void answer(int id, boolean allow) {

@@ -533,53 +533,13 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         if (!panelWasOpen) {                               // the panel just opened
             panelWasOpen = true;
             panelOpenedAt = now;
-            int mode = HostPrefs.panelMode(this);
-            panelOpens++;
-            if (mode == 1 && panelOpens % 5 == 0) mode = 0;    // re-check occasionally (so a wrong verdict doesn't stick)
-            panelDecision = mode == 1 ? PANEL_PROJ : mode == 2 ? PANEL_SHOT : PANEL_UNKNOWN;
         }
-        if (panelDecision == PANEL_PROJ) {                 // sharing shows the panel — fast stream
-            overlayHiddenNow = false;
-            return null;
-        }
-        if (panelDecision == PANEL_UNKNOWN) {
-            if (now - panelOpenedAt < 450) return null;  // let the panel opening animation finish
-            boolean h264 = now - lastVideoOut < 2000;
-            if (h264) {
-                // H.264: did the shared stream change when the panel opened? (compared with the previous 1 s)
-                double before = videoRate(panelOpenedAt - 1200, panelOpenedAt - 100);
-                double after = videoRate(panelOpenedAt + 50, panelOpenedAt + 450);
-                boolean visible = after > 60_000 && after > before * 3 + 20_000;
-                panelDecision = visible ? PANEL_PROJ : PANEL_SHOT;   // when in doubt — screenshot (safe)
-                if (visible) rememberPanel(false);
-            } else {
-                android.graphics.Bitmap shot = s.freshShot();
-                if (shot != null && s.shotAt < panelOpenedAt + 400) shot = null;   // taken during the animation — wait
-                if (shot == null) {
-                    if (now - panelOpenedAt > 2500) panelDecision = PANEL_SHOT;   // no screenshot coming — check later
-                    else return null;
-                } else {
-                    PhoneHost.Img proj = capture != null ? capture.scaled(48, 96) : null;
-                    if (proj == null) {
-                        panelDecision = PANEL_SHOT;
-                    } else {
-                        int d;
-                        try {
-                            d = lumaDiff(shot, proj);
-                        } finally {
-                            proj.release();
-                        }
-                        boolean hidden = d > 28;
-                        panelDecision = hidden ? PANEL_SHOT : PANEL_PROJ;
-                        rememberPanel(hidden);
-                    }
-                }
-            }
-            if (panelDecision == PANEL_PROJ) {
-                overlayHiddenNow = false;
-                return null;
-            }
-        }
+        // 8.9: ALWAYS send the screenshot while the panel is open. The old guess ("did the video change
+        // when the panel opened?") was fooled by vivo/Xiaomi: they hide the panel from screen sharing but
+        // BLUR the picture behind it — the video changed a lot, it decided "visible", remembered that, and
+        // the computer kept seeing only a blurred home screen without Wi-Fi / flashlight buttons.
+        // A screenshot always shows what is really on the phone (~3 fps while the panel is open).
+        if (now - panelOpenedAt < 300) return null;      // let the panel's opening animation start
         android.graphics.Bitmap b = s.freshShot();
         if (b == null) {
             overlayHiddenNow = s.shotError != 0 || Build.VERSION.SDK_INT < 30;

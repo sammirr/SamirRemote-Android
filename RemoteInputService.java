@@ -66,11 +66,22 @@ public class RemoteInputService extends AccessibilityService {
             java.util.List<android.view.accessibility.AccessibilityWindowInfo> ws = getWindows();
             if (ws == null) return false;
             android.graphics.Rect r = new android.graphics.Rect();
+            long screen = (long) Math.max(sw, sh) * Math.min(sw, sh);
             for (android.view.accessibility.AccessibilityWindowInfo w : ws) {
-                if (w.getType() != android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM) continue;
+                int type = w.getType();
+                boolean system = type == android.view.accessibility.AccessibilityWindowInfo.TYPE_SYSTEM;
+                // vivo / OPPO / some Xiaomi draw the control center as their own app window — recognise it
+                // by its package (System UI, vivo "upslide", control center apps)
+                if (!system && type == android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION) {
+                    android.view.accessibility.AccessibilityNodeInfo root = w.getRoot();
+                    String pkg = root == null || root.getPackageName() == null ? "" : root.getPackageName().toString().toLowerCase(java.util.Locale.ROOT);
+                    system = pkg.contains("systemui") || pkg.contains("upslide") || pkg.contains("controlcenter")
+                            || pkg.contains("control_center") || pkg.equals("com.vivo.quickpanel");
+                }
+                if (!system) continue;
                 w.getBoundsInScreen(r);
                 long area = (long) r.width() * r.height();
-                if (area > 0.35 * Math.max(sw, sh) * (long) Math.min(sw, sh)) return true;
+                if (area > 0.35 * screen) return true;
             }
         } catch (Exception ignored) {
         }

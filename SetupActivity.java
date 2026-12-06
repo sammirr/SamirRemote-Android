@@ -575,6 +575,11 @@ public class SetupActivity extends Activity {
                 "✕ Sharing is stopped — tap \"Start sharing\" on the main screen, otherwise no request can arrive")).append('\n');
         b.append(RemoteInputService.isEnabled(this) ? L.t("✓ İdarə icazəsi açıq (sorğu paneli işləyir)", "✓ Control is on (request panel works)")
                 : L.t("• İdarə icazəsi bağlı — sorğu yalnız bildirişlə gəlir", "• Control is off — the request comes only as a notification")).append('\n');
+        b.append(Build.VERSION.SDK_INT >= 30
+                ? (RemoteInputService.isEnabled(this)
+                    ? L.t("✓ Yuxarı panel (Wi-Fi, fonar) uzaqdan görünür — ekran şəkli ilə", "✓ Top panel (Wi-Fi, flashlight) is visible remotely — via screenshots")
+                    : L.t("• Yuxarı panel uzaqdan görünmür — idarə icazəsi lazımdır", "• Top panel isn't visible remotely — control permission needed"))
+                : L.t("• Bu Android (10 və köhnə) yuxarı paneli uzaqdan göstərə bilmir", "• This Android (10 or older) can't show the top panel remotely")).append('\n');
         if (askMode(this)) {
             b.append(askChannelOk(this) ? L.t("✓ Sorğu bildirişi ekranda görünür", "✓ Request notification pops up")
                     : L.t("✕ Sorğu bildirişi səssiz/bağlıdır", "✕ Request notification is silent/off")).append('\n');

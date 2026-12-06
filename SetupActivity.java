@@ -315,41 +315,15 @@ public class SetupActivity extends Activity {
         return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
     }
 
-    /** Key of the brand battery step, or null when this phone has none (scan: NONE). */
-    private String brandBatteryKey() {
-        if (skin.batteryPath() == null || scan.battery.how == DeviceScan.How.NONE) return null;
-        return "battery_" + skin.family.name().toLowerCase(java.util.Locale.ROOT);
-    }
-
+    /** Battery: like before — one button, Android's own window, one tap on "Allow". Checked automatically. */
     private Req batteryCard() {
-        String bkey = brandBatteryKey();
-        String brand = skin.brand;
-        Req q = req(L.t("Batareya icazəsi 🔋", "Battery permission 🔋"), "", L.t("Batareya", "Battery"),
-                () -> batteryOk() && (bkey == null || prefs().getBoolean(DONE + bkey, false)) ? READY : NEEDED,
-                L.t("İcazə ver", "Allow"), this::batteryFlow, false);
-        q.undoKey = bkey == null ? null : DONE + bkey;
-        String why = L.t("Telefon SamirBeam-ı arxa fonda bağlamasın, qoşulma qırılmasın.",
-                "So the phone doesn't close SamirBeam in the background and the connection doesn't drop.");
-        if (bkey == null) {                           // plain Android: one tap on "Allow"
-            q.desc = why + L.t("\nDüyməyə bas → açılan pəncərədə “İcazə ver”.", "\nTap the button → “Allow” in the window.");
-            return q;
-        }
-        String bp = skin.batteryPath();
-        if (!batteryOk()) {
-            q.stepTag = L.t("Addım 1/2", "Step 1/2");
-            q.desc = why + L.t("\n1) Düyməyə bas → “İcazə ver”.\n2) Sonra telefonun öz batareya ayarı (" + brand + ").",
-                    "\n1) Tap the button → “Allow”.\n2) Then " + brand + "'s own battery setting.");
-        } else {
-            q.stepTag = L.t("Addım 2/2", "Step 2/2");
-            q.desc = why + L.t("\n" + brand + " Android-dən ayrı, öz qənaət rejimi ilə də bağlayır:\n📍 ",
-                    "\n" + brand + " also closes apps with its own saver:\n📍 ") + bp;
-            q.actionLabel = L.t(brand + " batareya: icazə ver", brand + " battery: allow");
-            q.action = () -> openScanned(scan.battery,
-                    L.t("👇 Məhdudiyyət yoxdur / icazə ver", "👇 No restrictions / allow"), bp,
-                    skin.batteryWords(this), bkey);
-            q.key = bkey;                             // "✓ Done" for this brand step
-        }
-        return q;
+        return req(L.t("Batareya məhdudiyyətini söndür", "Turn off battery optimization"),
+                L.t("Telefon SamirBeam-ı arxa fonda bağlamasın, qoşulma qırılmasın. "
+                                + "Düyməyə bas → açılan pəncərədə “İcazə ver”.",
+                        "So the phone doesn't close SamirBeam in the background and the connection doesn't drop. "
+                                + "Tap the button → “Allow” in the window."),
+                L.t("Batareya", "Battery"), () -> batteryOk() ? READY : NEEDED,
+                L.t("Söndür", "Turn off"), this::batteryFlow, false);
     }
 
     /**

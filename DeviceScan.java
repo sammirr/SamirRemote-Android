@@ -158,7 +158,6 @@ final class DeviceScan {
                 L.t("İdarə: Əlçatanlıq siyahısı ilə", "Control: through the Accessibility list")));
         r.add(line(batteryDialog, L.t("Batareya: bir toxunuşla “İcazə ver” pəncərəsi", "Battery: one-tap “Allow” window"),
                 L.t("Batareya: siyahı ilə", "Battery: through the list")));
-        r.add(brand(L.t("Telefonun öz batareya qənaəti (" + s.brand + ")", s.brand + "'s own battery saver"), battery));
         r.add(brand(L.t("“İcazə ver” pəncərəsi (arxa fonda pəncərə)", "\"Allow\" window (background pop-ups)"), popup));
         return r;
     }

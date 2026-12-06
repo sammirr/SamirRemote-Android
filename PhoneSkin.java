@@ -443,7 +443,9 @@ final class PhoneSkin {
         // all "@": they're only meaningful on SamirBeam's own permission page
         return words("@background pop", "@pop-up", "@popup", "@arxa fonda işləyərkən", "@açılan pəncərə",
                 "@всплывающ", "@açılır pencere", "@show on lock", "@display on lock", "@kilid ekran",
-                "@экране блокировки", "@kilit ekran");
+                "@экране блокировки", "@kilit ekran",
+                // the choice window that some phones open for it (Xiaomi: "Always allow")
+                "always allow", "həmişə icazə ver", "разрешать всегда", "всегда разрешать", "her zaman izin ver");
     }
 
     /**

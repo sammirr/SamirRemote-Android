@@ -50,11 +50,17 @@ public class SetupActivity extends Activity {
 
     private interface Check { int state(); }
 
+    // ⚡ "Do everything": the steps still to do, run one after another by the live pointer in tap mode
+    private static final List<Req> autoQ = new ArrayList<>();
+    private static boolean autoOn;
+    private static int autoTotal, autoNum;
+
     private static final class Req {
         String title, desc, shortName, actionLabel, action2Label, key, more, skipKey, skipLabel, undoKey;
         Check check;
         Runnable action, action2;
         boolean optional;
+        boolean auto = true;   // ⚡ can do it (not: control, Tailscale install, recents lock)
         String stepTag;    // "Addım 1/3" inside the control card
     }
 
@@ -99,12 +105,57 @@ public class SetupActivity extends Activity {
         stopWatch();
         prefs().edit().remove("wiz_return_until").apply();
         rebuild();
+        if (autoOn) ui.postDelayed(this::runNextAuto, 900);      // back from one step → the next one
     }
 
     @Override
     protected void onDestroy() {
         stopWatch();
         super.onDestroy();
+    }
+
+    // ------------------------------------------------------------ ⚡ do everything automatically
+    private void startAuto(List<Req> pending) {
+        autoQ.clear();
+        for (Req q : pending) if (q.action != null && q.auto) autoQ.add(q);
+        autoTotal = autoQ.size();
+        autoNum = 0;
+        autoOn = autoTotal > 0;
+        if (autoOn) runNextAuto();
+    }
+
+    private void stopAuto() {
+        autoOn = false;
+        autoQ.clear();
+        ui.removeCallbacks(this::runNextAuto);
+        rebuild();
+    }
+
+    private void runNextAuto() {
+        if (!autoOn) return;
+        if (RemoteInputService.instance == null) {    // the tapping needs the control permission
+            stopAuto();
+            return;
+        }
+        while (!autoQ.isEmpty()) {
+            Req q = autoQ.remove(0);
+            autoNum++;
+            int st;
+            try {
+                st = q.check.state();
+            } catch (Throwable t) {
+                st = NEEDED;
+            }
+            if (st == READY) continue;               // done meanwhile
+            toast("⚡ " + autoNum + "/" + autoTotal + ": " + q.title);
+            Pointer.autoNext = true;
+            safe(q.action);
+            if (!Pointer.active()) Pointer.autoNext = false;
+            return;
+        }
+        autoOn = false;
+        toast(L.t("⚡ Avtomatik quraşdırma bitdi", "⚡ Automatic setup finished"));
+        rebuild();
     }
 
     // ------------------------------------------------------------ coming back by itself
@@ -214,6 +265,7 @@ public class SetupActivity extends Activity {
                         ? READY : NEEDED,
                 L.t("Tailscale-i qur", "Install Tailscale"), this::openTailscale, false);
         ts.skipKey = "wiz_skip_ts";
+        ts.auto = false;
         ts.skipLabel = L.t("Lazım deyil — yalnız eyni Wi-Fi-da istifadə edirəm", "Not needed — I only use the same Wi-Fi");
         r.add(ts);
 
@@ -304,6 +356,7 @@ public class SetupActivity extends Activity {
                     L.t(brand + "-un “hamısını təmizlə” düyməsi proqramı bağlamasın deyə.",
                             "So " + brand + "'s “clear all” doesn't close the app."),
                     skin.recentsLockHow(), L.t("Kilid", "Lock"), null, null, true);
+            lk.auto = false;
             r.add(lk);
         }
         return r;
@@ -345,6 +398,7 @@ public class SetupActivity extends Activity {
         Req q = req(L.t("İdarə icazəsi (Əlçatanlıq)", "Control permission (Accessibility)"), "",
                 L.t("İdarə", "Control"), () -> RemoteInputService.isEnabled(this) ? READY : NEEDED,
                 L.t("Əlçatanlığı aç", "Open Accessibility"), this::openAccessibilityGuided, false);
+        q.auto = false;
         String why = L.t("Kompüter telefona toxunub yaza bilsin deyə. Ən vacib addım.",
                 "So the computer can tap and type on the phone. The most important step.");
         switch (rs) {
@@ -388,6 +442,12 @@ public class SetupActivity extends Activity {
                     q.stepTag = L.t("Addım 3/3", "Step 3/3");
                 q.desc = why + "\n📍 " + where;
                 break;
+        }
+        if (!on) {
+            q.desc += L.t("\n\n💻 Kompüterdə SamirBeam varsa: telefonu kabel ilə qoş → ☰ → “Telefonu avtomatik qur (USB)” — "
+                            + "bu da daxil olmaqla bütün icazələri 10 saniyəyə özü verir.",
+                    "\n\n💻 If SamirBeam is on a computer: connect the phone by cable → ☰ → “Set up the phone automatically (USB)” — "
+                            + "it grants every permission, this one included, in 10 seconds.");
         }
         if (!on && rs != PhoneSkin.Restrict.NONE) {
             q.more = L.t("Yenə alınmırsa: SamirBeam-ı sil və APK-nı brauzerdən/Telegram-dan YOX, Fayl menecerindən "
@@ -467,6 +527,34 @@ public class SetupActivity extends Activity {
             }
             TextView sp = Ui.text(this, "", 6, Ui.MUTED, false);
             list.addView(sp);
+        }
+
+        // ⚡ one button for everything that can be done by tapping (needs the control permission)
+        List<Req> autoable = new ArrayList<>();
+        for (Req q : need) if (q.auto && q.action != null) autoable.add(q);
+        for (Req q : extra) if (q.auto && q.action != null) autoable.add(q);
+        if (autoOn || (!autoable.isEmpty() && RemoteInputService.instance != null)) {
+            Button ab = Ui.button(this, autoOn ? L.t("⏹ Avtomatik quraşdırmanı dayandır", "⏹ Stop automatic setup")
+                    : L.t("⚡ Hamısını avtomatik et (", "⚡ Do everything automatically (") + autoable.size() + ")",
+                    autoOn ? Ui.CARD_HOVER : Ui.ACCENT);
+            ab.setOnClickListener(v -> {
+                if (autoOn) stopAuto();
+                else startAuto(autoable);
+            });
+            LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
+            al.bottomMargin = Ui.dp(this, 6);
+            list.addView(ab, al);
+            TextView an = Ui.text(this, L.t("Proqram ayarları bir-bir açıb açarları özü basacaq. Telefona toxunma, bitəndə bura qayıdacaq.",
+                    "The app opens each setting and taps the switches itself. Don't touch the phone — it comes back here when done."),
+                    12, Ui.MUTED, false);
+            an.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 12));
+            list.addView(an);
+        } else if (!autoable.isEmpty()) {
+            TextView an = Ui.text(this, L.t("İdarə icazəsini açandan sonra burada “⚡ Hamısını avtomatik et” düyməsi çıxacaq.",
+                    "After you turn on the control permission, a “⚡ Do everything automatically” button appears here."),
+                    12, Ui.MUTED, false);
+            an.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 12));
+            list.addView(an);
         }
 
         int n = 0;

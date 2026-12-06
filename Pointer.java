@@ -41,6 +41,11 @@ final class Pointer {
     private static final int MAX_NODES = 2500, MAX_SCROLLS = 18;
 
     private static Pointer cur;
+    /** Set by the wizard's "⚡ Do everything": the next pointer also TAPS the framed switch / button. */
+    static volatile boolean autoNext;
+    private boolean autoTap;
+    private long lastTap;
+    private int taps;
 
     private final AccessibilityService svc;
     private final Context app;
@@ -51,6 +56,8 @@ final class Pointer {
     private final Done done;
     private final String doneKey;         // wizard "✓ Done" pref to set automatically, or null
     private final long until;
+    private long autoUntil;
+    private boolean giveUp;
 
     private Frame frame;
     private WindowManager wm;
@@ -113,6 +120,9 @@ final class Pointer {
         if (!k.contains("samirbeam")) k.add("samirbeam");
         cur = new Pointer(s, c, k, hint, done, doneKey);
         cur.typeFirst = typeFirst;
+        cur.autoTap = autoNext;
+        autoNext = false;
+        if (cur.autoTap) cur.autoUntil = SystemClock.uptimeMillis() + 25_000;   // auto: don't hang on one step
         cur.ui.postDelayed(cur.tick, 500);           // let the Settings screen open first
         return true;
     }
@@ -135,6 +145,11 @@ final class Pointer {
             if (finishing) return;
             if (SystemClock.uptimeMillis() > until || RemoteInputService.instance != svc) {
                 stop();
+                return;
+            }
+            if (autoTap && autoUntil > 0 && SystemClock.uptimeMillis() > autoUntil) {
+                giveUp = true;                   // back to the wizard WITHOUT marking the step done
+                finish(L.t("Bu addımı avtomatik edə bilmədim — sihirbaza qayıdıram", "Couldn't do this step automatically — back to the wizard"));
                 return;
             }
             try {
@@ -286,6 +301,22 @@ final class Pointer {
         if (stableTicks < 1) return;
         show(best);
 
+        // ⚡ auto mode: tap it (a switch only if it is OFF — never turns anything off; never a "No" button)
+        if (autoTap && !finishing) {
+            long t = SystemClock.uptimeMillis();
+            if (t - lastTap > 1600 && taps < 5) {
+                AccessibilityNodeInfo sw = switchIn(bestNode);
+                if (sw == null || !sw.isChecked()) {
+                    lastTap = t;
+                    taps++;
+                    tap(sw != null ? sw : bestNode, best);
+                    movedAt = t;                 // the page reacts — look again after it settles
+                    stableTicks = 0;
+                    return;
+                }
+            }
+        }
+
         // 3) finished? (the framed switch went on)
         if (done == null) {
             Boolean ch = checkedState(bestNode);
@@ -427,6 +458,44 @@ final class Pointer {
         }
     }
 
+    private static AccessibilityNodeInfo switchIn(AccessibilityNodeInfo row) {
+        if (row == null) return null;
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(row);
+        int seen = 0;
+        while (!q.isEmpty() && seen++ < 40) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n == null) continue;
+            if (n.isCheckable()) return n;
+            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+        }
+        return null;
+    }
+
+    /** Click via accessibility; if the screen ignores that, a real finger tap in the middle of it. */
+    private void tap(AccessibilityNodeInfo n, Rect fallback) {
+        boolean ok = false;
+        try {
+            AccessibilityNodeInfo x = n;
+            for (int i = 0; i < 4 && x != null && !ok; i++) {
+                if (x.isClickable()) ok = x.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                x = x.getParent();
+            }
+        } catch (Throwable ignored) {
+        }
+        if (ok || Build.VERSION.SDK_INT < 24) return;
+        try {
+            Rect r = new Rect();
+            n.getBoundsInScreen(r);
+            if (r.width() <= 0) r = fallback;
+            Path p = new Path();
+            p.moveTo(r.centerX(), r.centerY());
+            svc.dispatchGesture(new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null);
+        } catch (Throwable ignored) {
+        }
+    }
+
     /** State of the switch / checkbox / radio inside the framed row; null if the row has none. */
     private static Boolean checkedState(AccessibilityNodeInfo row) {
         if (row == null) return null;
@@ -446,7 +515,7 @@ final class Pointer {
     private void finish(String note) {
         finishing = true;
         ui.removeCallbacksAndMessages(null);
-        if (doneKey != null) {
+        if (doneKey != null && !giveUp) {
             try {
                 app.getSharedPreferences("samir_remote", Context.MODE_PRIVATE).edit()
                         .putBoolean("wizard_done_" + doneKey, true).apply();

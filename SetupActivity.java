@@ -43,6 +43,7 @@ public class SetupActivity extends Activity {
     private TextView banner;
     private PhoneSkin skin;
     private DeviceScan scan;
+    private boolean overlayForAsk;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private Check watching;                 // condition of the step the user is doing in Settings
     private long watchUntil, askedAt;
@@ -254,6 +255,32 @@ public class SetupActivity extends Activity {
         //    own saver. Autostart / background pop-ups are not asked for at all: SamirBeam works without them.
         r.add(batteryCard());
 
+        // 5. the "Allow" window over other apps (ask mode) — on EVERY phone, the way that phone needs:
+        //    • brands with their own "background pop-ups" switch (vivo/iQOO, Xiaomi/POCO, Meizu) → that switch;
+        //    • all others → Android's "Display over other apps", which lets an app open its window from the
+        //      background on any Android 10+ phone (Samsung, OPPO/realme/OnePlus, Huawei, Pixel, …).
+        String pp = skin.popupPath();
+        boolean brandPopup = pp != null && scan.popup.how != DeviceScan.How.NONE;
+        overlayForAsk = ask && !brandPopup && scan.overlayPage;
+        if (overlayForAsk) {
+            r.add(req(L.t("“İcazə ver” pəncərəsi", "The \"Allow\" window"),
+                    L.t("Kimsə qoşulanda “İcazə ver” pəncərəsi başqa proqramın üstündə açılsın deyə: "
+                                    + "“Digər tətbiqlərin üstündə göstər” → SamirBeam → aç. (Ekranı da oyaq saxlayır.)",
+                            "So the \"Allow\" window opens over other apps when someone connects: "
+                                    + "\"Display over other apps\" → SamirBeam → on. (Also keeps the screen awake.)"),
+                    L.t("İcazə pəncərəsi", "Allow window"), () -> OverlayGuide.canDraw(this) ? READY : NEEDED,
+                    L.t("İcazə ver", "Allow"), this::overlayFlow, false));
+        }
+        if (ask && brandPopup) {
+            r.add(manual("popup", L.t("“İcazə ver” pəncərəsi", "The \"Allow\" window"),
+                    L.t(brand + "-da kimsə qoşulanda “İcazə ver” pəncərəsi yalnız bu icazə ilə ekranda açılır.",
+                            "On " + brand + " the \"Allow\" window opens on screen only with this permission."),
+                    pp, L.t("İcazə pəncərəsi", "Allow window"), L.t("Aç", "Open"),
+                    () -> openScanned(scan.popup,
+                            L.t("👇 Arxa fonda pəncərə → İcazə ver", "👇 Background pop-ups → Allow"), pp,
+                            skin.popupWords(this), "popup"), false));
+        }
+
         // ---- extras: only for a feature, folded by default
         r.add(req(L.t("Fayl ötürmə", "File transfer"),
                 L.t("Yalnız kompüterlə fayl göndərib-almaq üçün.", "Only for sending and receiving files."),
@@ -266,7 +293,7 @@ public class SetupActivity extends Activity {
                     L.t("Səs", "Sound"), () -> granted(this, "android.permission.RECORD_AUDIO") ? READY : NEEDED,
                     L.t("İcazə ver", "Grant"), () -> askPermission("android.permission.RECORD_AUDIO", REQ_AUDIO), true));
         }
-        if (scan.overlayPage) {
+        if (scan.overlayPage && !overlayForAsk) {       // already asked above as the "Allow" window
             r.add(req(L.t("Ekran oyaq qalsın", "Keep the screen awake"),
                     L.t("İdarə zamanı ekran sönməsin deyə (“Digər tətbiqlərin üstündə göstər”).",
                             "So the screen doesn't turn off while controlled (\"Display over other apps\")."),

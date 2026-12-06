@@ -335,8 +335,11 @@ final class PhoneSkin {
                                 + "və “Kilid ekranında göstər” → İcazə ver",
                         "i Manager → App manager → Permissions → SamirBeam → “Background pop-ups” "
                                 + "and “Display on lock screen” → Allow");
+            case MEIZU:
+                return L.t("Təhlükəsizlik → İcazələr → SamirBeam → “Arxa fonda açılan pəncərə” → İcazə ver",
+                        "Security → Permissions → SamirBeam → “Background pop-up” → Allow");
             default:
-                return null;
+                return null;      // everyone else: Android's own "Display over other apps" opens the window
         }
     }
 
@@ -583,6 +586,11 @@ final class PhoneSkin {
             a.putExtra("packagename", pkg);
             l.add(a);
             l.add(cmp("com.iqoo.secure", "com.iqoo.secure.safecenter.PermissionManager"));
+        } else if (family == Family.MEIZU) {
+            Intent a = cmp("com.meizu.safe", "com.meizu.safe.security.AppSecActivity");
+            a.setAction("com.meizu.safe.security.SHOW_APPSEC");
+            a.putExtra("packageName", pkg);
+            l.add(a);
         }
         l.add(appDetails(c));
         return l;

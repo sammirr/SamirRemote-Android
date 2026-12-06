@@ -253,7 +253,7 @@ public class MainActivity extends Activity {
             if (c != null && c.getItemCount() > 0) {
                 CharSequence t = c.getItemAt(0).coerceToText(this);
                 if (t != null && HostService.shareText(t.toString()))
-                    toast(L.t("Kopyalanan mətn kompüterə göndərildi", "Copied text sent to the computer"));
+                    toast(L.t("Kopyalanan mətn qarşı cihaza göndərildi", "Copied text sent to the other device"));
             }
         } catch (Exception ignored) {
         }
@@ -363,7 +363,7 @@ public class MainActivity extends Activity {
             toast(L.t("İnternet yoxdur", "No internet"));
             return;
         }
-        String content = "samirremote://" + ip + ":" + Proto.DEFAULT_PORT;
+        String content = "samirremote://" + ip + ":" + Proto.DEFAULT_PORT + "?t=phone";   // 9.2: the scanner knows it is a phone
         android.graphics.Bitmap bmp;
         try {
             bmp = Qr.bitmap(content, Ui.dp(this, 260));
@@ -627,12 +627,12 @@ public class MainActivity extends Activity {
             card.addView(dot);
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            TextView title = Ui.text(this, (d.isPhone() ? "📱  " : "🖥  ") + d.title(), 17, Ui.TEXT, true);   // 6.8: saved type
+            TextView title = Ui.text(this, (d.type() == 1 ? "📱  " : d.type() == 0 ? "🖥  " : "❔  ") + d.title(), 17, Ui.TEXT, true);   // 6.8: saved type
             col.addView(title);
             TextView addr = Ui.text(this, d.address() + L.t("  ·  yoxlanılır…", "  ·  checking…"), 13, Ui.MUTED, false);
             col.addView(addr);
             card.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
-            card.setOnClickListener(v -> openViewer(d.host, d.port, d.isPhone()));
+            card.setOnClickListener(v -> openViewer(d.host, d.port, d.type()));
             card.setOnLongClickListener(v -> {
                 deviceMenu(d);
                 return true;
@@ -758,17 +758,17 @@ public class MainActivity extends Activity {
         try {
             Object[] a = Devices.parseAddress(t);
             Devices.Device known = Devices.get(this, (String) a[0], (Integer) a[1]);
-            openViewer((String) a[0], (Integer) a[1], known != null && known.isPhone());
+            openViewer((String) a[0], (Integer) a[1], known != null ? known.type() : -1);
         } catch (IllegalArgumentException e) {
             toast(e.getMessage());
         }
     }
 
-    private void openViewer(String host, int port, boolean phone) {
+    private void openViewer(String host, int port, int type) {
         Intent i = new Intent(this, ViewerActivity.class);
         i.putExtra("host", host);
         i.putExtra("port", port);
-        i.putExtra("phone", phone);                  // 6.8: the remote's type (so the beam/texts are right before connecting)
+        i.putExtra("type", type);                    // 9.2: 1 phone / 0 computer / -1 unknown (unknown is NOT a computer)
         startActivity(i);
     }
 

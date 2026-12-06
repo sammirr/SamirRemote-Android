@@ -100,7 +100,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
                 Object[] a = Qr.parse(r.getText());
                 if (a != null && !done) {
                     done = true;
-                    ui.post(() -> open((String) a[0], (Integer) a[1]));
+                    ui.post(() -> open((String) a[0], (Integer) a[1], (Integer) a[2]));
                 }
             } catch (Exception ignored) {
             } finally {
@@ -110,10 +110,15 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         }).start();
     }
 
-    private void open(String host, int port) {
+    private void open(String host, int port, int type) {
+        if (type < 0) {                                  // 9.2: old QR without a type — use what we already know
+            Devices.Device known = Devices.get(this, host, port);
+            if (known != null) type = known.type();
+        }
         Intent i = new Intent(this, ViewerActivity.class);
         i.putExtra("host", host);
         i.putExtra("port", port);
+        i.putExtra("type", type);
         startActivity(i);
         finish();
     }

@@ -194,12 +194,15 @@ public final class Proto {
             try {
                 hello = Json.parseObj(m.data);
             } catch (RuntimeException ex) {
-                throw new ConnectError("proto", L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
+                throw new ConnectError("proto", L.t("Qarşı cihazda köhnə versiya var. Onu da yenilə.", "The other device has an old version. Update it too."));
             }
             p.hello = hello;
+            remoteKnown = true;
             remotePhone = Json.bool(hello.get("phone"));     // 6.8: the type is known from the hello (the PC doesn't send it → computer)
             if (Json.num(hello.get("v"), 1) < PROTO_VERSION)
-                throw new ConnectError("proto", L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
+                throw new ConnectError("proto", remotePhone
+                        ? L.t("Qarşı telefonda köhnə versiya var. Onu da yenilə.", "The other phone has an old version. Update it too.")
+                        : L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
             String mac = "";
             if (Json.bool(hello.get("need_pw"))) {
                 s.setSoTimeout(0);
@@ -235,6 +238,8 @@ public final class Proto {
     /** Computer status: {"online"|"busy"|"offline", name or reason, phone?"1":"", battery}. */
     /** 6.8: if the remote is a phone, texts say "phone" instead of "computer" (set by ViewerActivity). */
     public static volatile boolean remotePhone;
+    /** 9.2: false = the remote's type isn't known yet (no hello received) → neutral "the other device" texts. */
+    public static volatile boolean remoteKnown = true;
 
     public static String[] probe(String host, int port, int timeoutMs) {
         Socket s = new Socket();
@@ -292,6 +297,7 @@ public final class Proto {
     /** 6.1: reason for retries after a working connection dropped — most likely causes first. */
     public static String explainRetry(Exception ex) {
         if (ex instanceof ConnectError) return ex.getMessage();
+        if (!remoteKnown && !(ex instanceof NoRouteToHostException || ex instanceof UnknownHostException)) return explain(ex);
         if (remotePhone) {                              // 6.8: the remote is a phone
             if (ex instanceof ConnectException)
                 return L.t("Port bağlıdır.\n\n• Qarşı telefonda SamirBeam bağlanıb və ya ekran paylaşımı dayandırılıb.",
@@ -323,6 +329,20 @@ public final class Proto {
     /** Turns a connection error into plain language. */
     public static String explain(Exception ex) {
         if (ex instanceof ConnectError) return ex.getMessage();
+        if (!remoteKnown && ex instanceof ConnectException)            // 9.2: type unknown — don't claim "computer"
+            return L.t("Port bağlıdır.\n\n• Qarşı cihazda SamirBeam açıq deyil.\n"
+                    + "• Telefondursa: orada \"Paylaşımı başlat\" basılmayıb, ekran kilidlənib və ya paylaşım dayanıb.\n"
+                    + "• Kompüterdirsə: \"Uzaqdan girişə icazə\" söndürülüb.\n• Port fərqlidir (5900 olmalıdır).",
+                    "Port closed.\n\n• SamirBeam isn't running on the other device.\n"
+                    + "• If it's a phone: \"Start sharing\" wasn't pressed there, the screen got locked, or sharing stopped.\n"
+                    + "• If it's a computer: \"Allow remote access\" is off.\n• The port is different (should be 5900).");
+        if (!remoteKnown && ex instanceof SocketTimeoutException)
+            return L.t("Cavab yoxdur.\n\n• Qarşı cihazda və ya bu telefonda Tailscale qoşulmayıb (hər ikisi eyni hesabda olmalıdır).\n"
+                    + "• IP səhvdir — qarşı cihazın ekranında görünən 100.x.x.x ünvanını yaz.\n"
+                    + "• Qarşı cihaz sönülü, yuxuda və ya interneti kəsilib.",
+                    "No reply.\n\n• Tailscale isn't connected on the other device or on this phone (both must be on the same account).\n"
+                    + "• Wrong IP — type the 100.x.x.x address shown on the other device.\n"
+                    + "• The other device is off, asleep, or offline.");
         if (remotePhone && ex instanceof ConnectException)             // 6.9: the remote is a phone
             return L.t("Port bağlıdır.\n\n• Qarşı telefonda paylaşım dayanıb (telefon kilidlənib və ya \"Paylaşımı dayandır\" basılıb).\n"
                     + "• Qarşı telefonda SamirBeam bağlanıb və ya \"Uzaqdan girişə icazə ver\" söndürülüb.\n"

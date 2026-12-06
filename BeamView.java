@@ -24,7 +24,7 @@ final class BeamView extends View {
     private final Paint ring = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint dev = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private boolean leftPhone = true, rightPhone = false;   // THIS device on the left, the remote on the right
+    private boolean leftPhone = true, rightPhone = false, rightUnknown = false;   // 9.2: unknown remote → neutral icon   // THIS device on the left, the remote on the right
     private final DashPathEffect dash;
     private final RectF r = new RectF();
     private final float dp;
@@ -67,8 +67,14 @@ final class BeamView extends View {
 
     /** This device on the left, the remote on the right (phone/computer icon). The beam always goes left to right. */
     void setDevices(boolean leftIsPhone, boolean rightIsPhone) {
+        setDevices(leftIsPhone, rightIsPhone, false);
+    }
+
+    /** 9.2: rightUnknown — the remote's type isn't known yet: draw a neutral device, never a PC. */
+    void setDevices(boolean leftIsPhone, boolean rightIsPhone, boolean unknown) {
         leftPhone = leftIsPhone;
         rightPhone = rightIsPhone;
+        rightUnknown = unknown;
         invalidate();
     }
 
@@ -204,7 +210,8 @@ final class BeamView extends View {
         }
 
         drawDevice(c, leftPhone, pad + size / 2f, cy, size, leftCol, 1f);
-        drawDevice(c, rightPhone, w - pad - size / 2f, cy, size, rightCol, rightScale);
+        if (rightUnknown) drawUnknown(c, w - pad - size / 2f, cy, size, rightCol, rightScale);
+        else drawDevice(c, rightPhone, w - pad - size / 2f, cy, size, rightCol, rightScale);
         c.restore();
 
         if (dur > 0 && t >= dur) {
@@ -310,6 +317,20 @@ final class BeamView extends View {
         float by = r.bottom;
         c.drawLine(x, by, x, by + s * 0.14f * k, dev);
         c.drawLine(x - bw * 0.22f, by + s * 0.16f * k, x + bw * 0.22f, by + s * 0.16f * k, dev);
+    }
+
+    /** 9.2: a device whose type isn't known yet — a square screen with a "?" (phone or computer). */
+    private void drawUnknown(Canvas c, float x, float y, float s, int col, float k) {
+        float bw = s * 0.66f * k, bh = s * 0.66f * k;
+        dev.setColor(col);
+        r.set(x - bw / 2, y - bh / 2, x + bw / 2, y + bh / 2);
+        c.drawRoundRect(r, 7 * dp, 7 * dp, dev);
+        float q = bw * 0.18f;
+        android.graphics.Path p = new android.graphics.Path();
+        p.addArc(new android.graphics.RectF(x - q, y - q * 1.9f, x + q, y + q * 0.1f), 180, 270);
+        p.lineTo(x, y + q * 0.55f);
+        c.drawPath(p, dev);
+        c.drawCircle(x, y + q * 1.3f, 1.1f * dp, dev);
     }
 
     private static float ease(float x) {

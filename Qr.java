@@ -34,11 +34,18 @@ final class Qr {
         if (text == null) return null;
         String t = text.trim();
         if (t.startsWith("samirremote://")) t = t.substring("samirremote://".length());
+        int type = -1;                                   // 9.2: {host, port, type}  type: 1 phone, 0 pc, -1 unknown
         int q = t.indexOf('?');
-        if (q >= 0) t = t.substring(0, q);
+        if (q >= 0) {
+            String qs = t.substring(q + 1).toLowerCase();
+            if (qs.contains("t=phone")) type = 1;
+            else if (qs.contains("t=pc")) type = 0;
+            t = t.substring(0, q);
+        }
         if (t.endsWith("/")) t = t.substring(0, t.length() - 1);
         try {
-            return Devices.parseAddress(t);
+            Object[] a = Devices.parseAddress(t);
+            return new Object[]{a[0], a[1], type};
         } catch (Exception e) {
             return null;
         }

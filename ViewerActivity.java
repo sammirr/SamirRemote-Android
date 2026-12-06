@@ -70,8 +70,11 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         super.onCreate(b);
         host = getIntent().getStringExtra("host");
         port = getIntent().getIntExtra("port", Proto.DEFAULT_PORT);
-        lastInfoPhone = getIntent().getBooleanExtra("phone", false);   // 6.8: saved type — beam/texts correct from the start
+        int type = getIntent().getIntExtra("type", getIntent().getBooleanExtra("phone", false) ? 1 : -1);
+        lastInfoPhone = type == 1;                       // 6.8: saved type — beam/texts correct from the start
+        typeKnown = type >= 0;                           // 9.2: unknown ≠ computer (the "S24 shown as a PC" bug)
         Proto.remotePhone = lastInfoPhone;
+        Proto.remoteKnown = typeKnown;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildUi();
         connect(true);
@@ -105,7 +108,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         wb.setOrientation(LinearLayout.VERTICAL);
         wb.setGravity(Gravity.CENTER);
         beam = new BeamView(this);                       // 5.6: beam animation (instead of a ProgressBar)
-        beam.setDevices(true, lastInfoPhone);            // 6.8: 📱→📱 from the start for phone→phone connections
+        beam.setDevices(true, lastInfoPhone, !typeKnown);   // 6.8/9.2: 📱→📱 for phones, 📱→? while the type is unknown
         wb.addView(beam, new LinearLayout.LayoutParams(-1, Ui.dp(this, 120)));
         waitText = Ui.text(this, host + L.t(" — qoşulur…", " — connecting…"), 15, Ui.TEXT, false);
         waitText.setGravity(Gravity.CENTER);
@@ -262,7 +265,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 Proto p = Proto.connect(host, port, (salt, name) -> {
                     final boolean ph = Proto.remotePhone;      // 6.8: hello arrived — correct icon in the beam
                     ui.post(() -> {
-                        if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); updateTouchpadBtn(); }
+                        if (ph != lastInfoPhone || !typeKnown) { lastInfoPhone = ph; typeKnown = true; beam.setDevices(true, ph); view.setRemotePhone(ph); updateTouchpadBtn(); }
                     });
                     String saltHex = Proto.hex(salt);
                     Devices.Device d = Devices.get(this, host, port);
@@ -280,7 +283,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     return key;
                 }, Devices.clientName(this), () -> ui.post(() -> {
                         boolean ph = Proto.remotePhone;           // 6.8: type known from the hello
-                        if (ph != lastInfoPhone) { lastInfoPhone = ph; beam.setDevices(true, ph); view.setRemotePhone(ph); updateTouchpadBtn(); }
+                        if (ph != lastInfoPhone || !typeKnown) { lastInfoPhone = ph; typeKnown = true; beam.setDevices(true, ph); view.setRemotePhone(ph); updateTouchpadBtn(); }
                         waitText.setText(ph
                                 ? L.t("Qarşı telefonda \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other phone…\n(30 seconds)")
                                 : L.t("Qarşı kompüterdə \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other computer…\n(30 seconds)"));
@@ -334,7 +337,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                             || e instanceof java.net.UnknownHostException;   // 6.1: retry reason (most likely first)
                     retryOrGiveUp(false);                 // don't break the loop — next attempt
                 } else {
-                    fail(Proto.explain(e));
+                    fail(Proto.explain(e) + "\n\n" + L.t("Texniki: ", "Technical: ") + host + ":" + port
+                            + " — " + Proto.shortReason(e));     // 9.2: exact reason, so a screenshot tells us the cause
                 }
             }
         }, "connect").start();
@@ -403,7 +407,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         autoRetries = 0;
         Fx.play(this, Fx.CONNECTED);                      // 5.6
         lastInfoPhone = Json.bool(p.info.get("phone"));
+        typeKnown = true;
         Proto.remotePhone = lastInfoPhone;
+        Proto.remoteKnown = true;
         view.setRemotePhone(lastInfoPhone);                      // 6.8: a long press on a phone = "press and hold"
         updateTouchpadBtn();
         beam.setDevices(true, lastInfoPhone);                    // 5.8: from the phone (left) to the remote (right)
@@ -509,6 +515,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 if (kicked) faultNote = "";
                 else if (!ok) faultNote = L.t("⚠ Problem bu telefondadır: internet bağlantısı yoxdur.",
                         "⚠ The problem is on this phone: no internet connection.");
+                else if (!typeKnown) faultNote = L.t("⚠ Problem qarşı cihazdadır və ya ünvan səhvdir: orada SamirBeam paylaşımı açıq deyil, Tailscale qoşulmayıb və ya IP fərqlidir.",
+                        "⚠ The problem is on the other device or the address is wrong: SamirBeam sharing isn't on there, Tailscale isn't connected, or the IP is different.");
                 else if (remotePhone) faultNote = L.t("⚠ Problem qarşı telefondadır: ekran kilidlənib və ya ekran paylaşımı dayandı, internet kəsilib, SamirBeam bağlanıb.",
                         "⚠ The problem is on the other phone: the screen was locked or screen sharing stopped, the internet dropped, or SamirBeam was closed.");
                 else faultNote = L.t("⚠ Problem kompüterdədir: kompüter sönülü və ya yuxudadır, SamirBeam bağlanıb və ya internet kəsilib.",
@@ -638,6 +646,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private volatile String lastCloseReason;
     private volatile boolean lastKicked;
     private boolean lastInfoPhone;
+    private boolean typeKnown = true;               // 9.2: false until the remote said what it is
     private volatile boolean lastNoRoute;
     private volatile boolean lastReasonNetwork = true;   // 6.2: network reason — not shown separately, the ⚠ line is enough      // 6.1: no network/Tailscale on this phone → the problem is on this phone    // try for ~1 min to cover the lock/unlock gap
 
@@ -704,7 +713,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             diagnose(false);
             new AlertDialog.Builder(this, DLG)
                     .setTitle(L.t("Bağlantı kəsildi", "Disconnected"))
-                    .setMessage(lastInfoPhone
+                    .setMessage(!typeKnown
+                            ? L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı cihazda paylaşım dayandı və ya internet itdi.", "Automatic reconnect failed. Sharing stopped on the other device or the internet dropped.")
+                            : lastInfoPhone
                             ? L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı telefonda paylaşım dayandı və ya internet itdi.", "Automatic reconnect failed. Sharing stopped on the other phone or the internet dropped.")
                             : L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı kompüter bağladı və ya internet itdi.", "Automatic reconnect failed. The other computer closed or the internet dropped."))
                     .setPositiveButton(L.t("Yenidən qoşul", "Reconnect"), (d, w) -> {

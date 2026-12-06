@@ -36,6 +36,15 @@ public final class Devices {
             return phone || looksLikePhone(name);
         }
 
+        /** 9.2: 1 = phone, 0 = computer, -1 = unknown (never connected and the name says nothing).
+         *  Unknown must NOT be shown as a computer — that was the "phone → shows a PC" bug. */
+        public int type() {
+            if ("phone".equals(kind)) return 1;
+            if ("pc".equals(kind)) return 0;
+            if (phone || looksLikePhone(name)) return 1;
+            return -1;
+        }
+
         public void setPhone(boolean p) {
             phone = p;
             kind = p ? "phone" : "pc";

@@ -505,6 +505,11 @@ final class PhoneSkin {
                 "allow notifications", "show notifications");
     }
 
+    /** Android ≤10 app-permission page: the storage row. */
+    static List<String> oldStorageWords() {
+        return words("storage", "files and media", "yaddaş", "fayllar", "память", "хранилище", "depolama", "dosyalar");
+    }
+
     static List<String> micWords() {
         return words("microphone", "mikrofon", "микрофон");
     }

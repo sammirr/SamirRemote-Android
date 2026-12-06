@@ -251,8 +251,7 @@ public class SetupActivity extends Activity {
                     L.t("İcazə ver", "Grant"), this::fullScreenFlow, false));
         }
 
-        // 4. battery — ONE card: Android's own "Allow" first, then (only on brands that have it) the brand's
-        //    own saver. Autostart / background pop-ups are not asked for at all: SamirBeam works without them.
+        // 4. battery — one button: Android's own window, one tap on "Allow" (autostart is not asked for)
         r.add(batteryCard());
 
         // 5. the "Allow" window over other apps (ask mode) — on EVERY phone, the way that phone needs:
@@ -461,7 +460,7 @@ public class SetupActivity extends Activity {
         });
         list.addView(rh);
         if (repOpen) {
-            for (String line : scan.report(skin)) {
+            for (String line : scan.report(skin, askMode(this))) {
                 TextView t = Ui.text(this, "    " + line, 12, Ui.MUTED, false);
                 t.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 4));
                 list.addView(t);
@@ -480,7 +479,9 @@ public class SetupActivity extends Activity {
             int p = Ui.dp(this, 16);
             ok.setPadding(p, p, p, p);
             ok.addView(Ui.text(this, L.t("✓ Telefon hazırdır!", "✓ The phone is ready!"), 18, Ui.TEXT, true));
-            TextView t = Ui.text(this, L.t("Əsas ekranda “Paylaşımı başlat” bas — ünvan görünəcək.",
+            TextView t = Ui.text(this, HostService.running
+                    ? L.t("Paylaşım işləyir — kompüterdən qoşula bilərsən.", "Sharing is on — you can connect from the computer.")
+                    : L.t("Əsas ekranda “Paylaşımı başlat” bas — ünvan görünəcək.",
                     "Tap \"Start sharing\" on the main screen — the address will appear."), 13, Ui.TEXT, false);
             t.setPadding(0, Ui.dp(this, 4), 0, 0);
             ok.addView(t);
@@ -574,8 +575,12 @@ public class SetupActivity extends Activity {
                 "✕ Sharing is stopped — tap \"Start sharing\" on the main screen, otherwise no request can arrive")).append('\n');
         b.append(RemoteInputService.isEnabled(this) ? L.t("✓ İdarə icazəsi açıq (sorğu paneli işləyir)", "✓ Control is on (request panel works)")
                 : L.t("• İdarə icazəsi bağlı — sorğu yalnız bildirişlə gəlir", "• Control is off — the request comes only as a notification")).append('\n');
-        b.append(askChannelOk(this) ? L.t("✓ Sorğu bildirişi ekranda görünür", "✓ Request notification pops up")
-                : L.t("✕ Sorğu bildirişi səssiz/bağlıdır", "✕ Request notification is silent/off")).append('\n');
+        if (askMode(this)) {
+            b.append(askChannelOk(this) ? L.t("✓ Sorğu bildirişi ekranda görünür", "✓ Request notification pops up")
+                    : L.t("✕ Sorğu bildirişi səssiz/bağlıdır", "✕ Request notification is silent/off")).append('\n');
+        } else {
+            b.append(L.t("• Şifrə rejimi: “İcazə ver” sorğusu yoxdur, şifrə ilə qoşulur", "• Password mode: no \"Allow\" request, connects with the password")).append('\n');
+        }
         b.append(batteryOk() ? L.t("✓ Batareya: məhdudiyyətsiz", "✓ Battery: unrestricted")
                 : L.t("✕ Batareya məhdudiyyəti var — telefon SamirBeam-ı dondura bilər", "✕ Battery is restricted — the phone may freeze SamirBeam")).append('\n');
         if (Build.VERSION.SDK_INT >= 28) {
@@ -753,6 +758,7 @@ public class SetupActivity extends Activity {
             askedAt = android.os.SystemClock.uptimeMillis();
             requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE",
                     "android.permission.READ_EXTERNAL_STORAGE"}, REQ_STORAGE);
+            pointAt(PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), "android.permission.WRITE_EXTERNAL_STORAGE");
         }
     }
 
@@ -766,6 +772,11 @@ public class SetupActivity extends Activity {
             return;
         }
         Context a = getApplicationContext();
+        // the window answers in place; on phones without it the battery list opens → come back by itself
+        watch(() -> {
+            PowerManager pm = (PowerManager) a.getSystemService(POWER_SERVICE);
+            return pm != null && pm.isIgnoringBatteryOptimizations(a.getPackageName()) ? READY : NEEDED;
+        });
         Pointer.start(this, PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), () -> {
             PowerManager pm = (PowerManager) a.getSystemService(POWER_SERVICE);
             return pm != null && pm.isIgnoringBatteryOptimizations(a.getPackageName());
@@ -988,7 +999,7 @@ public class SetupActivity extends Activity {
         } else {
             PhoneSkin.startFirst(this, single(PhoneSkin.appDetails(this)));
             watchPerm(perm);
-            pointAt(code == REQ_AUDIO ? PhoneSkin.micWords() : PhoneSkin.storageWords(this),
+            pointAt(code == REQ_AUDIO ? PhoneSkin.micWords() : PhoneSkin.oldStorageWords(),
                     L.t("İcazələr → İcazə ver", "Permissions → Allow"), perm);
         }
     }

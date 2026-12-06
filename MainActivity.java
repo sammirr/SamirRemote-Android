@@ -141,6 +141,15 @@ public class MainActivity extends Activity {
             toast(on ? L.t("Telefon yananda “Paylaşımı başlat” bildirişi çıxacaq (bir toxunuş).",
                             "After reboot, a \"Start sharing\" notification will appear (one tap).")
                      : L.t("Avtomatik başlat söndürüldü.", "Auto-start turned off."));
+            // vivo / Xiaomi / OPPO … don't deliver "phone started" to apps without their own Autostart switch —
+            // only when the user turns this option on, open that switch (the wizard doesn't ask for it)
+            PhoneSkin sk = PhoneSkin.get(this);
+            String path = sk.autostartPath();
+            if (on && path != null) {
+                Toast.makeText(this, L.t(sk.brand + "-da bunun işləməsi üçün: ", "On " + sk.brand + " this also needs: ")
+                        + path, Toast.LENGTH_LONG).show();
+                PhoneSkin.startFirst(this, sk.autostartIntents(this));
+            }
             refreshHost();
         });
         qrTile = tile("▦", L.t("QR", "QR"),

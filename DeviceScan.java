@@ -152,13 +152,18 @@ final class DeviceScan {
     }
 
     /** One line per check for the wizard's "what was found" report. */
-    List<String> report(PhoneSkin s) {
+    List<String> report(PhoneSkin s, boolean ask) {
         List<String> r = new ArrayList<>();
         r.add(line(accDetails, L.t("İdarə açarı birbaşa açılır", "Control switch opens directly"),
                 L.t("İdarə: Əlçatanlıq siyahısı ilə", "Control: through the Accessibility list")));
         r.add(line(batteryDialog, L.t("Batareya: bir toxunuşla “İcazə ver” pəncərəsi", "Battery: one-tap “Allow” window"),
                 L.t("Batareya: siyahı ilə", "Battery: through the list")));
-        r.add(brand(L.t("“İcazə ver” pəncərəsi (arxa fonda pəncərə)", "\"Allow\" window (background pop-ups)"), popup));
+        if (!ask) return r;                       // password mode: there is no "Allow" window
+        if (popup.how != How.NONE)
+            r.add(brand(L.t("“İcazə ver” pəncərəsi (arxa fonda pəncərə)", "\"Allow\" window (background pop-ups)"), popup));
+        else
+            r.add(line(overlayPage, L.t("“İcazə ver” pəncərəsi: “Digər tətbiqlərin üstündə göstər” ilə", "\"Allow\" window: via \"Display over other apps\""),
+                    L.t("“İcazə ver” pəncərəsi: bildiriş ilə", "\"Allow\" window: via the notification")));
         return r;
     }
 

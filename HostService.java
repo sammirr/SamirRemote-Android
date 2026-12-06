@@ -251,10 +251,24 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .putExtra("until", System.currentTimeMillis() + 30_000);
         PendingIntent askPi = PendingIntent.getActivity(this, 100 + id, ask,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        diag(this, L.t("Sorğu: ", "Request: ") + name + " (" + ip + ")");
         try {
             startActivity(ask);          // if Accessibility is on it can also open from the background
         } catch (Exception ignored) {
         }
+        // vivo / Xiaomi block that window without their "background pop-ups" permission → if it didn't
+        // open, the control service draws the same Allow/Deny panel itself (no extra permission needed)
+        final int fid = id;
+        final long until = System.currentTimeMillis() + 30_000;
+        main.postDelayed(() -> {
+            if (pendingAskId != fid || ApproveActivity.visible) {
+                if (ApproveActivity.visible) diag(this, L.t("  pəncərə açıldı", "  window opened"));
+                return;
+            }
+            boolean panel = AskPanel.show(fid, name, ip, until);
+            diag(this, panel ? L.t("  pəncərə bloklandı → panel göstərildi", "  window blocked → panel shown")
+                    : L.t("  pəncərə bloklandı, idarə icazəsi bağlıdır → yalnız bildiriş", "  window blocked, control is off → notification only"));
+        }, 1500);
 
         Notification.Builder nb = builder(CH_ASK);
         if (Build.VERSION.SDK_INT >= 26) nb.setTimeoutAfter(30_000);
@@ -276,6 +290,16 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .build();
         NotificationManager nm = getSystemService(NotificationManager.class);
         nm.notify(NOTIF_ASK, n);
+        try {                                            // did the system really accept the notification?
+            boolean posted = false;
+            if (Build.VERSION.SDK_INT >= 23)
+                for (android.service.notification.StatusBarNotification sb : nm.getActiveNotifications())
+                    if (sb.getId() == NOTIF_ASK) posted = true;
+            if (!nm.areNotificationsEnabled()) diag(this, L.t("  bildiriş: SamirBeam bildirişləri bağlıdır!", "  notification: SamirBeam notifications are OFF!"));
+            else diag(this, posted ? L.t("  bildiriş göndərildi", "  notification posted")
+                    : L.t("  bildiriş göstərilmədi", "  notification not shown"));
+        } catch (Throwable ignored) {
+        }
         boolean ok;
         try {
             ok = latch.await(30, TimeUnit.SECONDS) && askResult;
@@ -284,6 +308,8 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         }
         nm.cancel(NOTIF_ASK);
         pendingAskId = -1;
+        main.post(AskPanel::hide);
+        diag(this, ok ? L.t("  ✓ icazə verildi", "  ✓ allowed") : L.t("  ✕ rədd edildi / cavab yoxdur", "  ✕ denied / no answer"));
         return ok;
     }
 
@@ -336,6 +362,27 @@ public class HostService extends Service implements PhoneHost.Callbacks {
 
     @Override
     public void log(String msg) {
+        diag(this, msg);
+    }
+
+    /** Last connection events, kept for the wizard's "Recent connection attempts" (what really happened). */
+    static void diag(Context c, String msg) {
+        try {
+            android.content.SharedPreferences p = c.getSharedPreferences("samir_remote", MODE_PRIVATE);
+            String time = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date());
+            String old = p.getString("diag_log", "");
+            String all = time + "  " + msg + (old.isEmpty() ? "" : "\n" + old);
+            String[] lines = all.split("\n");
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < Math.min(14, lines.length); i++) b.append(i == 0 ? "" : "\n").append(lines[i]);
+            p.edit().putString("diag_log", b.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** "Allow / Deny" from the accessibility panel. */
+    void answerFromPanel(int id, boolean allow) {
+        answer(id, allow);
     }
 
     @Override

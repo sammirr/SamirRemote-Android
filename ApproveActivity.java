@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 /** "Allow / Deny" dialog shown in the middle of the screen when someone wants to connect. */
 public class ApproveActivity extends Activity {
+    static volatile boolean visible;      // HostService checks it: did the window really open?
     private final Handler ui = new Handler(Looper.getMainLooper());
     private int id;
     private boolean answered;
@@ -123,6 +124,19 @@ public class ApproveActivity extends Activity {
         } catch (Exception ignored) {
         }
         finish();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        visible = true;
+        AskPanel.hide();                  // the window made it after all → no second panel
+    }
+
+    @Override
+    protected void onPause() {
+        visible = false;
+        super.onPause();
     }
 
     @Override

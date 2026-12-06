@@ -539,6 +539,8 @@ public class SetupActivity extends Activity {
             }
         }
 
+        addDiagnostics();
+
         String txt = need.isEmpty() ? L.t("Bütün vacib addımlar hazırdır.", "All required steps are done.")
                 : L.t("Bu telefon üçün qalan vacib addım: ", "Required steps left for this phone: ") + need.size();
         if (!need.isEmpty()) {
@@ -551,6 +553,48 @@ public class SetupActivity extends Activity {
         banner.setText(txt);
         banner.setTextColor(Ui.TEXT);
         banner.setBackground(Ui.round(this, need.isEmpty() ? Ui.GREEN : Ui.PANEL, 10));
+    }
+
+    /** "🩺 Connection check": live state + what happened on the last connection attempts. */
+    private void addDiagnostics() {
+        boolean open = prefs().getBoolean("wiz_diag_open", false);
+        TextView h = Ui.text(this, (open ? "▾ " : "▸ ") + "🩺 " + L.t("Qoşulma yoxlaması (sorğu gəlmirsə bura bax)",
+                "Connection check (look here if the request doesn't come)"), 13, Ui.MUTED, true);
+        h.setPadding(Ui.dp(this, 4), Ui.dp(this, 14), 0, Ui.dp(this, 6));
+        h.setOnClickListener(v -> {
+            prefs().edit().putBoolean("wiz_diag_open", !open).apply();
+            rebuild();
+        });
+        list.addView(h);
+        if (!open) return;
+        StringBuilder b = new StringBuilder();
+        b.append(HostService.running ? L.t("✓ Paylaşım işləyir", "✓ Sharing is running")
+                : L.t("✕ Paylaşım dayanıb — əsas ekranda “Paylaşımı başlat” bas, yoxsa sorğu gələ bilməz",
+                "✕ Sharing is stopped — tap \"Start sharing\" on the main screen, otherwise no request can arrive")).append('\n');
+        b.append(RemoteInputService.isEnabled(this) ? L.t("✓ İdarə icazəsi açıq (sorğu paneli işləyir)", "✓ Control is on (request panel works)")
+                : L.t("• İdarə icazəsi bağlı — sorğu yalnız bildirişlə gəlir", "• Control is off — the request comes only as a notification")).append('\n');
+        b.append(askChannelOk(this) ? L.t("✓ Sorğu bildirişi ekranda görünür", "✓ Request notification pops up")
+                : L.t("✕ Sorğu bildirişi səssiz/bağlıdır", "✕ Request notification is silent/off")).append('\n');
+        b.append(batteryOk() ? L.t("✓ Batareya: məhdudiyyətsiz", "✓ Battery: unrestricted")
+                : L.t("✕ Batareya məhdudiyyəti var — telefon SamirBeam-ı dondura bilər", "✕ Battery is restricted — the phone may freeze SamirBeam")).append('\n');
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                if (am != null && am.isBackgroundRestricted())
+                    b.append(L.t("✕ Arxa fon fəaliyyəti qadağandır (Batareya → Məhdudlaşdırılıb)", "✕ Background activity is restricted (Battery → Restricted)")).append('\n');
+            } catch (Throwable ignored) {
+            }
+        }
+        String log = prefs().getString("diag_log", "");
+        b.append('\n').append(L.t("Son hadisələr:", "Recent events:")).append('\n')
+                .append(log.isEmpty() ? L.t("(hələ heç bir qoşulma cəhdi gəlməyib — kompüter telefona çata bilmir: ünvanı və Tailscale-i yoxla)",
+                        "(no connection attempt has arrived yet — the computer can't reach the phone: check the address and Tailscale)") : log);
+        TextView t = Ui.text(this, b.toString(), 12, Ui.MUTED, false);
+        t.setTextIsSelectable(true);
+        t.setBackground(Ui.round(this, Ui.PANEL, 10));
+        int p = Ui.dp(this, 12);
+        t.setPadding(p, p, p, p);
+        list.addView(t);
     }
 
     private View card(Req q, int state, int number) {

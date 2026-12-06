@@ -385,6 +385,7 @@ public final class PhoneHost {
             if (ch.kindRead != 'A') return;
             Map<String, Object> req = Json.parseObj(data);
             String client = Json.text(req.get("name"), ip);
+            cb.log(L.t("Qoşulma cəhdi: ", "Connection attempt: ") + client + " (" + ip + ")");
             boolean wantH264 = false;
             Object decs = req.get("dec");
             if (decs instanceof List) for (Object o : (List<?>) decs) if ("h264".equals(o)) wantH264 = true;
@@ -406,6 +407,7 @@ public final class PhoneHost {
                         mac.getBytes(StandardCharsets.US_ASCII))) {
                     failed(ip);
                     Thread.sleep(1500);
+                    cb.log(L.t("Səhv şifrə: ", "Wrong password: ") + client + " (" + ip + ")");
                     ch.sendJson('X', Json.obj("code", "bad_pw", "msg", L.t("Şifrə səhvdir.", "Wrong password.")));
                     return;
                 }
@@ -413,13 +415,14 @@ public final class PhoneHost {
             }
             evictStale(ip);                                        // clean up a dead session after a lock
             if (session != null) {
+                cb.log(L.t("Məşğul (başqa bağlantı var): ", "Busy (another connection): ") + client);
                 ch.sendJson('X', Json.obj("code", "busy", "msg", L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")));
                 return;
             }
             if (!pw) {
                 ch.send('Q', Json.bytes(Collections.emptyMap()));
                 if (!cb.askApproval(client, ip)) {
-                    cb.log("Rejected: " + client + " (" + ip + ")");
+                    cb.log(L.t("Rədd edildi: ", "Rejected: ") + client + " (" + ip + ")");
                     ch.sendJson('X', Json.obj("code", "rejected", "msg", L.t("Telefonda qoşulma rədd edildi.", "The connection was declined on the phone.")));
                     return;
                 }
@@ -508,7 +511,7 @@ public final class PhoneHost {
         void run() {
             lastAckAt = System.currentTimeMillis();     // start point for the "staleness" check
             cb.sessionStarted(client, ip);
-            cb.log("Connected: " + client + " (" + ip + ")");
+            cb.log(L.t("Qoşuldu: ", "Connected: ") + client + " (" + ip + ")");
             try {
                 int[] sz = waitSize();
                 if (clientH264) {
@@ -542,7 +545,7 @@ public final class PhoneHost {
                 try { input.release(); } catch (Exception ignored) {}
                 if (audioOn) cb.audioWanted(false);
                 session = null;
-                cb.log("Disconnected: " + client);
+                cb.log(L.t("Ayrıldı: ", "Disconnected: ") + client);
                 cb.sessionEnded(client);
             }
         }

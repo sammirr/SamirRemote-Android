@@ -826,11 +826,13 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 .setTitle(L.t("Tapşırıq meneceri (Task Manager)", "Task Manager"))
                 .setMessage(L.t("Task Manager kompüterdə ADMİN hüququ ilə açılır. SamirBeam kompüterdə adi rejimdə "
                         + "işləyirsə, onu görəcəksən, amma klikləyə bilməyəcəksən (Windows qadağası).\n\n"
-                        + "İdarə etmək üçün kompüterdə: SamirBeam → ⚙ Ayarlar → \"Administrator rejimi\".\n\n"
+                        + "İdarə etmək üçün kompüterdə Administrator rejimi açıq olmalıdır: SamirBeam qurulanda "
+                        + "\"Administrator rejimi\" seçimi, və ya SamirBeam → ⚙ Ayarlar → \"Administrator rejimi\" (bir dəfəlik).\n\n"
                         + "Açım?",
                         "Task Manager runs with ADMIN rights on the computer. If SamirBeam runs in normal mode there, "
                         + "you'll see it but won't be able to click it (a Windows restriction).\n\n"
-                        + "To control it, on the computer: SamirBeam → ⚙ Settings → \"Administrator mode\".\n\n"
+                        + "To control it, Administrator mode must be on on the computer: the \"Administrator mode\" option "
+                        + "when installing SamirBeam, or SamirBeam → ⚙ Settings → \"Administrator mode\" (once).\n\n"
                         + "Open it?"))
                 .setPositiveButton(L.t("Aç", "Open"), (d, w) -> sendTaskManager())
                 .setNegativeButton(L.t("Ləğv et", "Cancel"), null)

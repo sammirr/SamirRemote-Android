@@ -49,6 +49,35 @@ public final class Updater {
         }
     }
 
+    /** 9.3: without the GitHub API (no 60-per-hour limit): github.com/…/releases/latest redirects to
+     *  …/releases/tag/&lt;version&gt;; the workflow names the file SamirBeam-&lt;version&gt;.apk.
+     *  {version, apkUrl, apkName} or null. */
+    private static String[] webLatest() {
+        try {
+            HttpURLConnection c = (HttpURLConnection) new URL("https://github.com/" + REPO + "/releases/latest").openConnection();
+            c.setInstanceFollowRedirects(false);
+            c.setRequestProperty("User-Agent", "SamirRemote");
+            c.setUseCaches(false);
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            int code = c.getResponseCode();
+            String loc = c.getHeaderField("Location");
+            c.disconnect();
+            if (code < 300 || code >= 400 || loc == null) return null;
+            int i = loc.indexOf("/releases/tag/");
+            if (i < 0) return null;
+            String tag = Uri.decode(loc.substring(i + "/releases/tag/".length())).trim();
+            int q = tag.indexOf('?');
+            if (q >= 0) tag = tag.substring(0, q);
+            String ver = tag.replaceFirst("^[vV]", "");
+            if (ver.isEmpty() || !ver.matches("[0-9][0-9.]*")) return null;
+            String name = "SamirBeam-" + ver + ".apk";
+            return new String[]{ver, "https://github.com/" + REPO + "/releases/download/" + Uri.encode(tag) + "/" + name, name};
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
     /** {version, apkUrl, apkName} from a release object; null if there is no APK. */
     private static String[] pick(Map<String, Object> o) {
         String ver = Json.text(o.get("tag_name"), "").replaceFirst("^[vV]", "").trim();
@@ -97,6 +126,11 @@ public final class Updater {
                     } else if (rc == 200) {
                         rc = rcOut[0];
                     }
+                }
+                if (apkUrl == null && rc != 404) {
+                    // the API is limited to 60 checks per hour per network — ask the normal web page instead
+                    String[] w = webLatest();
+                    if (w != null) { remoteVer = w[0]; apkUrl = w[1]; apkName = w[2]; }
                 }
                 if (apkUrl == null) {
                     if (!silent) {

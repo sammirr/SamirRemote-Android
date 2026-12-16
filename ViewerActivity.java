@@ -515,8 +515,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 if (kicked) faultNote = "";
                 else if (!ok) faultNote = L.t("⚠ Problem bu telefondadır: internet bağlantısı yoxdur.",
                         "⚠ The problem is on this phone: no internet connection.");
-                else if (!typeKnown) faultNote = L.t("⚠ Problem qarşı cihazdadır və ya ünvan səhvdir: orada SamirBeam paylaşımı açıq deyil, Tailscale qoşulmayıb və ya IP fərqlidir.",
-                        "⚠ The problem is on the other device or the address is wrong: SamirBeam sharing isn't on there, Tailscale isn't connected, or the IP is different.");
+                else if (!typeKnown) faultNote = L.t("⚠ Problem qarşı cihazdadır və ya ünvan səhvdir: orada SamirBeam paylaşımı açıq deyil və ya ünvan fərqlidir.",
+                        "⚠ The problem is on the other device or the address is wrong: SamirBeam sharing isn't on there or the address is different.");
                 else if (remotePhone) faultNote = L.t("⚠ Problem qarşı telefondadır: ekran kilidlənib və ya ekran paylaşımı dayandı, internet kəsilib, SamirBeam bağlanıb.",
                         "⚠ The problem is on the other phone: the screen was locked or screen sharing stopped, the internet dropped, or SamirBeam was closed.");
                 else faultNote = L.t("⚠ Problem kompüterdədir: kompüter sönülü və ya yuxudadır, SamirBeam bağlanıb və ya internet kəsilib.",
@@ -648,7 +648,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private boolean lastInfoPhone;
     private boolean typeKnown = true;               // 9.2: false until the remote said what it is
     private volatile boolean lastNoRoute;
-    private volatile boolean lastReasonNetwork = true;   // 6.2: network reason — not shown separately, the ⚠ line is enough      // 6.1: no network/Tailscale on this phone → the problem is on this phone    // try for ~1 min to cover the lock/unlock gap
+    private volatile boolean lastReasonNetwork = true;   // 6.2: network reason — not shown separately, the ⚠ line is enough      // 6.1: no network on this phone → the problem is on this phone    // try for ~1 min to cover the lock/unlock gap
 
     @Override
     public void onClosed() {

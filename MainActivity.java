@@ -185,7 +185,7 @@ public class MainActivity extends Activity {
         panel.setPadding(p, p, p, p);
         panel.addView(Ui.text(this, L.t("BAŞQA CİHAZA QOŞUL (kompüter və ya telefon)",
                 "CONNECT TO ANOTHER DEVICE (computer or phone)"), 13, Ui.MUTED, true));
-        address = Ui.input(this, "100.x.x.x  (Tailscale IP)");
+        address = Ui.input(this, L.t("Ünvan (məs. 192.168.1.20)", "Address (e.g. 192.168.1.20)"));
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
         address.setOnEditorActionListener((v, id, ev) -> {
@@ -429,20 +429,11 @@ public class MainActivity extends Activity {
 
     private void refreshHost() {
         List<String> ips = localIps();
-        String ts = null, lan = null;
-        for (String ip : ips) {
-            if (ts == null && ip.startsWith("100.")) ts = ip;
-            else if (lan == null && !ip.startsWith("100.")) lan = ip;
-        }
-        if (ts != null) {
-            myAddr.setText(ts);
-            myAddrNote.setText(L.t("Tailscale ünvanı — istənilən yerdən qoşulmaq olar",
-                    "Tailscale address — connect from anywhere")
-                    + (lan != null ? L.t("\nEyni Wi-Fi-da: ", "\nSame Wi-Fi: ") + lan : ""));
-        } else if (lan != null) {
-            myAddr.setText(lan);
-            myAddrNote.setText(L.t("Bu, yalnız eyni Wi-Fi şəbəkəsində işləyir.\nİnternet üzərindən üçün Tailscale-i aç (100.x ünvanı çıxacaq).",
-                    "This works only on the same Wi-Fi.\nFor internet use, open Tailscale (a 100.x address will appear)."));
+        if (!ips.isEmpty()) {
+            myAddr.setText(ips.get(0));
+            myAddrNote.setText(L.t("Bu ünvanı qarşı tərəfə de — o, SamirBeam-da yazıb qoşulur.",
+                    "Tell the other side this address — they type it into SamirBeam to connect.")
+                    + (ips.size() > 1 ? L.t("\nDigər ünvan: ", "\nOther address: ") + ips.get(1) : ""));
         } else {
             myAddr.setText("—");
             myAddrNote.setText(L.t("İnternet yoxdur", "No internet"));
@@ -609,8 +600,8 @@ public class MainActivity extends Activity {
         cards.removeAllViews();
         List<Devices.Device> list = Devices.load(this);
         if (list.isEmpty()) {
-            TextView t = Ui.text(this, L.t("Hələ cihaz yoxdur. Yuxarıda kompüterin və ya telefonun Tailscale ünvanını yaz və \"Qoşul\" bas.",
-                    "No devices yet. Enter the computer's or phone's Tailscale address above and tap \"Connect\"."),
+            TextView t = Ui.text(this, L.t("Hələ cihaz yoxdur. Yuxarıda kompüterin və ya telefonun ünvanını yaz və \"Qoşul\" bas.",
+                    "No devices yet. Enter the computer's or phone's address above and tap \"Connect\"."),
                     14, Ui.MUTED, false);
             cards.addView(t);
             return;
@@ -840,16 +831,15 @@ public class MainActivity extends Activity {
         String msg = L.t("BU TELEFONU İDARƏ ETDİRMƏK (AnyDesk kimi):\n"
                 + "• \"Uzaqdan girişə icazə ver\" bas → \"Bütün ekran\" → Başla.\n"
                 + "• \"İdarəyə icazə ver\" → Əlçatımlılıq → SamirBeam → Aç (bir dəfəlik).\n"
-                + "• Yuxarıdakı ünvanı (100.x.x.x) qarşı tərəfə de. O, kompüterdəki və ya telefondakı "
+                + "• Yuxarıdakı ünvanı qarşı tərəfə de. O, kompüterdəki və ya telefondakı "
                 + "SamirBeam-da bu ünvanı yazıb qoşulur.\n"
                 + "• Bildirişdə \"✓ İcazə ver\" basanda idarə başlayır. Sol klik = toxunuş, sağ klik = Geri, "
                 + "təkər = sürüşdürmə, Win düyməsi = Ana ekran, Esc = Geri.\n"
                 + "• İstənilən vaxt bildirişdən \"Bağlantını kəs\".\n\n"
                 + "BAŞQA CİHAZA QOŞULMAQ:\n"
-                + "1) Telefona Tailscale qur və kompüterlərdəki EYNİ hesabla daxil ol.\n\n"
-                + "2) İdarə olunacaq kompüterdə SamirBeam açıq olsun, şifrə təyin edilsin və "
+                + "1) İdarə olunacaq kompüterdə SamirBeam açıq olsun, şifrə təyin edilsin və "
                 + "\"Uzaqdan girişə icazə\" yaşıl olsun.\n\n"
-                + "3) Kompüterin solunda görünən 100.x.x.x ünvanını burada yaz və \"Qoşul\" bas.\n\n"
+                + "2) Kompüterdə görünən ünvanı burada yaz və \"Qoşul\" bas.\n\n"
                 + "İDARƏ:\n"
                 + "• Toxun = sol klik  (iki dəfə toxun = cüt klik)\n"
                 + "• Uzun bas = sağ klik\n"
@@ -862,16 +852,15 @@ public class MainActivity extends Activity {
                 "LET OTHERS CONTROL THIS PHONE (like AnyDesk):\n"
                 + "• Tap \"Allow remote access\" → \"Entire screen\" → Start.\n"
                 + "• \"Grant control\" → Accessibility → SamirBeam → On (once).\n"
-                + "• Tell the other side the address above (100.x.x.x). They type it into SamirBeam on their "
+                + "• Tell the other side the address above. They type it into SamirBeam on their "
                 + "computer or phone and connect.\n"
                 + "• When you tap \"✓ Allow\" in the notification, control begins. Left click = tap, right click = Back, "
                 + "wheel = scroll, Win key = Home, Esc = Back.\n"
                 + "• Disconnect anytime from the notification.\n\n"
                 + "CONNECT TO ANOTHER DEVICE:\n"
-                + "1) Install Tailscale on the phone and sign in with the SAME account as your computers.\n\n"
-                + "2) On the computer to be controlled, keep SamirBeam open, set a password and make "
+                + "1) On the computer to be controlled, keep SamirBeam open, set a password and make "
                 + "\"Allow remote access\" green.\n\n"
-                + "3) Type the 100.x.x.x address shown on the computer here and tap \"Connect\".\n\n"
+                + "2) Type the address shown on the computer here and tap \"Connect\".\n\n"
                 + "CONTROLS:\n"
                 + "• Tap = left click (double tap = double click)\n"
                 + "• Long press = right click\n"

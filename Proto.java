@@ -304,9 +304,9 @@ public final class Proto {
                         "Port closed.\n\n• SamirBeam was closed or screen sharing was stopped on the other phone.");
             if (ex instanceof SocketTimeoutException)
                 return L.t("Cavab yoxdur.\n\n• Qarşı telefonun ekranı kilidlənib, interneti kəsilib və ya SamirBeam bağlanıb.\n"
-                        + "• Telefonda Tailscale qoşulmayıb.",
+                        + "• Ünvan səhvdir və ya telefon başqa şəbəkədədir.",
                         "No reply.\n\n• The other phone's screen is locked, it lost internet, or SamirBeam was closed.\n"
-                        + "• Tailscale isn't connected on a phone.");
+                        + "• The address is wrong or the phone is on another network.");
         }
         if (ex instanceof ConnectException)
             return L.t("Port bağlıdır.\n\n• Kompüterdə SamirBeam bağlanıb və ya yenidən başlayır.\n"
@@ -315,14 +315,14 @@ public final class Proto {
                     + "• \"Allow remote access\" was turned off.");
         if (ex instanceof SocketTimeoutException)
             return L.t("Cavab yoxdur.\n\n• Kompüter sönüb, yuxuya gedib və ya interneti kəsilib.\n"
-                    + "• Kompüterdə və ya bu telefonda Tailscale qoşulmayıb.\n"
+                    + "• Ünvan səhvdir və ya kompüter başqa şəbəkədədir.\n"
                     + "• Telefonun interneti dəyişdi (Wi-Fi ↔ mobil) — bir neçə saniyə gözlə.",
                     "No reply.\n\n• The computer is off, asleep, or lost its internet.\n"
-                    + "• Tailscale isn't connected on the computer or this phone.\n"
+                    + "• The address is wrong or the computer is on another network.\n"
                     + "• The phone switched networks (Wi-Fi ↔ mobile) — wait a few seconds.");
         if (ex instanceof NoRouteToHostException || ex instanceof UnknownHostException)
-            return L.t("Şəbəkə tapılmır.\n\n• Bu telefonda internet və ya Tailscale yoxdur.",
-                    "Network not found.\n\n• This phone has no internet or Tailscale.");
+            return L.t("Şəbəkə tapılmır.\n\n• Bu telefonda internet yoxdur və ya ünvan səhvdir.",
+                    "Network not found.\n\n• This phone has no internet or the address is wrong.");
         return explain(ex);
     }
 
@@ -337,11 +337,11 @@ public final class Proto {
                     + "• If it's a phone: \"Start sharing\" wasn't pressed there, the screen got locked, or sharing stopped.\n"
                     + "• If it's a computer: \"Allow remote access\" is off.\n• The port is different (should be 5900).");
         if (!remoteKnown && ex instanceof SocketTimeoutException)
-            return L.t("Cavab yoxdur.\n\n• Qarşı cihazda və ya bu telefonda Tailscale qoşulmayıb (hər ikisi eyni hesabda olmalıdır).\n"
-                    + "• IP səhvdir — qarşı cihazın ekranında görünən 100.x.x.x ünvanını yaz.\n"
+            return L.t("Cavab yoxdur.\n\n• Ünvan səhvdir — qarşı cihazın ekranında görünən ünvanı yaz.\n"
+                    + "• Cihazlar fərqli şəbəkədədir.\n"
                     + "• Qarşı cihaz sönülü, yuxuda və ya interneti kəsilib.",
-                    "No reply.\n\n• Tailscale isn't connected on the other device or on this phone (both must be on the same account).\n"
-                    + "• Wrong IP — type the 100.x.x.x address shown on the other device.\n"
+                    "No reply.\n\n• Wrong address — type the address shown on the other device.\n"
+                    + "• The devices are on different networks.\n"
                     + "• The other device is off, asleep, or offline.");
         if (remotePhone && ex instanceof ConnectException)             // 6.9: the remote is a phone
             return L.t("Port bağlıdır.\n\n• Qarşı telefonda paylaşım dayanıb (telefon kilidlənib və ya \"Paylaşımı dayandır\" basılıb).\n"
@@ -357,19 +357,19 @@ public final class Proto {
                     + "or the port is different (should be 5900).");
         if (remotePhone && ex instanceof SocketTimeoutException)       // 6.8
             return L.t("Cavab yoxdur.\n\n• Qarşı telefonun ekranı kilidlənib, interneti kəsilib və ya SamirBeam bağlanıb.\n"
-                    + "• Qarşıda və ya bu telefonda Tailscale qoşulmayıb.",
+                    + "• Ünvan səhvdir və ya cihazlar fərqli şəbəkədədir.",
                     "No reply.\n\n• The other phone's screen is locked, it lost internet, or SamirBeam was closed.\n"
-                    + "• Tailscale isn't connected there or on this phone.");
+                    + "• The address is wrong or the devices are on different networks.");
         if (ex instanceof SocketTimeoutException)
             return L.t("Cavab yoxdur.\n\n• Kompüter sönülü və ya yuxudadır, ya da interneti kəsilib.\n"
-                    + "• Kompüterdə SamirBeam bağlanıb.\n• Qarşıda və ya bu telefonda Tailscale qoşulmayıb.",
+                    + "• Kompüterdə SamirBeam bağlanıb.\n• Ünvan səhvdir və ya cihazlar fərqli şəbəkədədir.",
                     "No reply.\n\n• The computer is off or asleep, or lost its internet.\n"
-                    + "• SamirBeam was closed on the computer.\n• Tailscale isn't connected there or on this phone.");
+                    + "• SamirBeam was closed on the computer.\n• The address is wrong or the devices are on different networks.");
         if (ex instanceof NoRouteToHostException || ex instanceof UnknownHostException)
-            return L.t("Şəbəkə tapılmır.\n\n• Bu telefonda Tailscale açıq deyil və ya başqa hesabdadır.\n"
-                    + "• IP səhv yazılıb (Tailscale IP-si 100. ilə başlayır).",
-                    "Network not found.\n\n• Tailscale is off on this phone or on another account.\n"
-                    + "• The IP is wrong (Tailscale IPs start with 100.).");
+            return L.t("Şəbəkə tapılmır.\n\n• Bu telefonda internet yoxdur.\n"
+                    + "• Ünvan səhv yazılıb.",
+                    "Network not found.\n\n• This phone has no internet.\n"
+                    + "• The address is wrong.");
         String m = ex.getMessage();
         return L.t("Qoşulmaq olmadı: ", "Couldn't connect: ") + (m != null ? m : ex.getClass().getSimpleName());
     }

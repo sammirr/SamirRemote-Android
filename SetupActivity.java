@@ -60,7 +60,7 @@ public class SetupActivity extends Activity {
         Check check;
         Runnable action, action2;
         boolean optional;
-        boolean auto = true;   // ⚡ can do it (not: control, Tailscale install, recents lock)
+        boolean auto = true;   // ⚡ can do it (not: control, recents lock)
         String stepTag;    // "Addım 1/3" inside the control card
     }
 
@@ -257,19 +257,7 @@ public class SetupActivity extends Activity {
         // 1. control — the one thing without which nothing works
         r.add(controlCard());
 
-        // 2. internet
-        Req ts = req(L.t("Tailscale (internet üzərindən qoşulmaq)", "Tailscale (connect over the internet)"),
-                L.t("Telefona 100.x.x.x ünvanı verir. Hər iki cihazda EYNİ hesabla daxil ol.",
-                        "Gives the phone a 100.x.x.x address. Sign in with the SAME account on both devices."),
-                "Tailscale", () -> isInstalled("com.tailscale.ipn") || prefs().getBoolean("wiz_skip_ts", false)
-                        ? READY : NEEDED,
-                L.t("Tailscale-i qur", "Install Tailscale"), this::openTailscale, false);
-        ts.skipKey = "wiz_skip_ts";
-        ts.auto = false;
-        ts.skipLabel = L.t("Lazım deyil — yalnız eyni Wi-Fi-da istifadə edirəm", "Not needed — I only use the same Wi-Fi");
-        r.add(ts);
-
-        // 3. the "Allow" prompt (only in "ask" mode — with a password nobody needs to tap Allow)
+        // 2. the "Allow" prompt (only in "ask" mode — with a password nobody needs to tap Allow)
         if (Build.VERSION.SDK_INT >= 33) {
             r.add(req(L.t("Bildiriş icazəsi", "Notification permission"),
                     ask ? L.t("Kimsə qoşulanda “İcazə ver” sorğusu buradan gəlir.",
@@ -686,8 +674,8 @@ public class SetupActivity extends Activity {
         }
         String log = prefs().getString("diag_log", "");
         b.append('\n').append(L.t("Son hadisələr:", "Recent events:")).append('\n')
-                .append(log.isEmpty() ? L.t("(hələ heç bir qoşulma cəhdi gəlməyib — kompüter telefona çata bilmir: ünvanı və Tailscale-i yoxla)",
-                        "(no connection attempt has arrived yet — the computer can't reach the phone: check the address and Tailscale)") : log);
+                .append(log.isEmpty() ? L.t("(hələ heç bir qoşulma cəhdi gəlməyib — kompüter telefona çata bilmir: ünvanı və interneti yoxla)",
+                        "(no connection attempt has arrived yet — the computer can't reach the phone: check the address and the internet)") : log);
         TextView t = Ui.text(this, b.toString(), 12, Ui.MUTED, false);
         t.setTextIsSelectable(true);
         t.setBackground(Ui.round(this, Ui.PANEL, 10));
@@ -1044,27 +1032,6 @@ public class SetupActivity extends Activity {
         } catch (Exception ignored) {
         }
         return false;
-    }
-
-    /** Opens Tailscale's Play Store page (as a Play Market link). */
-    private void openTailscale() {
-        String url = "https://play.google.com/store/apps/details?id=com.tailscale.ipn";
-        Intent store = new Intent(Intent.ACTION_VIEW, Uri.parse(url)).setPackage("com.android.vending");
-        if (!PhoneSkin.startFirst(this, single(store))
-                && !PhoneSkin.startFirst(this, single(new Intent(Intent.ACTION_VIEW, Uri.parse(url))))) {
-            toast(L.t("Play Store açılmadı", "Couldn't open Play Store"));
-            return;
-        }
-        Context a = getApplicationContext();
-        watch(() -> isInstalled("com.tailscale.ipn") ? READY : NEEDED);
-        Pointer.start(this, PhoneSkin.installWords(), L.t("Tailscale-i qur", "install Tailscale"), () -> {
-            try {
-                a.getPackageManager().getPackageInfo("com.tailscale.ipn", 0);
-                return true;
-            } catch (Exception e) {
-                return false;
-            }
-        }, null);
     }
 
     @Override

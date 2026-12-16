@@ -26,10 +26,8 @@
         android:name="android.hardware.camera"
         android:required="false" />
 
-    <!-- targetSdk 30+ package visibility: make these packages visible so we can check whether
-         Tailscale is installed and open the Play Store -->
+    <!-- targetSdk 30+ package visibility: Play Store (updates) -->
     <queries>
-        <package android:name="com.tailscale.ipn" />
         <package android:name="com.android.vending" />
         <!-- the phone's own Settings labels (setup wizard shows the real menu names) -->
         <package android:name="com.android.settings" />

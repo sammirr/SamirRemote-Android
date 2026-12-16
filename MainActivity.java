@@ -225,9 +225,12 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         pool = Executors.newFixedThreadPool(4);
-        if (!updateChecked) {
-            updateChecked = true;
-            Updater.check(this, true);          // silent check at startup
+        // 10.1: not only at the first start — the app usually stays alive in the background (host service),
+        // so check again whenever it is opened and the last check is 10+ minutes old
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (lastUpdateCheck == 0 || now - lastUpdateCheck > 10 * 60_000L) {
+            lastUpdateCheck = now;
+            Updater.check(this, true);          // silent: only shows something if there is a new version
         }
         refresh();
         ui.post(hostTicker);
@@ -301,36 +304,54 @@ public class MainActivity extends Activity {
                 + "\"Allow\" (while sharing is on)."), 12, Ui.MUTED, false);
         note.setPadding(0, Ui.dp(this, 8), 0, 0);
         box.addView(note);
-        new AlertDialog.Builder(this, DIALOG_THEME)
+        TextView err = Ui.text(this, "", 13, 0xFFFF6B6B, true);
+        err.setPadding(0, Ui.dp(this, 6), 0, 0);
+        err.setVisibility(View.GONE);
+        box.addView(err);
+        // 10.1: a mistake (too short / not the same) is shown INSIDE the window — before, the window closed
+        // and everything typed was lost
+        AlertDialog dlg = new AlertDialog.Builder(this, DIALOG_THEME)
                 .setTitle(L.t("Şifrə təyin et", "Set password"))
                 .setView(box)
-                .setPositiveButton(L.t("Yadda saxla", "Save"), (d, w) -> {
-                    String x = a.getText().toString(), y = b.getText().toString();
-                    if (x.length() < 8) {
-                        toast(L.t("Şifrə ən azı 8 simvol olmalıdır", "Password must be at least 8 characters"));
-                        return;
-                    }
-                    if (!x.equals(y)) {
-                        toast(L.t("Şifrələr eyni deyil", "Passwords don't match"));
-                        return;
-                    }
-                    toast(L.t("Saxlanılır…", "Saving…"));
-                    new Thread(() -> {
-                        try {
-                            HostPrefs.setPassword(this, x);
-                            HostPrefs.setMode(this, HostPrefs.MODE_PASSWORD);
-                            ui.post(() -> {
-                                refreshHost();
-                                toast(L.t("Şifrə saxlandı — qəbul: şifrə ilə avtomatik",
-                                        "Password saved — mode: auto-accept with password"));
-                            });
-                        } catch (Exception e) {
-                            ui.post(() -> toast(L.t("Xəta: ", "Error: ") + e.getMessage()));
-                        }
-                    }).start();
-                })
+                .setPositiveButton(L.t("Yadda saxla", "Save"), null)
                 .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
-                .show();
+                .create();
+        Runnable save = () -> {
+            String x = a.getText().toString(), y = b.getText().toString();
+            String problem = x.length() < 8 ? L.t("Şifrə ən azı 8 simvol olmalıdır", "Password must be at least 8 characters")
+                    : !x.equals(y) ? L.t("Şifrələr eyni deyil", "Passwords don't match") : null;
+            if (problem != null) {
+                err.setText(problem);
+                err.setVisibility(View.VISIBLE);
+                (x.length() < 8 ? a : b).requestFocus();
+                return;
+            }
+            dlg.dismiss();
+            toast(L.t("Saxlanılır…", "Saving…"));
+            new Thread(() -> {
+                try {
+                    HostPrefs.setPassword(this, x);
+                    HostPrefs.setMode(this, HostPrefs.MODE_PASSWORD);
+                    ui.post(() -> {
+                        refreshHost();
+                        toast(L.t("Şifrə saxlandı — qəbul: şifrə ilə avtomatik",
+                                "Password saved — mode: auto-accept with password"));
+                    });
+                } catch (Exception e) {
+                    ui.post(() -> toast(L.t("Xəta: ", "Error: ") + e.getMessage()));
+                }
+            }).start();
+        };
+        a.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_NEXT);
+        b.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+        b.setOnEditorActionListener((v, id, ev) -> {
+            save.run();
+            return true;
+        });
+        dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> save.run()));
+        dlg.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
+        dlg.show();
+        a.requestFocus();
     }
 
     private void askStorage() {
@@ -413,7 +434,7 @@ public class MainActivity extends Activity {
     private View modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, qrTile, updTile;
     private TextView modeSub, soundSub, h264Sub, tlsSub, autoSub;
     private boolean wizardShown;
-    private boolean updateChecked;
+    private static long lastUpdateCheck;    // per process: elapsedRealtime of the last automatic check
     private boolean pendingAutoStart;
     private TextView myAddr, myAddrNote, shareState, accState;
     private android.widget.Button shareBtn, accBtn;

@@ -105,12 +105,14 @@ public class SetupActivity extends Activity {
         stopWatch();
         prefs().edit().remove("wiz_return_until").apply();
         rebuild();
-        if (autoOn) ui.postDelayed(this::runNextAuto, 900);      // back from one step → the next one
+        ui.removeCallbacks(autoTick);
+        if (autoOn) ui.postDelayed(autoTick, 900);      // back from one step → the next one
     }
 
     @Override
     protected void onDestroy() {
         stopWatch();
+        ui.removeCallbacks(autoTick);
         super.onDestroy();
     }
 
@@ -127,9 +129,12 @@ public class SetupActivity extends Activity {
     private void stopAuto() {
         autoOn = false;
         autoQ.clear();
-        ui.removeCallbacks(this::runNextAuto);
+        ui.removeCallbacks(autoTick);       // (a "this::runNextAuto" here was a NEW object → removed nothing)
         rebuild();
     }
+
+    /** One fixed object, so removeCallbacks really cancels it. */
+    private final Runnable autoTick = this::runNextAuto;
 
     private void runNextAuto() {
         if (!autoOn) return;

@@ -392,8 +392,18 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                         latch.countDown();
                     })
                     .setNegativeButton(L.t("Ləğv et", "Cancel"), (d, w) -> latch.countDown())
-                    .setOnCancelListener(d -> latch.countDown())
+                    // 10.1: ANY way the dialog goes away (cancel, the screen closing, …) releases the connect thread —
+                    // before, it could wait forever and keep the half-open connection
+                    .setOnDismissListener(d -> latch.countDown())
                     .create();
+            e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            e.setOnEditorActionListener((v, actionId, ev) -> {      // keyboard "✓/Enter" = Connect
+                if (e.getText().length() == 0) return true;
+                result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null};
+                latch.countDown();
+                try { dlg.dismiss(); } catch (Exception ignored) {}
+                return true;
+            });
             dlg.getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE);
             dlg.show();
             e.requestFocus();

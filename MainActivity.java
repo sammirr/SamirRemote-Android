@@ -10,6 +10,7 @@ import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -152,11 +153,13 @@ public class MainActivity extends Activity {
             }
             refreshHost();
         });
+        trustSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
+        trustTile = tile("🛡", L.t("Etibarlı", "Trusted"), trustSub, this::showTrusted);     // 10.2
         qrTile = tile("▦", L.t("QR", "QR"),
                 Ui.text(this, L.t("göstər", "show"), 10.5f, Ui.MUTED, false), this::showQr);
         updTile = tile("⬇", L.t("Yenilə", "Update"),
                 Ui.text(this, L.t("yoxla", "check"), 10.5f, Ui.MUTED, false), () -> Updater.check(this, false));
-        View[] tiles = {modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, qrTile, updTile};
+        View[] tiles = {modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, trustTile, qrTile, updTile};
         int gpad = Ui.dp(this, 4);
         for (int i = 0; i < tiles.length; i += 2) {        // D2: 2-column icon card grid
             LinearLayout row = new LinearLayout(this);
@@ -431,8 +434,8 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ THIS PHONE
     private static final int REQ_PROJECTION = 7, REQ_NOTIF = 8, REQ_STORAGE = 9, REQ_CAMERA = 10;
     private android.widget.Button wizardBtn;
-    private View modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, qrTile, updTile;
-    private TextView modeSub, soundSub, h264Sub, tlsSub, autoSub;
+    private View modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, trustTile, qrTile, updTile;
+    private TextView modeSub, soundSub, h264Sub, tlsSub, autoSub, trustSub;
     private boolean wizardShown;
     private static long lastUpdateCheck;    // per process: elapsedRealtime of the last automatic check
     private boolean pendingAutoStart;
@@ -482,6 +485,7 @@ public class MainActivity extends Activity {
                 : HostPrefs.VIDEO_H264.equals(vm) ? "H.264" : "JPEG");
         tlsSub.setText(HostPrefs.tlsRequired(this) ? L.t("məcburi", "required") : L.t("avtomatik", "automatic"));
         autoSub.setText(HostPrefs.autoStart(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
+        trustSub.setText(trustSubText());
         if (HostService.running) {
             String c = HostService.activeClient;
             shareState.setText(c != null ? L.t("⚠ ", "⚠ ") + c + L.t(" bu telefonu idarə edir", " is controlling this phone")
@@ -898,6 +902,162 @@ public class MainActivity extends Activity {
     }
 
     /** D2 card: green icon circle + title + subtitle. */
+    // ------------------------------------------------------------ 10.2: trusted devices (this phone as host)
+    private String trustSubText() {
+        if (!HostPrefs.trustEnabled(this)) return L.t("söndürülüb", "off");
+        int n = HostPrefs.trustStore(this).count();
+        return n == 0 ? L.t("yoxdur", "none") : String.valueOf(n);
+    }
+
+    private void showTrusted() {
+        final Trust.Store store = HostPrefs.trustStore(this);
+        ScrollView sc = new ScrollView(this);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int p = Ui.dp(this, 20);
+        box.setPadding(p, Ui.dp(this, 8), p, Ui.dp(this, 4));
+        sc.addView(box);
+
+        TextView info = Ui.text(this, L.t("Etibarlı cihaz bu telefona şifrəsiz qoşulur. Cihaz siyahıya düşür: \"İcazə ver\" "
+                        + "pəncərəsində \"Bu cihaza etibar et\" işarələnəndə, və ya qarşı tərəf şifrəni düz yazıb "
+                        + "\"Bu cihaza etibar etsin\" seçəndə. Şifrə saxlanmır — hər cihazın öz gizli açarı var.",
+                "A trusted device connects to this phone without the password. A device gets on the list when "
+                        + "\"Trust this device\" is ticked in the \"Allow\" window, or when the other side types the right "
+                        + "password and chooses \"Trust this device\". No password is stored — every device has its own secret key."),
+                12.5f, Ui.MUTED, false);
+        box.addView(info);
+
+        CheckBox en = new CheckBox(this);
+        en.setText(L.t("Etibarlı cihazlara icazə ver", "Allow trusted devices"));
+        en.setTextColor(Ui.TEXT);
+        en.setChecked(HostPrefs.trustEnabled(this));
+        LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
+        el.topMargin = Ui.dp(this, 10);
+        box.addView(en, el);
+        CheckBox skip = new CheckBox(this);
+        skip.setText(L.t("\"İcazə ver\" də soruşulmasın", "Don't ask \"Allow\" either"));
+        skip.setTextColor(Ui.TEXT);
+        skip.setChecked(HostPrefs.trustSkipAsk(this));
+        box.addView(skip);
+
+        box.addView(Ui.text(this, L.t("Etibar müddəti (əlavə edildiyi gündən):", "Trust lasts (from the day it was added):"),
+                12.5f, Ui.MUTED, false));
+        final int[] dayValues = {0, 30, 90};
+        android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
+        rg.setOrientation(android.widget.RadioGroup.HORIZONTAL);
+        String[] dayNames = {L.t("heç vaxt", "never"), L.t("30 gün", "30 days"), L.t("90 gün", "90 days")};
+        int curDays = HostPrefs.trustDays(this);
+        for (int i = 0; i < 3; i++) {
+            android.widget.RadioButton rb = new android.widget.RadioButton(this);
+            rb.setId(1000 + i);
+            rb.setText(dayNames[i]);
+            rb.setTextColor(Ui.TEXT);
+            rg.addView(rb);
+            if (dayValues[i] == curDays) rb.setChecked(true);
+        }
+        if (rg.getCheckedRadioButtonId() == -1) rg.check(1000);
+        box.addView(rg);
+
+        TextView lh = Ui.text(this, L.t("Siyahı:", "List:"), 12.5f, Ui.MUTED, true);
+        lh.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 4));
+        box.addView(lh);
+        final LinearLayout list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        box.addView(list);
+
+        final Runnable[] fill = new Runnable[1];
+        fill[0] = () -> {
+            list.removeAllViews();
+            List<Trust.Device> items = store.list();
+            int days = HostPrefs.trustDays(this);
+            if (items.isEmpty()) {
+                list.addView(Ui.text(this, L.t("Hələ etibarlı cihaz yoxdur.", "No trusted devices yet."), 13, Ui.MUTED, false));
+            }
+            for (Trust.Device d : items) {
+                LinearLayout row = new LinearLayout(this);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackground(Ui.card(this, Ui.CARD, 10, Ui.BORDER));
+                int rp = Ui.dp(this, 10);
+                row.setPadding(rp, rp, rp, rp);
+                LinearLayout col = new LinearLayout(this);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.addView(Ui.text(this, ("phone".equals(d.kind) ? "📱  " : "🖥  ") + d.name, 14, Ui.TEXT, true));
+                String exp;
+                if (Trust.Store.expired(d, days)) exp = L.t("müddəti bitib", "expired");
+                else if (days > 0) {
+                    long left = Math.max(1, (d.added + days * 86_400_000L - System.currentTimeMillis() + 86_399_999L) / 86_400_000L);
+                    exp = L.t(left + " gün qalıb", left + " days left");
+                } else exp = L.t("müddətsiz", "no expiry");
+                String ago = android.text.format.DateUtils.getRelativeTimeSpanString(d.last, System.currentTimeMillis(),
+                        android.text.format.DateUtils.MINUTE_IN_MILLIS).toString();
+                col.addView(Ui.text(this, (d.ip.isEmpty() ? "" : d.ip + " · ") + ago + " · " + exp, 11.5f, Ui.MUTED, false));
+                row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
+                android.widget.Button del = Ui.button(this, L.t("Sil", "Remove"), Ui.ACCENT);
+                final String id = d.id, nm = d.name;
+                del.setOnClickListener(v -> new AlertDialog.Builder(this, DIALOG_THEME)
+                        .setMessage(L.t("\"" + nm + "\" etibarlı cihazlardan silinsin? Növbəti dəfə şifrə soruşulacaq.",
+                                "Remove \"" + nm + "\" from the trusted devices? It will be asked for the password next time."))
+                        .setPositiveButton(L.t("Sil", "Remove"), (dd, w) -> {
+                            store.remove(id);
+                            fill[0].run();
+                            refreshHost();
+                        })
+                        .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
+                        .show());
+                row.addView(del, new LinearLayout.LayoutParams(-2, Ui.dp(this, 40)));
+                LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
+                rl.bottomMargin = Ui.dp(this, 6);
+                list.addView(row, rl);
+            }
+        };
+        fill[0].run();
+
+        Runnable syncEnabled = () -> {
+            skip.setEnabled(en.isChecked());
+            for (int i = 0; i < rg.getChildCount(); i++) rg.getChildAt(i).setEnabled(en.isChecked());
+        };
+        syncEnabled.run();
+        en.setOnCheckedChangeListener((b, on) -> {
+            HostPrefs.setTrustEnabled(this, on);
+            syncEnabled.run();
+            refreshHost();
+        });
+        skip.setOnCheckedChangeListener((b, on) -> HostPrefs.setTrustSkipAsk(this, on));
+        rg.setOnCheckedChangeListener((g, checkedId) -> {
+            int i = checkedId - 1000;
+            if (i >= 0 && i < 3) HostPrefs.setTrustDays(this, dayValues[i]);
+            fill[0].run();
+        });
+
+        // a device added while this window is open (someone just connected) shows up at once
+        store.onChange = () -> ui.post(() -> {
+            fill[0].run();
+            refreshHost();
+        });
+        AlertDialog dlg = new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(L.t("Etibarlı cihazlar", "Trusted devices"))
+                .setView(sc)
+                .setPositiveButton(L.t("Bağla", "Close"), null)
+                .setNeutralButton(L.t("Hamısını sil", "Remove all"), null)
+                .create();
+        dlg.setOnDismissListener(d -> store.onChange = null);
+        dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            if (store.count() == 0) return;
+            new AlertDialog.Builder(this, DIALOG_THEME)
+                    .setMessage(L.t("Bütün etibarlı cihazlar silinsin? Hamısı yenə şifrə soruşacaq.",
+                            "Remove all trusted devices? All of them will be asked for the password again."))
+                    .setPositiveButton(L.t("Hamısını sil", "Remove all"), (dd, w) -> {
+                        store.clear();
+                        fill[0].run();
+                        refreshHost();
+                    })
+                    .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
+                    .show();
+        }));
+        dlg.show();
+    }
+
     private LinearLayout tile(String emoji, String title, TextView sub, Runnable onClick) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);

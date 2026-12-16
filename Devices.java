@@ -18,6 +18,7 @@ public final class Devices {
         public String key = "";       // hex — not the password itself, a key derived from it
         public long last;
         public boolean phone;         // 6.8 (legacy): the remote is a phone — 6.8 saved false for "unknown" too
+        public boolean trusted;       // 10.2: that computer/phone trusts THIS phone (connect without the password)
         public String kind = "";      // 6.9: "phone" / "pc" (learned or set by the user), "" = unknown         // 6.8: the remote is a phone (known from the last connection / probe)
 
         public String address() {
@@ -73,6 +74,7 @@ public final class Devices {
                     d.last = Json.num(m.get("last"), 0);
                     d.phone = Json.bool(m.get("phone"));
                     d.kind = Json.text(m.get("kind"), "");
+                    d.trusted = Json.bool(m.get("trusted"));
                     if (!d.host.isEmpty()) out.add(d);
                 }
             }
@@ -85,7 +87,7 @@ public final class Devices {
         List<Object> arr = new ArrayList<>();
         for (Device d : list) {
             arr.add(Json.obj("name", d.name, "host", d.host, "port", d.port,
-                    "salt", d.salt, "key", d.key, "last", d.last, "phone", d.phone, "kind", d.kind));
+                    "salt", d.salt, "key", d.key, "last", d.last, "phone", d.phone, "kind", d.kind, "trusted", d.trusted));
         }
         prefs(c).edit().putString("devices", Json.str(arr)).apply();
     }

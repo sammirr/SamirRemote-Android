@@ -42,6 +42,14 @@ public final class Proto {
 
     public static final class Cancelled extends Exception {}
 
+    /** 10.2: trusted devices for one connection (see Trust.java). */
+    public static final class TrustOpts {
+        Trust.Signer me;                     // this phone's key (null = none)
+        boolean first;                       // trusted there → try without the password first
+        volatile boolean offered;            // set by connect(): the host supports trust (show the "trust" box)
+        volatile boolean request;            // set by the password window: "remember this device"
+    }
+
     /** Called when a password is needed (from the network thread). Returns the key or null (cancel). */
     public interface KeyProvider {
         byte[] getKey(byte[] salt, String hostName) throws Exception;
@@ -165,6 +173,11 @@ public final class Proto {
 
     public static Proto connect(String host, int port, KeyProvider keys, String clientName,
                                 Runnable onWaiting, int timeoutMs, boolean useTls) throws Exception {
+        return connect(host, port, keys, clientName, onWaiting, timeoutMs, useTls, null);
+    }
+
+    public static Proto connect(String host, int port, KeyProvider keys, String clientName,
+                                Runnable onWaiting, int timeoutMs, boolean useTls, TrustOpts trust) throws Exception {
         Socket s = new Socket();
         s.connect(new InetSocketAddress(host, port), timeoutMs);
         s.setTcpNoDelay(true);
@@ -204,7 +217,11 @@ public final class Proto {
                         ? L.t("Qarşı telefonda köhnə versiya var. Onu da yenilə.", "The other phone has an old version. Update it too.")
                         : L.t("Qarşı kompüterdə köhnə versiya var. Onu da yenilə.", "The other computer has an old version. Update it too."));
             String mac = "";
-            if (Json.bool(hello.get("need_pw"))) {
+            boolean hostTrust = trust != null && trust.me != null && Json.bool(hello.get("trust"))
+                    && !Json.text(hello.get("hid"), "").isEmpty();
+            boolean trustOnly = hostTrust && trust.first;          // 10.2: trusted there → no password window
+            if (trust != null) trust.offered = hostTrust;
+            if (Json.bool(hello.get("need_pw")) && !trustOnly) {
                 s.setSoTimeout(0);
                 byte[] key = keys.getKey(unhex(Json.text(hello.get("salt"), "")),
                         Json.text(hello.get("name"), host));
@@ -212,7 +229,10 @@ public final class Proto {
                 mac = hex(hmac(key, unhex(Json.text(hello.get("nonce"), ""))));
             }
             s.setSoTimeout(timeoutMs);
-            p.send('A', Json.bytes(Json.obj("mac", mac, "name", clientName, "v", PROTO_VERSION)));
+            Map<String, Object> auth = Json.obj("mac", mac, "name", clientName, "v", PROTO_VERSION);
+            if (hostTrust && !Trust.addToAuth(auth, hello, trust.me, trust.request) && trustOnly)
+                throw new ConnectError("trust_revoked", L.t("Cihaz açarı oxunmadı — şifrə ilə qoşul.", "The device key couldn't be read — connect with the password."));
+            p.send('A', Json.bytes(auth));
             m = p.recv();
             if (m.kind == 'Q') {                       // waiting for the remote's approval
                 if (onWaiting != null) onWaiting.run();
@@ -289,6 +309,8 @@ public final class Proto {
                     ? L.t("Qarşı telefon yalnız şifrəli (TLS) bağlantı qəbul edir.", "The other phone only accepts encrypted (TLS) connections.")
                     : L.t("Qarşı kompüter yalnız şifrəli (TLS) bağlantı qəbul edir.", "The other computer only accepts encrypted (TLS) connections."); break;
             case "old_client": msg = L.t("Bu tətbiq köhnədir — yenilə.", "This app is outdated — update it."); break;
+            case "trust_revoked": msg = L.t("Bu cihaz qarşıda artıq etibarlı deyil — şifrə ilə qoşul.",
+                    "This device is no longer trusted there — connect with the password."); break;
             default: msg = srv;
         }
         return new ConnectError(code, msg);

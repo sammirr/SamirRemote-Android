@@ -145,6 +145,52 @@ final class HostPrefs {
         p(c).edit().putBoolean("audio", on).apply();
     }
 
+    // ------------------------------------------------------------ 10.2: trusted devices
+    static boolean trustEnabled(Context c) {
+        return p(c).getBoolean("trust_enabled", true);
+    }
+
+    static void setTrustEnabled(Context c, boolean on) {
+        p(c).edit().putBoolean("trust_enabled", on).apply();
+    }
+
+    static boolean trustSkipAsk(Context c) {
+        return p(c).getBoolean("trust_skip_ask", true);
+    }
+
+    static void setTrustSkipAsk(Context c, boolean on) {
+        p(c).edit().putBoolean("trust_skip_ask", on).apply();
+    }
+
+    /** 0 = never expires, otherwise days since the device was added. */
+    static int trustDays(Context c) {
+        return Math.max(0, p(c).getInt("trust_days", 0));
+    }
+
+    static void setTrustDays(Context c, int days) {
+        p(c).edit().putInt("trust_days", Math.max(0, days)).apply();
+    }
+
+    private static Trust.Store trustStore;
+
+    /** The devices THIS phone trusts (one shared list for the service and the screens). */
+    static synchronized Trust.Store trustStore(Context c) {
+        if (trustStore == null) {
+            final Context app = c.getApplicationContext();
+            trustStore = new Trust.Store(new Trust.Persist() {
+                @Override public String load() {
+                    return app.getSharedPreferences("samir_trust", Context.MODE_PRIVATE).getString("list", "");
+                }
+
+                @Override public void save(String json) {
+                    // commit(): written before the connection goes on (a kill right after must not lose it)
+                    app.getSharedPreferences("samir_trust", Context.MODE_PRIVATE).edit().putString("list", json).commit();
+                }
+            });
+        }
+        return trustStore;
+    }
+
     // ------------------------------------------------------------ fayllar
     static boolean storageGranted(Context c) {
         if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();

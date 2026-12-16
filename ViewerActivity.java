@@ -261,6 +261,15 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         final byte[][] pendingKey = {null};
         final boolean[] remember = {false};
         new Thread(() -> {
+            // 10.2: trusted devices — this phone's key; "trusted there" → try without the password first
+            final Proto.TrustOpts topts = new Proto.TrustOpts();
+            try {
+                DeviceKey dk = DeviceKey.get(this);
+                if (dk.ok()) topts.me = dk;
+            } catch (Throwable ignored) {
+            }
+            Devices.Device known = Devices.get(this, host, port);
+            topts.first = topts.me != null && known != null && known.trusted;
             try {
                 Proto p = Proto.connect(host, port, (salt, name) -> {
                     final boolean ph = Proto.remotePhone;      // 6.8: hello arrived — correct icon in the beam
@@ -273,8 +282,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                         usedSaved[0] = true;
                         return Proto.unhex(d.key);
                     }
-                    String[] pw = askPassword(name);
+                    String[] pw = askPassword(name, topts.offered);
                     if (pw == null) return null;
+                    topts.request = pw.length > 2 && pw[2] != null;
                     ui.post(() -> waitText.setText(L.t("Şifrə yoxlanılır…", "Checking password…")));
                     byte[] key = Proto.deriveKey(pw[0], salt);
                     pendingSalt[0] = saltHex;
@@ -287,12 +297,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                         waitText.setText(ph
                                 ? L.t("Qarşı telefonda \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other phone…\n(30 seconds)")
                                 : L.t("Qarşı kompüterdə \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other computer…\n(30 seconds)"));
-                    }), 10_000);
+                    }), 10_000, true, topts);
 
                 String pcName = Json.text(p.hello.get("name"), "");
                 boolean isPhone = Json.bool(p.info.get("phone"));   // 6.8: remember the type
+                boolean trustedNow = Json.bool(p.info.get("trusted"));
                 Devices.update(this, host, port, d -> {
                     d.setPhone(isPhone);
+                    d.trusted = trustedNow;                 // 10.2
                     if (!pcName.isEmpty() && (d.name == null || d.name.isEmpty())) d.name = pcName;
                     d.last = System.currentTimeMillis();
                     if (pendingKey[0] != null) {
@@ -314,7 +326,11 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 ui.post(this::finish);
             } catch (Proto.ConnectError e) {
                 connecting = false;
-                if ("bad_pw".equals(e.code) && usedSaved[0]) {
+                if ("trust_revoked".equals(e.code) && topts.first) {
+                    // 10.2: not trusted there any more → forget it and connect the normal way (saved key / password)
+                    Devices.update(this, host, port, d -> d.trusted = false);
+                    ui.post(() -> connect(true));
+                } else if ("bad_pw".equals(e.code) && usedSaved[0]) {
                     Devices.update(this, host, port, d -> {
                         d.salt = "";
                         d.key = "";
@@ -364,7 +380,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     /** Called from the network thread, waits until the user answers. {password, remember?null} */
-    private String[] askPassword(String pcName) throws InterruptedException {
+    private String[] askPassword(String pcName, boolean canTrust) throws InterruptedException {
         final String[][] result = {null};
         CountDownLatch latch = new CountDownLatch(1);
         ui.post(() -> {
@@ -384,11 +400,18 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             cb.setTextColor(Ui.TEXT);
             cb.setChecked(true);
             box.addView(cb);
+            CheckBox tr = new CheckBox(this);                     // 10.2: trusted devices
+            tr.setText(L.t("Bu cihaza etibar etsin (növbəti dəfə şifrəsiz qoşul)",
+                    "Trust this device there (connect without a password next time)"));
+            tr.setTextColor(Ui.TEXT);
+            tr.setChecked(false);
+            if (canTrust) box.addView(tr);
             AlertDialog dlg = new AlertDialog.Builder(this, DLG)
                     .setTitle((pcName == null || pcName.isEmpty() ? host : pcName) + L.t(" — şifrə", " — password"))
                     .setView(box)
                     .setPositiveButton(L.t("Qoşul", "Connect"), (d, w) -> {
-                        result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null};
+                        result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null,
+                                canTrust && tr.isChecked() ? "1" : null};
                         latch.countDown();
                     })
                     .setNegativeButton(L.t("Ləğv et", "Cancel"), (d, w) -> latch.countDown())
@@ -399,7 +422,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
             e.setOnEditorActionListener((v, actionId, ev) -> {      // keyboard "✓/Enter" = Connect
                 if (e.getText().length() == 0) return true;
-                result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null};
+                result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null,
+                        canTrust && tr.isChecked() ? "1" : null};
                 latch.countDown();
                 try { dlg.dismiss(); } catch (Exception ignored) {}
                 return true;

@@ -19,6 +19,7 @@ public class ApproveActivity extends Activity {
     private int id;
     private boolean answered;
     private TextView title, timer;
+    private android.widget.CheckBox trust;          // 10.2: "Trust this device"
     private int left;
 
     private final Runnable tick = new Runnable() {
@@ -77,6 +78,15 @@ public class ApproveActivity extends Activity {
         timer.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 24));
         root.addView(timer);
 
+        trust = new android.widget.CheckBox(this);
+        trust.setText(L.t("Bu cihaza etibar et (növbəti dəfə şifrəsiz və icazəsiz qoşulsun)",
+                "Trust this device (next time it connects without password or approval)"));
+        trust.setTextColor(Ui.TEXT);
+        trust.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        trust.setTextSize(15);
+        trust.setPadding(0, 0, 0, Ui.dp(this, 14));
+        trust.setVisibility(android.view.View.GONE);
+        root.addView(trust);
         Button allow = Ui.button(this, L.t("✓  İcazə ver", "✓  Allow"), Ui.GREEN);
         allow.setTextSize(18);
         allow.setOnClickListener(v -> answer(true));
@@ -106,6 +116,8 @@ public class ApproveActivity extends Activity {
         String ip = i.getStringExtra("ip");
         long until = i.getLongExtra("until", System.currentTimeMillis() + 30_000);
         title.setText((name == null ? "?" : name) + L.t("\nqoşulmaq istəyir\n(", "\nwants to connect\n(") + (ip == null ? "" : ip) + ")");
+        trust.setChecked(false);
+        trust.setVisibility(i.getBooleanExtra("trust_ok", false) ? android.view.View.VISIBLE : android.view.View.GONE);
         left = (int) Math.max(1, (until - System.currentTimeMillis()) / 1000);
         timer.setText(left + L.t(" saniyə", " seconds"));
         ui.removeCallbacks(tick);
@@ -118,7 +130,8 @@ public class ApproveActivity extends Activity {
         ui.removeCallbacks(tick);
         Intent s = new Intent(this, HostService.class)
                 .setAction(allow ? HostService.ACT_ALLOW : HostService.ACT_DENY)
-                .putExtra("id", id);
+                .putExtra("id", id)
+                .putExtra("trust", allow && trust.getVisibility() == android.view.View.VISIBLE && trust.isChecked());
         try {
             startService(s);
         } catch (Exception ignored) {

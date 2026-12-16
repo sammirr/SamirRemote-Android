@@ -24,7 +24,7 @@ final class AskPanel {
     private static int shownId = -1;
 
     /** Show the panel for request id (main thread). false if the control service isn't running. */
-    static boolean show(int id, String name, String ip, long until) {
+    static boolean show(int id, String name, String ip, long until, boolean canTrust) {
         RemoteInputService s = RemoteInputService.instance;
         if (s == null || Build.VERSION.SDK_INT < 22) return false;
         hide();
@@ -51,11 +51,20 @@ final class AskPanel {
             timer.setPadding(0, 0, 0, Ui.dp(s, 14));
             root.addView(timer);
 
+            final android.widget.CheckBox trust = new android.widget.CheckBox(s);       // 10.2
+            if (canTrust) {
+                trust.setText(L.t("Bu cihaza etibar et (növbəti dəfə şifrəsiz və icazəsiz)",
+                        "Trust this device (next time without password or approval)"));
+                trust.setTextColor(Ui.TEXT);
+                trust.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+                trust.setPadding(0, 0, 0, Ui.dp(s, 10));
+                root.addView(trust);
+            }
             Button allow = Ui.button(s, L.t("✓  İcazə ver", "✓  Allow"), Ui.GREEN);
-            allow.setOnClickListener(v -> answer(id, true));
+            allow.setOnClickListener(v -> answer(id, true, canTrust && trust.isChecked()));
             root.addView(allow, new LinearLayout.LayoutParams(-1, Ui.dp(s, 56)));
             Button deny = Ui.button(s, L.t("✕  Rədd et", "✕  Deny"), Ui.ACCENT);
-            deny.setOnClickListener(v -> answer(id, false));
+            deny.setOnClickListener(v -> answer(id, false, false));
             LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, Ui.dp(s, 56));
             dl.topMargin = Ui.dp(s, 10);
             root.addView(deny, dl);
@@ -99,10 +108,10 @@ final class AskPanel {
         }
     }
 
-    private static void answer(int id, boolean allow) {
+    private static void answer(int id, boolean allow, boolean trust) {
         hide();
         HostService h = HostService.instance;
-        if (h != null) h.answerFromPanel(id, allow);
+        if (h != null) h.answerFromPanel(id, allow, trust);
     }
 
     static void hide() {

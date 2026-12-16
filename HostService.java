@@ -58,6 +58,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     private final Object askLock = new Object();
     private CountDownLatch askLatch;
     private volatile boolean askResult;
+    private volatile boolean askTrust;               // 10.2: "Trust this device" ticked with "Allow"
     private int askId;
 
     @Override
@@ -82,7 +83,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 break;
             case ACT_ALLOW:
             case ACT_DENY:
-                answer(intent.getIntExtra("id", -1), ACT_ALLOW.equals(act));
+                answer(intent.getIntExtra("id", -1), ACT_ALLOW.equals(act), intent.getBooleanExtra("trust", false));
                 break;
             default:
                 if (!running) stopSelf();
@@ -229,15 +230,21 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     }
 
     // ------------------------------------------------------------ PhoneHost.Callbacks
-    @SuppressWarnings("deprecation")
     @Override
     public boolean askApproval(String name, String ip) {
+        return askApproval(name, ip, false, new boolean[1]);
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public boolean askApproval(String name, String ip, boolean canTrust, boolean[] trustOut) {
         CountDownLatch latch;
         int id;
         synchronized (askLock) {
             id = ++askId;
             latch = askLatch = new CountDownLatch(1);
             askResult = false;
+            askTrust = false;
         }
         pendingAskId = id;
         String note = RemoteInputService.isEnabled(this) ? ""
@@ -248,6 +255,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         Intent ask = new Intent(this, ApproveActivity.class)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
                 .putExtra("id", id).putExtra("name", name).putExtra("ip", ip)
+                .putExtra("trust_ok", canTrust)
                 .putExtra("until", System.currentTimeMillis() + 30_000);
         PendingIntent askPi = PendingIntent.getActivity(this, 100 + id, ask,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
@@ -265,7 +273,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 if (ApproveActivity.visible) diag(this, L.t("  pəncərə açıldı", "  window opened"));
                 return;
             }
-            boolean panel = AskPanel.show(fid, name, ip, until);
+            boolean panel = AskPanel.show(fid, name, ip, until, canTrust);
             diag(this, panel ? L.t("  pəncərə bloklandı → panel göstərildi", "  window blocked → panel shown")
                     : L.t("  pəncərə bloklandı, idarə icazəsi bağlıdır → yalnız bildiriş", "  window blocked, control is off → notification only"));
         }, 1500);
@@ -306,6 +314,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         } catch (InterruptedException e) {
             ok = false;
         }
+        if (trustOut != null && trustOut.length > 0) trustOut[0] = ok && canTrust && askTrust;
         nm.cancel(NOTIF_ASK);
         pendingAskId = -1;
         main.post(AskPanel::hide);
@@ -332,9 +341,14 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     }
 
     private void answer(int id, boolean allow) {
+        answer(id, allow, false);
+    }
+
+    private void answer(int id, boolean allow, boolean trust) {
         synchronized (askLock) {
             if (id != askId || askLatch == null) return;
             askResult = allow;
+            askTrust = allow && trust;
             askLatch.countDown();
             askLatch = null;
         }
@@ -381,8 +395,38 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     }
 
     /** "Allow / Deny" from the accessibility panel. */
-    void answerFromPanel(int id, boolean allow) {
-        answer(id, allow);
+    void answerFromPanel(int id, boolean allow, boolean trust) {
+        answer(id, allow, trust);
+    }
+
+    // ------------------------------------------------------------ 10.2: trusted devices
+    @Override
+    public Trust.Store trustStore() {
+        return HostPrefs.trustEnabled(this) ? HostPrefs.trustStore(this) : null;
+    }
+
+    @Override
+    public String trustHid() {
+        try {
+            return DeviceKey.get(this).id();          // null when the phone has no usable key → feature off
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    @Override
+    public boolean trustSkipAsk() {
+        return HostPrefs.trustSkipAsk(this);
+    }
+
+    @Override
+    public int trustDays() {
+        return HostPrefs.trustDays(this);
+    }
+
+    @Override
+    public void trustedConnected(String name) {
+        diag(this, L.t("Etibarlı cihaz qoşuldu (şifrəsiz): ", "Trusted device connected (no password): ") + name);
     }
 
     @Override

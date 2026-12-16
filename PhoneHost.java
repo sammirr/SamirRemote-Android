@@ -86,6 +86,16 @@ public final class PhoneHost {
         default Img overlayFrame(int tw, int th) { return null; }
         default boolean overlayHidden() { return false; }        // the panel is open but taking a screenshot failed
         default void videoOut(int bytes) { }                     // 6.7: H.264 output (for the "is the panel visible?" check)
+        // 10.2: trusted devices (Trust.java). null store / null hid = feature off.
+        default Trust.Store trustStore() { return null; }
+        default String trustHid() { return null; }               // this phone's device id
+        default boolean trustSkipAsk() { return true; }          // a trusted device doesn't wait for "Allow"
+        default int trustDays() { return 0; }                    // 0 = never expires
+        /** "Allow / Deny" with an optional "Trust this device" box. trustOut[0] = ticked. Blocking. */
+        default boolean askApproval(String name, String ip, boolean canTrust, boolean[] trustOut) {
+            return askApproval(name, ip);
+        }
+        default void trustedConnected(String name) { }
     }
 
     /** Files: root folders and the inbox folder. */
@@ -374,9 +384,22 @@ public final class PhoneHost {
             boolean pw = a.password();
             byte[] nonce = new byte[32];
             rnd.nextBytes(nonce);
-            ch.sendJson('N', Json.obj("v", PROTO_VERSION, "nonce", Proto.hex(nonce),
+            Trust.Store tstore = null;
+            String hid = null;
+            try {
+                tstore = cb.trustStore();
+                hid = cb.trustHid();
+            } catch (Exception ignored) {
+            }
+            boolean trustOn = tstore != null && hid != null && !hid.isEmpty();
+            Map<String, Object> hello = Json.obj("v", PROTO_VERSION, "nonce", Proto.hex(nonce),
                     "salt", pw ? Proto.hex(a.salt) : "", "need_pw", pw, "ask", !pw,
-                    "name", name, "phone", true));
+                    "name", name, "phone", true);
+            if (trustOn) {                                         // 10.2: trusted devices — old clients ignore it
+                hello.put("trust", true);
+                hello.put("hid", hid);
+            }
+            ch.sendJson('N', hello);
             byte[] data = ch.recv();
             if (ch.kindRead == 'P') {                              // live status check
                 ch.sendJson('p', probeInfo());
@@ -395,7 +418,17 @@ public final class PhoneHost {
                         "msg", L.t("Sənin SamirBeam-un köhnədir. Öz proqramını yenilə.", "Your SamirBeam is outdated. Update it.")));
                 return;
             }
-            if (pw) {
+            Trust.Check trust = trustOn ? Trust.Check.evaluate(req, Proto.hex(nonce), hid, tstore, cb.trustDays()) : new Trust.Check();
+            boolean pwChecked = false;
+            if (pw && !trust.trusted && trust.triedTrustOnly) {
+                // "I'm trusted" without a password, but this phone doesn't trust it (removed / expired / off)
+                cb.log(L.t("Etibarlı cihaz deyil (artıq): ", "Not a trusted device (any more): ") + client + " (" + ip + ")");
+                ch.sendJson('X', Json.obj("code", "trust_revoked",
+                        "msg", L.t("Bu cihaz artıq etibarlı deyil — şifrə ilə qoşul.", "This device is no longer trusted — connect with the password.")));
+                return;
+            }
+            if (pw && !trust.trusted) {
+                pwChecked = true;
                 if (tooManyFailures(ip)) {
                     ch.sendJson('X', Json.obj("code", "locked",
                             "msg", L.t("Çox səhv cəhd. 1 dəqiqə sonra yenidən yoxla.", "Too many wrong attempts. Try again in 1 minute.")));
@@ -419,13 +452,25 @@ public final class PhoneHost {
                 ch.sendJson('X', Json.obj("code", "busy", "msg", L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")));
                 return;
             }
-            if (!pw) {
+            boolean trustNow = false;
+            final boolean viaTrust = trust.trusted;              // came in as an already trusted device
+            if (!pw && !(trust.trusted && cb.trustSkipAsk())) {
                 ch.send('Q', Json.bytes(Collections.emptyMap()));
-                if (!cb.askApproval(client, ip)) {
+                boolean[] trustOut = {false};
+                if (!cb.askApproval(client, ip, trust.valid && !trust.trusted, trustOut)) {
                     cb.log(L.t("Rədd edildi: ", "Rejected: ") + client + " (" + ip + ")");
                     ch.sendJson('X', Json.obj("code", "rejected", "msg", L.t("Telefonda qoşulma rədd edildi.", "The connection was declined on the phone.")));
                     return;
                 }
+                trustNow = trustOut[0];
+            }
+            // 10.2: remember the device — ticked in "Allow", or asked by the client AND the password was right
+            if (trust.valid && !trust.trusted && (trustNow || (trust.requested && pwChecked))) {
+                tstore.add(trust.devId, trust.pubHex, client, trust.kind, ip);
+                trust.trusted = true;
+                cb.log(L.t("Etibarlı cihaz əlavə edildi: ", "Trusted device added: ") + client + " (" + ip + ")");
+            } else if (trust.trusted) {
+                tstore.touch(trust.devId, client, ip);
             }
             Session s;
             synchronized (sessionLock) {
@@ -434,6 +479,8 @@ public final class PhoneHost {
                     return;
                 }
                 s = new Session(ch, client, ip, wantH264);
+                s.trusted = trust.trusted;
+                s.viaTrust = viaTrust;
                 session = s;
             }
             sock.setSoTimeout(0);
@@ -473,6 +520,8 @@ public final class PhoneHost {
         VideoSource vsrc;
         boolean overlayShown;                       // 6.4: panel screenshot sent during H.264
         volatile boolean alive = true;
+        boolean trusted;                            // 10.2: the client is trusted now (told in "H")
+        boolean viaTrust;                           // 10.2: it connected WITHOUT password because it was trusted
         volatile boolean audioOn;
         volatile Object[] preset = PRESETS[0];
         volatile int viewW, viewH;
@@ -511,6 +560,7 @@ public final class PhoneHost {
         void run() {
             lastAckAt = System.currentTimeMillis();     // start point for the "staleness" check
             cb.sessionStarted(client, ip);
+            if (viaTrust) try { cb.trustedConnected(client); } catch (Exception ignored) {}
             cb.log(L.t("Qoşuldu: ", "Connected: ") + client + " (" + ip + ")");
             try {
                 int[] sz = waitSize();
@@ -568,6 +618,7 @@ public final class PhoneHost {
                 m.putAll(cb.deviceInfo());
             } catch (Exception ignored) {
             }
+            m.put("trusted", trusted);                 // 10.2
             return m;
         }
 

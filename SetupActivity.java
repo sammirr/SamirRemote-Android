@@ -61,7 +61,7 @@ public class SetupActivity extends Activity {
         Runnable action, action2;
         boolean optional;
         boolean auto = true;   // ⚡ can do it (not: control, recents lock)
-        String stepTag;    // "Addım 1/3" inside the control card
+        String stepTag;    // "Step 1/3" inside the control card
     }
 
     @Override

@@ -31,7 +31,7 @@ final class Ui {
     static int MUTED = Color.parseColor("#8da397");
 
     // ---- Theme engine ----
-    static int themeMode = 0;      // 0 Qaranlıq (dark), 1 Tünd-boz (dim), 2 Açıq (light)
+    static int themeMode = 0;      // 0 Dark, 1 Dim, 2 Light
     static int accentIndex = 0;    // 0 green, 1 blue, 2 purple, 3 orange, 4 pink, 5 teal
 
     // per mode: BG, PANEL, CARD, CARD_HOVER, BORDER, TILEICON, TEXT, MUTED, GRAY

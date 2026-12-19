@@ -103,12 +103,12 @@ public class MainActivity extends Activity {
         me.addView(myAddrNote);
         root.addView(me);
 
-        // ---- BU TELEFONA GİRİŞ : two toggle rows
+        // ---- ACCESS TO THIS PHONE : two toggle rows
         root.addView(sectionLabel(L.t("BU TELEFONA GİRİŞ", "ACCESS TO THIS PHONE")));
         shareSwitch = makeToggle(false);
         shareState = Ui.text(this, "", 10.5f, Ui.MUTED, false);
         root.addView(permissionRow(L.t("Uzaqdan giriş", "Remote access"), shareState, shareSwitch, this::toggleSharing));
-        // (İdarəetmə / Accessibility toggle removed — control is granted once in the setup wizard; no on/off here)
+        // (Control / Accessibility toggle removed — control is granted once in the setup wizard; no on/off here)
 
         // ---- connect : input + button inline
         root.addView(sectionLabel(L.t("BAŞQA CİHAZA QOŞUL", "CONNECT TO ANOTHER")));
@@ -212,7 +212,7 @@ public class MainActivity extends Activity {
         head.setPadding(0, 0, 0, Ui.dp(this, 10));
         root.addView(head);
 
-        // ===== GÖRÜNÜŞ =====
+        // ===== APPEARANCE =====
         root.addView(sectionLabel(L.t("GÖRÜNÜŞ", "APPEARANCE")));
         root.addView(themeModeCard());
         root.addView(accentCard());
@@ -226,7 +226,7 @@ public class MainActivity extends Activity {
                             if (en != L.isEn()) { L.setEn(this, en); applyThemeChange(); }
                         })));
 
-        // ===== SƏS VƏ VİDEO =====
+        // ===== SOUND & VIDEO =====
         root.addView(sectionLabel(L.t("SƏS VƏ VİDEO", "SOUND & VIDEO")));
         if (AudioCapture.supported())
             root.addView(settingsRow("🔊", L.t("Səs", "Sound"), soundSub = valueText(""), () ->
@@ -254,7 +254,7 @@ public class MainActivity extends Activity {
         root.addView(settingsRow("🔔", L.t("Səslər və effektlər", "Sounds & effects"),
                 valueText(L.t("açılış, qoşuldu…", "start, connected…")), this::showSettings));
 
-        // ===== TƏHLÜKƏSİZLİK =====
+        // ===== SECURITY =====
         root.addView(sectionLabel(L.t("TƏHLÜKƏSİZLİK", "SECURITY")));
         root.addView(settingsRow("🤝", L.t("Qəbul rejimi", "Accept mode"), modeSub = valueText(""), () ->
                 sheetPick(L.t("Qəbul rejimi", "Accept mode"),
@@ -286,7 +286,7 @@ public class MainActivity extends Activity {
                         i -> { HostPrefs.setTlsRequired(this, i == 1); refreshSettings(); })));
         root.addView(settingsRow("🛡", L.t("Etibarlı cihazlar", "Trusted devices"), trustSub = valueText(""), this::showTrusted));
 
-        // ===== SİSTEM =====
+        // ===== SYSTEM =====
         root.addView(sectionLabel(L.t("SİSTEM", "SYSTEM")));
         root.addView(settingsRow("🔁", L.t("Avtostart", "Auto-start"), autoSub = valueText(""), () ->
                 sheetPick(L.t("Avtostart", "Auto-start"),
@@ -362,7 +362,7 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    // ---- bottom-sheet picker (alttan açılan, izahlı + tik) ----
+    // ---- bottom-sheet picker (slides up from the bottom, with description + checkmark) ----
     interface Pick { void on(int i); }
 
     private void sheetPick(String title, String[] labels, String[] descs, int sel, Pick cb) {
@@ -834,7 +834,7 @@ public class MainActivity extends Activity {
                 shareState.setTextColor(err != null ? Ui.ACCENT : Ui.MUTED);
             }
         }
-        refreshSettings();      // Qəbul / Səs / Video / Şifrələmə / Avtostart / Etibarlı are on the Settings page
+        refreshSettings();      // Accept mode / Sound / Video / Encryption / Auto-start / Trusted are on the Settings page
     }
 
     static List<String> localIps() {

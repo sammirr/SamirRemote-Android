@@ -35,7 +35,7 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class PhoneHost {
     /** Wire token for a cancelled transfer (clients compare against it) — kept as-is for compatibility. */
-    static final String CANCELLED_ERR = "ləğv edildi";
+    static final String CANCELLED_ERR = "ləğv edildi";   // internal wire token (never shown) — must match Client.cs/Host.cs for cross-platform cancel
 
 
     // ------------------------------------------------------------ interfaces

@@ -126,7 +126,7 @@ final class HostPrefs {
     }
 
     static String lang(Context c) {
-        return p(c).getString("lang", "az");             // "az" or "en"
+        return p(c).getString("lang", "en");             // new install → English first; "az" or "en"
     }
 
     static void setLang(Context c, String lang) {

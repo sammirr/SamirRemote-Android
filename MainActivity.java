@@ -13,6 +13,7 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.CheckBox;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -71,90 +72,69 @@ public class MainActivity extends Activity {
         sub.setPadding(0, 0, 0, Ui.dp(this, 12));
         root.addView(sub);
 
-        // ---- THIS PHONE (like AnyDesk: address + permission)
+        // ---- THIS PHONE card
         LinearLayout me = new LinearLayout(this);
         me.setOrientation(LinearLayout.VERTICAL);
         me.setBackground(Ui.card(this, Ui.PANEL, 14, Ui.ACCENT_LINE));
-        me.setPadding(p, p, p, p);
+        me.setPadding(p, Ui.dp(this, 12), p, Ui.dp(this, 12));
         wizardBtn = Ui.button(this, L.t("🧭 Quraşdırma sihirbazı", "🧭 Setup wizard"), Ui.ACCENT);
         wizardBtn.setOnClickListener(v -> startActivity(new Intent(this, SetupActivity.class)));
         LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, -2);
-        wl.bottomMargin = Ui.dp(this, 12);
+        wl.bottomMargin = Ui.dp(this, 10);
         me.addView(wizardBtn, wl);
-        me.addView(Ui.text(this, L.t("BU TELEFON", "THIS PHONE"), 11, Ui.MUTED, true));
+        // BU TELEFON + Kopyala / QR chips
+        LinearLayout iprow = new LinearLayout(this);
+        iprow.setOrientation(LinearLayout.HORIZONTAL);
+        iprow.setGravity(Gravity.CENTER_VERTICAL);
+        iprow.addView(Ui.text(this, L.t("BU TELEFON", "THIS PHONE"), 11, Ui.MUTED, true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        iprow.addView(chip(L.t("⧉ Kopyala", "⧉ Copy"), this::copyAddress));
+        View qrChip = chip("▦ QR", this::showQr);
+        ((LinearLayout.LayoutParams) qrChip.getLayoutParams()).leftMargin = Ui.dp(this, 6);
+        iprow.addView(qrChip);
+        me.addView(iprow);
         myAddr = Ui.text(this, "", 22, Ui.TEXT, true);
         myAddr.setTextIsSelectable(true);
         me.addView(myAddr);
         myAddrNote = Ui.text(this, "", 10.5f, Ui.MUTED, false);
         me.addView(myAddrNote);
-        shareState = Ui.text(this, "", 12, Ui.MUTED, false);
-        shareState.setPadding(0, Ui.dp(this, 8), 0, 0);
-        me.addView(shareState);
-        shareBtn = Ui.button(this, "", Ui.GREEN);
-        shareBtn.setOnClickListener(v -> toggleSharing());
-        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
-        sl.topMargin = Ui.dp(this, 10);
-        me.addView(shareBtn, sl);
-        accState = Ui.text(this, "", 11, Ui.MUTED, false);
-        accState.setPadding(0, Ui.dp(this, 8), 0, 0);
-        me.addView(accState);
-        accBtn = Ui.button(this, L.t("İdarəyə icazə ver (Əlçatımlılıq)", "Grant control (Accessibility)"), Ui.CARD_HOVER);
-        accBtn.setOnClickListener(v -> openAccessibility());
-        LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
-        al.topMargin = Ui.dp(this, 6);
-        me.addView(accBtn, al);
-        // quick-share row for this phone's address: Copy + QR (QR stays on the main screen)
-        LinearLayout actions = new LinearLayout(this);
-        actions.setOrientation(LinearLayout.HORIZONTAL);
-        View copyBtn = Ui.button(this, L.t("⧉ Kopyala", "⧉ Copy"), Ui.CARD_HOVER);
-        copyBtn.setOnClickListener(v -> copyAddress());
-        View qrBtn = Ui.button(this, L.t("▦ QR", "▦ QR"), Ui.CARD_HOVER);
-        qrBtn.setOnClickListener(v -> showQr());
-        LinearLayout.LayoutParams qc1 = new LinearLayout.LayoutParams(0, -2, 1f);
-        qc1.rightMargin = Ui.dp(this, 4);
-        LinearLayout.LayoutParams qc2 = new LinearLayout.LayoutParams(0, -2, 1f);
-        qc2.leftMargin = Ui.dp(this, 4);
-        actions.addView(copyBtn, qc1);
-        actions.addView(qrBtn, qc2);
-        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
-        actLp.topMargin = Ui.dp(this, 10);
-        me.addView(actions, actLp);
         root.addView(me);
-        View gap = new View(this);
-        root.addView(gap, new LinearLayout.LayoutParams(-1, Ui.dp(this, 10)));
 
-        // connect panel
-        LinearLayout panel = new LinearLayout(this);
-        panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Ui.card(this, Ui.PANEL, 14, Ui.BORDER));
-        panel.setPadding(p, p, p, p);
-        panel.addView(Ui.text(this, L.t("BAŞQA CİHAZA QOŞUL (kompüter və ya telefon)",
-                "CONNECT TO ANOTHER DEVICE (computer or phone)"), 11, Ui.MUTED, true));
+        // ---- BU TELEFONA GİRİŞ : two toggle rows
+        root.addView(sectionLabel(L.t("BU TELEFONA GİRİŞ", "ACCESS TO THIS PHONE")));
+        shareSwitch = makeToggle(false);
+        shareState = Ui.text(this, "", 10.5f, Ui.MUTED, false);
+        root.addView(permissionRow(L.t("Uzaqdan giriş", "Remote access"), shareState, shareSwitch, this::toggleSharing));
+        accSwitch = makeToggle(false);
+        root.addView(permissionRow(L.t("İdarəetmə", "Control"),
+                Ui.text(this, L.t("klaviatura və toxunuş (Əlçatımlılıq)", "keyboard & touch (Accessibility)"), 10.5f, Ui.MUTED, false),
+                accSwitch, this::openAccessibility));
+
+        // ---- connect : input + button inline
+        root.addView(sectionLabel(L.t("BAŞQA CİHAZA QOŞUL", "CONNECT TO ANOTHER")));
+        LinearLayout crow = new LinearLayout(this);
+        crow.setOrientation(LinearLayout.HORIZONTAL);
+        crow.setGravity(Gravity.CENTER_VERTICAL);
         address = Ui.input(this, L.t("Ünvan (məs. 192.168.1.20)", "Address (e.g. 192.168.1.20)"));
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
-        address.setOnEditorActionListener((v, id, ev) -> {
-            connectTyped();
-            return true;
-        });
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = Ui.dp(this, 8);
-        panel.addView(address, lp);
-        View go = Ui.button(this, L.t("Qoşul", "Connect"), Ui.ACCENT);
+        address.setOnEditorActionListener((v, id, ev) -> { connectTyped(); return true; });
+        crow.addView(address, new LinearLayout.LayoutParams(0, -2, 1f));
+        View go = Ui.button(this, L.t("Qoşul →", "Connect →"), Ui.ACCENT);
+        LinearLayout.LayoutParams gol = new LinearLayout.LayoutParams(-2, -2);
+        gol.leftMargin = Ui.dp(this, 6);
+        go.setLayoutParams(gol);
         go.setOnClickListener(v -> connectTyped());
-        LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(-1, -2);
-        lp2.topMargin = Ui.dp(this, 12);
-        panel.addView(go, lp2);
-        View scan = Ui.button(this, L.t("▦ QR kodu oxut (kamera)", "▦ Scan QR code (camera)"), Ui.CARD_HOVER);
+        crow.addView(go);
+        root.addView(crow);
+        TextView scan = Ui.text(this, L.t("▦ QR kodu oxut (kamera)", "▦ Scan QR code (camera)"), 11, Ui.ACCENT, false);
+        scan.setPadding(0, Ui.dp(this, 8), 0, 0);
         scan.setOnClickListener(v -> {
             if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 startActivity(new Intent(this, ScanActivity.class));
             else requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
         });
-        LinearLayout.LayoutParams lp3 = new LinearLayout.LayoutParams(-1, -2);
-        lp3.topMargin = Ui.dp(this, 8);
-        panel.addView(scan, lp3);
-        root.addView(panel);
+        root.addView(scan);
 
         TextView devTitle = Ui.text(this, L.t("Cihazlarım", "My devices"), 15, Ui.TEXT, true);
         devTitle.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 6));
@@ -410,6 +390,65 @@ public class MainActivity extends Activity {
         return card;
     }
 
+    // ---- main-screen compact widgets (match the concept video) ----
+    private View chip(String s, Runnable onClick) {
+        TextView t = Ui.text(this, s, 11, Ui.TEXT, true);
+        t.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
+        t.setBackground(Ui.card(this, Ui.CARD, 8, Ui.BORDER));
+        t.setOnClickListener(v -> onClick.run());
+        t.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+        return t;
+    }
+
+    private FrameLayout makeToggle(boolean on) {
+        FrameLayout t = new FrameLayout(this);
+        t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 26)));
+        View knob = new View(this);
+        GradientDrawable kg = new GradientDrawable();
+        kg.setShape(GradientDrawable.OVAL);
+        kg.setColor(0xFFFFFFFF);
+        knob.setBackground(kg);
+        int kd = Ui.dp(this, 20);
+        FrameLayout.LayoutParams kp = new FrameLayout.LayoutParams(kd, kd);
+        kp.gravity = Gravity.CENTER_VERTICAL;
+        kp.leftMargin = Ui.dp(this, 3);
+        kp.rightMargin = Ui.dp(this, 3);
+        t.addView(knob, kp);
+        setToggle(t, on);
+        return t;
+    }
+
+    private void setToggle(FrameLayout t, boolean on) {
+        GradientDrawable tg = new GradientDrawable();
+        tg.setShape(GradientDrawable.RECTANGLE);
+        tg.setCornerRadius(Ui.dp(this, 13));
+        tg.setColor(on ? Ui.ACCENT : 0xFF39413C);
+        t.setBackground(tg);
+        View knob = t.getChildAt(0);
+        FrameLayout.LayoutParams kp = (FrameLayout.LayoutParams) knob.getLayoutParams();
+        kp.gravity = (on ? Gravity.END : Gravity.START) | Gravity.CENTER_VERTICAL;
+        knob.setLayoutParams(kp);
+    }
+
+    private View permissionRow(String title, TextView sub, FrameLayout toggle, Runnable onTap) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(Ui.card(this, Ui.CARD, 12, Ui.BORDER));
+        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        LinearLayout tb = new LinearLayout(this);
+        tb.setOrientation(LinearLayout.VERTICAL);
+        tb.addView(Ui.text(this, title, 13, Ui.TEXT, true));
+        if (sub != null) tb.addView(sub);
+        row.addView(tb, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(toggle);
+        row.setOnClickListener(v -> onTap.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Ui.dp(this, 6);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
     private void chooseLanguage() {
         String[] items = {"Azərbaycan", "English"};
         new AlertDialog.Builder(this, DIALOG_THEME)
@@ -650,8 +689,8 @@ public class MainActivity extends Activity {
     private boolean wizardShown;
     private static long lastUpdateCheck;    // per process: elapsedRealtime of the last automatic check
     private boolean pendingAutoStart;
-    private TextView myAddr, myAddrNote, shareState, accState;
-    private android.widget.Button shareBtn, accBtn;
+    private TextView myAddr, myAddrNote, shareState;
+    private FrameLayout shareSwitch, accSwitch;
     private boolean startAfterNotifPermission;
 
     private final Runnable hostTicker = new Runnable() {
@@ -680,27 +719,22 @@ public class MainActivity extends Activity {
             wizardBtn.setBackground(Ui.round(this, ready ? Ui.GREEN : Ui.ACCENT, 8));
         }
         boolean acc = RemoteInputService.isEnabled(this);
-        accState.setText(acc ? L.t("✓ İdarə icazəsi açıqdır (Əlçatımlılıq)", "✓ Control is enabled (Accessibility)")
-                : L.t("✕ İdarə icazəsi bağlıdır — qoşulan yalnız ekranı görəcək",
-                        "✕ Control is off — the other side will only see the screen"));
-        accState.setTextColor(acc ? Ui.GREEN : Ui.ORANGE);
-        accBtn.setVisibility(acc ? View.GONE : View.VISIBLE);
-        refreshSettings();      // Qəbul / Səs / Video / Şifrələmə / Avtostart / Etibarlı are on the Settings page now
-        if (HostService.running) {
-            String c = HostService.activeClient;
-            shareState.setText(c != null ? L.t("⚠ ", "⚠ ") + c + L.t(" bu telefonu idarə edir", " is controlling this phone")
-                    : L.t("● Uzaqdan girişə açıqdır. Qoşulan olsa, bildirişdə \"İcazə ver\" soruşulacaq.",
-                            "● Open for remote access. When someone connects, you'll be asked \"Allow\" in a notification."));
-            shareState.setTextColor(c != null ? Ui.ORANGE : Ui.GREEN);
-            shareBtn.setText(L.t("Paylaşımı dayandır", "Stop sharing"));
-            shareBtn.setBackground(Ui.round(this, Ui.ACCENT, 8));
-        } else {
-            String err = HostService.lastError;
-            shareState.setText(err != null ? err : L.t("Uzaqdan giriş bağlıdır", "Remote access is off"));
-            shareState.setTextColor(err != null ? Ui.ACCENT : Ui.MUTED);
-            shareBtn.setText(L.t("Uzaqdan girişə icazə ver", "Allow remote access"));
-            shareBtn.setBackground(Ui.round(this, Ui.GREEN, 8));
+        if (accSwitch != null) setToggle(accSwitch, acc);
+        boolean running = HostService.running;
+        if (shareSwitch != null) setToggle(shareSwitch, running);
+        if (shareState != null) {
+            if (running) {
+                String c = HostService.activeClient;
+                shareState.setText(c != null ? L.t("⚠ ", "⚠ ") + c + L.t(" idarə edir", " is controlling")
+                        : L.t("açıqdır — qoşulmaları qəbul edir", "open — accepting connections"));
+                shareState.setTextColor(c != null ? Ui.ORANGE : Ui.GREEN);
+            } else {
+                String err = HostService.lastError;
+                shareState.setText(err != null ? err : L.t("qoşulmaları qəbul et", "accept connections"));
+                shareState.setTextColor(err != null ? Ui.ACCENT : Ui.MUTED);
+            }
         }
+        refreshSettings();      // Qəbul / Səs / Video / Şifrələmə / Avtostart / Etibarlı are on the Settings page
     }
 
     static List<String> localIps() {

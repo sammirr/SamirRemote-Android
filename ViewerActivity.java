@@ -14,6 +14,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.text.InputType;
 import android.util.DisplayMetrics;
+import android.view.DragEvent;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
 import android.view.MotionEvent;
@@ -226,34 +227,30 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             attachBarTouch(b);
             barRow.addView(b);
         }
+        installBarDrag();        // enable hold-to-drag reordering
         updateTouchpadBtn();     // tpBtn text + hide-for-phone
     }
 
-    // --- hold-2s to enter reorder, then drag to move ---
-    private boolean reordering;
-    private View reorderHint;
-    private final Runnable holdRun = this::enterReorder;
+    // --- hold a button 2s → Android drag-and-drop to move it; order is saved ---
+    private Button pressBtn;                 // the button currently under the finger
     private float holdDownX, holdDownY;
-    private Button dragView;
-    private float dragStartRawX, dragExtra;
-    private Button pressBtn;          // the button currently under the finger (normal mode)
-    private float pressRawX;          // its latest finger X — used to start the drag in place
+    private final Runnable holdRun = this::startBarDrag;
+    private Button dragBtn;                   // the button being dragged (invisible placeholder in the row)
+    private boolean dragHintShown;
 
     private void attachBarTouch(Button b) {
-        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        final int cancelSlop = ViewConfiguration.get(this).getScaledTouchSlop() * 4;   // tolerate hold jitter
         b.setOnTouchListener((v, e) -> {
-            if (reordering) return onReorderTouch(b, e);
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
-                    holdDownX = e.getRawX(); holdDownY = e.getRawY();
-                    pressBtn = b; pressRawX = e.getRawX();
+                    pressBtn = b; holdDownX = e.getRawX(); holdDownY = e.getRawY();
                     ui.removeCallbacks(holdRun);
-                    ui.postDelayed(holdRun, 2000);          // 2 seconds
+                    ui.postDelayed(holdRun, 2000);          // hold 2 seconds
                     break;
                 case MotionEvent.ACTION_MOVE:
-                    pressRawX = e.getRawX();
-                    if (Math.abs(e.getRawX() - holdDownX) > slop || Math.abs(e.getRawY() - holdDownY) > slop)
-                        ui.removeCallbacks(holdRun);         // a scroll/scrub, not a hold
+                    if (Math.abs(e.getRawX() - holdDownX) > cancelSlop
+                            || Math.abs(e.getRawY() - holdDownY) > cancelSlop)
+                        ui.removeCallbacks(holdRun);         // a real scroll/scrub — not a hold
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
@@ -261,113 +258,76 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     ui.removeCallbacks(holdRun);
                     break;
             }
-            return false;    // let the button click + the scroll view scroll work normally
+            return false;    // keep normal click + scroll working
         });
     }
 
-    private boolean onReorderTouch(Button b, MotionEvent e) {
-        switch (e.getActionMasked()) {
-            case MotionEvent.ACTION_DOWN:
-                barScroll.requestDisallowInterceptTouchEvent(true);
-                dragView = b; dragStartRawX = e.getRawX(); dragExtra = 0;
-                b.setTranslationZ(Ui.dp(this, 8));
-                b.animate().scaleX(1.06f).scaleY(1.06f).alpha(0.95f).setDuration(90).start();
-                return true;
-            case MotionEvent.ACTION_MOVE:
-                if (dragView != b) return true;
-                barScroll.requestDisallowInterceptTouchEvent(true);
-                b.setTranslationX((e.getRawX() - dragStartRawX) + dragExtra);
-                maybeSwap(b);
-                return true;
-            case MotionEvent.ACTION_UP:
-            case MotionEvent.ACTION_CANCEL:
-                if (dragView == b) {
-                    b.animate().translationX(0).scaleX(1f).scaleY(1f).alpha(1f).setDuration(120)
-                            .withEndAction(() -> b.setTranslationZ(0)).start();
-                    dragView = null; dragExtra = 0;
-                    saveBarOrder();
-                }
-                return true;
+    /** Fires 2s after a button is pressed: begin a system drag of that button. */
+    private void startBarDrag() {
+        final Button b = pressBtn;
+        if (b == null || dragBtn != null) return;
+        dragBtn = b;
+        b.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        if (!dragHintShown) {
+            dragHintShown = true;
+            Toast.makeText(this, L.t("Düyməni çəkib burax — yerini dəyişir", "Drag the button and drop — it moves"),
+                    Toast.LENGTH_SHORT).show();
         }
-        return true;
+        View.DragShadowBuilder shadow = new View.DragShadowBuilder(b);
+        boolean ok = b.startDragAndDrop(null, shadow, b, 0);   // local drag; b is the local state
+        if (ok) b.setVisibility(View.INVISIBLE);               // hide original; shadow follows the finger
+        else dragBtn = null;
     }
 
-    private int occupied(View v) {
-        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
-        return v.getWidth() + lp.leftMargin + lp.rightMargin;
-    }
-
-    private void maybeSwap(Button b) {
-        int cur = barRow.indexOfChild(b);
-        if (cur < 0 || b.getWidth() == 0) return;
-        float center = b.getLeft() + b.getTranslationX() + b.getWidth() / 2f;
-        if (cur > 0) {
-            View l = barRow.getChildAt(cur - 1);
-            if (l.getVisibility() != View.GONE && center < l.getLeft() + l.getWidth() / 2f) {
-                int w = occupied(l);
-                barRow.removeViewAt(cur);
-                barRow.addView(b, cur - 1);
-                dragExtra += w;              // b's left drops by w → keep it under the finger
-                return;
+    /** Set once on the bar: reorders the placeholder as the finger moves, saves on drop. */
+    private void installBarDrag() {
+        barRow.setOnDragListener((v, event) -> {
+            switch (event.getAction()) {
+                case DragEvent.ACTION_DRAG_STARTED:
+                    return true;                 // we want the following events
+                case DragEvent.ACTION_DRAG_ENTERED:
+                case DragEvent.ACTION_DRAG_LOCATION:
+                    moveDragTo(event.getX());
+                    return true;
+                case DragEvent.ACTION_DROP:
+                    return true;
+                case DragEvent.ACTION_DRAG_ENDED:
+                    if (dragBtn != null) {
+                        dragBtn.setVisibility(View.VISIBLE);
+                        dragBtn = null;
+                        saveBarOrder();
+                    }
+                    return true;
             }
-        }
-        if (cur < barRow.getChildCount() - 1) {
-            View r = barRow.getChildAt(cur + 1);
-            if (r.getVisibility() != View.GONE && center > r.getLeft() + r.getWidth() / 2f) {
-                int w = occupied(r);
-                barRow.removeViewAt(cur);
-                barRow.addView(b, cur + 1);
-                dragExtra -= w;
-                return;
-            }
-        }
+            return true;
+        });
     }
 
-    private void enterReorder() {
-        if (reordering) return;
-        reordering = true;
-        barRow.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-        if (reorderHint == null) {
-            LinearLayout hb = new LinearLayout(this);
-            hb.setOrientation(LinearLayout.HORIZONTAL);
-            hb.setGravity(Gravity.CENTER_VERTICAL);
-            hb.setBackgroundColor(Ui.PANEL);
-            hb.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
-            TextView t = Ui.text(this, L.t("Düymələri sürüşdürüb düz", "Drag to reorder the buttons"), 12, Ui.MUTED, false);
-            hb.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
-            Button done = small(L.t("✓ Bitti", "✓ Done"), this::exitReorder);
-            done.setBackground(Ui.round(this, Ui.ACCENT, 6));
-            hb.addView(done);
-            reorderHint = hb;
+    /** Place the dragged button where the finger is (x is relative to the bar row). */
+    private void moveDragTo(float x) {
+        if (dragBtn == null) return;
+        int want = 0;                 // how many non-dragged children sit left of the finger
+        for (int i = 0; i < barRow.getChildCount(); i++) {
+            View c = barRow.getChildAt(i);
+            if (c == dragBtn || c.getVisibility() == View.GONE) continue;
+            if (x > c.getLeft() + c.getWidth() / 2f) want++;
         }
-        if (reorderHint.getParent() == null)
-            rootLayout.addView(reorderHint, rootLayout.indexOfChild(barScroll));
-        barScroll.setBackgroundColor((0x26 << 24) | (Ui.ACCENT & 0xFFFFFF));   // subtle accent tint
-
-        // the finger is still down on a button → start dragging it right away (no need to lift & re-press),
-        // and stop the scroll view from stealing the horizontal drag
-        barScroll.requestDisallowInterceptTouchEvent(true);
-        if (pressBtn != null) {
-            dragView = pressBtn;
-            dragStartRawX = pressRawX;
-            dragExtra = 0;
-            dragView.setTranslationZ(Ui.dp(this, 8));
-            dragView.animate().scaleX(1.06f).scaleY(1.06f).alpha(0.95f).setDuration(90).start();
+        int cur = barRow.indexOfChild(dragBtn);
+        // 'cur' counts GONE siblings too; recompute the dragged button's current slot the same way 'want' is counted
+        int curSlot = 0;
+        for (int i = 0; i < cur; i++) {
+            View c = barRow.getChildAt(i);
+            if (c.getVisibility() != View.GONE) curSlot++;
         }
-    }
-
-    private void exitReorder() {
-        if (!reordering) return;
-        reordering = false;
-        ui.removeCallbacks(holdRun);
-        if (reorderHint != null && reorderHint.getParent() != null) rootLayout.removeView(reorderHint);
-        barScroll.setBackgroundColor(Ui.PANEL);
-        if (dragView != null) {
-            dragView.setTranslationX(0); dragView.setTranslationZ(0);
-            dragView.setScaleX(1f); dragView.setScaleY(1f); dragView.setAlpha(1f);
-            dragView = null; dragExtra = 0;
+        if (want == curSlot) return;  // already there → no churn
+        barRow.removeView(dragBtn);
+        // insert right after the 'want'-th visible (non-GONE) child
+        int idx = 0, seen = 0;
+        while (idx < barRow.getChildCount() && seen < want) {
+            if (barRow.getChildAt(idx).getVisibility() != View.GONE) seen++;
+            idx++;
         }
-        saveBarOrder();
+        barRow.addView(dragBtn, idx);
     }
 
     // ------------------------------------------------------------ 7.2: touchpad mode
@@ -1145,10 +1105,6 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     @Override
     public void onBackPressed() {
-        if (reordering) {            // back exits reorder mode first
-            exitReorder();
-            return;
-        }
         if (proto == null) {
             finish();
             return;

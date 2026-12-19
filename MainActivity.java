@@ -105,10 +105,7 @@ public class MainActivity extends Activity {
         shareSwitch = makeToggle(false);
         shareState = Ui.text(this, "", 10.5f, Ui.MUTED, false);
         root.addView(permissionRow(L.t("Uzaqdan giriş", "Remote access"), shareState, shareSwitch, this::toggleSharing));
-        accSwitch = makeToggle(false);
-        root.addView(permissionRow(L.t("İdarəetmə", "Control"),
-                Ui.text(this, L.t("klaviatura və toxunuş (Əlçatımlılıq)", "keyboard & touch (Accessibility)"), 10.5f, Ui.MUTED, false),
-                accSwitch, this::openAccessibility));
+        // (İdarəetmə / Accessibility toggle removed — control is granted once in the setup wizard; no on/off here)
 
         // ---- connect : input + button inline
         root.addView(sectionLabel(L.t("BAŞQA CİHAZA QOŞUL", "CONNECT TO ANOTHER")));
@@ -127,14 +124,18 @@ public class MainActivity extends Activity {
         go.setOnClickListener(v -> connectTyped());
         crow.addView(go);
         root.addView(crow);
-        TextView scan = Ui.text(this, L.t("▦ QR kodu oxut (kamera)", "▦ Scan QR code (camera)"), 11, Ui.ACCENT, false);
-        scan.setPadding(0, Ui.dp(this, 8), 0, 0);
-        scan.setOnClickListener(v -> {
+        // visible QR-scan chip (right-aligned, same style as the top QR button)
+        LinearLayout scanRow = new LinearLayout(this);
+        scanRow.setOrientation(LinearLayout.HORIZONTAL);
+        scanRow.setGravity(Gravity.END);
+        scanRow.addView(chip(L.t("▦ QR kodu oxut", "▦ Scan QR code"), () -> {
             if (checkSelfPermission(android.Manifest.permission.CAMERA) == android.content.pm.PackageManager.PERMISSION_GRANTED)
                 startActivity(new Intent(this, ScanActivity.class));
             else requestPermissions(new String[]{android.Manifest.permission.CAMERA}, REQ_CAMERA);
-        });
-        root.addView(scan);
+        }));
+        LinearLayout.LayoutParams scanLp = new LinearLayout.LayoutParams(-1, -2);
+        scanLp.topMargin = Ui.dp(this, 8);
+        root.addView(scanRow, scanLp);
 
         TextView devTitle = Ui.text(this, L.t("Cihazlarım", "My devices"), 15, Ui.TEXT, true);
         devTitle.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 6));
@@ -690,7 +691,7 @@ public class MainActivity extends Activity {
     private static long lastUpdateCheck;    // per process: elapsedRealtime of the last automatic check
     private boolean pendingAutoStart;
     private TextView myAddr, myAddrNote, shareState;
-    private FrameLayout shareSwitch, accSwitch;
+    private FrameLayout shareSwitch;
     private boolean startAfterNotifPermission;
 
     private final Runnable hostTicker = new Runnable() {
@@ -718,8 +719,6 @@ public class MainActivity extends Activity {
                     : L.t("🧭 Quraşdırma sihirbazı (lazımdır)", "🧭 Setup wizard (needed)"));
             wizardBtn.setBackground(Ui.round(this, ready ? Ui.GREEN : Ui.ACCENT, 8));
         }
-        boolean acc = RemoteInputService.isEnabled(this);
-        if (accSwitch != null) setToggle(accSwitch, acc);
         boolean running = HostService.running;
         if (shareSwitch != null) setToggle(shareSwitch, running);
         if (shareState != null) {

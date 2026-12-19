@@ -236,6 +236,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private float holdDownX, holdDownY;
     private Button dragView;
     private float dragStartRawX, dragExtra;
+    private Button pressBtn;          // the button currently under the finger (normal mode)
+    private float pressRawX;          // its latest finger X — used to start the drag in place
 
     private void attachBarTouch(Button b) {
         final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
@@ -244,15 +246,18 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     holdDownX = e.getRawX(); holdDownY = e.getRawY();
+                    pressBtn = b; pressRawX = e.getRawX();
                     ui.removeCallbacks(holdRun);
                     ui.postDelayed(holdRun, 2000);          // 2 seconds
                     break;
                 case MotionEvent.ACTION_MOVE:
+                    pressRawX = e.getRawX();
                     if (Math.abs(e.getRawX() - holdDownX) > slop || Math.abs(e.getRawY() - holdDownY) > slop)
                         ui.removeCallbacks(holdRun);         // a scroll/scrub, not a hold
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    pressBtn = null;
                     ui.removeCallbacks(holdRun);
                     break;
             }
@@ -338,6 +343,17 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (reorderHint.getParent() == null)
             rootLayout.addView(reorderHint, rootLayout.indexOfChild(barScroll));
         barScroll.setBackgroundColor((0x26 << 24) | (Ui.ACCENT & 0xFFFFFF));   // subtle accent tint
+
+        // the finger is still down on a button → start dragging it right away (no need to lift & re-press),
+        // and stop the scroll view from stealing the horizontal drag
+        barScroll.requestDisallowInterceptTouchEvent(true);
+        if (pressBtn != null) {
+            dragView = pressBtn;
+            dragStartRawX = pressRawX;
+            dragExtra = 0;
+            dragView.setTranslationZ(Ui.dp(this, 8));
+            dragView.animate().scaleX(1.06f).scaleY(1.06f).alpha(0.95f).setDuration(90).start();
+        }
     }
 
     private void exitReorder() {

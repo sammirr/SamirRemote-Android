@@ -391,7 +391,7 @@ final class PhoneSkin {
     private static final java.util.Map<String, String> LABELS = new java.util.HashMap<>();
 
     static String sysLabel(Context c, String... names) {
-        String key = L.isEn() + "|" + java.util.Arrays.toString(names) + "|" + Locale.getDefault();
+        String key = L.lang() + "|" + java.util.Arrays.toString(names) + "|" + Locale.getDefault();
         synchronized (LABELS) {
             String v = LABELS.get(key);
             if (v != null) return v;

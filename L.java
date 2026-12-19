@@ -3,28 +3,56 @@ package az.samir.remote;
 import android.content.Context;
 
 /**
- * Language helper (Azerbaijani / English). No central key table — every text
- * is written in place as L.t("az text", "en text"). The current language is read from prefs.
+ * Language helper. Every UI text is written in place as L.t("az text", "en text").
+ * Turkish and Russian are added on top via a translation table (Lx) keyed by the
+ * English text; a text with no entry there falls back to English, so nothing breaks.
+ * Languages: "az", "en", "tr", "ru". New installs start in English.
  */
 public final class L {
-    private static boolean en = false;
+    private static String lang = "en";
 
     private L() {}
 
+    static String norm(String s) {
+        return ("az".equals(s) || "en".equals(s) || "tr".equals(s) || "ru".equals(s)) ? s : "en";
+    }
+
     /** Called in every Activity's onCreate so the current language is loaded. */
     static void load(Context c) {
-        en = "en".equals(HostPrefs.lang(c));
+        lang = norm(HostPrefs.lang(c));
     }
 
-    static boolean isEn() { return en; }
+    static String lang() { return lang; }
 
+    static boolean isEn() { return "en".equals(lang); }
+
+    static void setLang(Context c, String l) {
+        lang = norm(l);
+        HostPrefs.setLang(c, lang);
+    }
+
+    /** Kept for older callers that still think in a two-language toggle. */
     static void setEn(Context c, boolean e) {
-        en = e;
-        HostPrefs.setLang(c, e ? "en" : "az");
+        setLang(c, e ? "en" : "az");
     }
 
-    /** Returns the text for the current language. */
-    static String t(String az, String enStr) {
-        return en ? enStr : az;
+    /** The display name of a language in its own script. */
+    static String name(String l) {
+        switch (norm(l)) {
+            case "az": return "Azərbaycan";
+            case "tr": return "Türkçe";
+            case "ru": return "Русский";
+            default:   return "English";
+        }
+    }
+
+    /** Returns the text for the current language (tr/ru fall back to English when untranslated). */
+    static String t(String az, String en) {
+        switch (lang) {
+            case "az": return az;
+            case "tr": return Lx.tr(en);
+            case "ru": return Lx.ru(en);
+            default:   return en;
+        }
     }
 }

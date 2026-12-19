@@ -216,15 +216,17 @@ public class MainActivity extends Activity {
         root.addView(sectionLabel(L.t("GÖRÜNÜŞ", "APPEARANCE")));
         root.addView(themeModeCard());
         root.addView(accentCard());
-        root.addView(settingsRow("🌐", L.t("Dil", "Language"), langVal = valueText(L.isEn() ? "English" : "Azərbaycan"), () ->
-                sheetPick(L.t("Dil seç", "Choose language"),
-                        new String[]{"Azərbaycan", "English"},
-                        null,
-                        L.isEn() ? 1 : 0,
-                        i -> {
-                            boolean en = (i == 1);
-                            if (en != L.isEn()) { L.setEn(this, en); applyThemeChange(); }
-                        })));
+        root.addView(settingsRow("🌐", L.t("Dil", "Language"), langVal = valueText(L.name(L.lang())), () -> {
+            final String[] codes = {"az", "en", "tr", "ru"};
+            int sel = 0;
+            for (int k = 0; k < codes.length; k++) if (codes[k].equals(L.lang())) sel = k;
+            sheetPick(L.t("Dil seç", "Choose language"),
+                    new String[]{"Azərbaycan", "English", "Türkçe", "Русский"},
+                    null, sel,
+                    i -> {
+                        if (!codes[i].equals(L.lang())) { L.setLang(this, codes[i]); applyThemeChange(); }
+                    });
+        }));
 
         // ===== SOUND & VIDEO =====
         root.addView(sectionLabel(L.t("SƏS VƏ VİDEO", "SOUND & VIDEO")));

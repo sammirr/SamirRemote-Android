@@ -15,7 +15,10 @@ import android.os.Vibrator;
 import android.text.InputType;
 import android.util.DisplayMetrics;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
@@ -159,26 +162,196 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         phoneRow.setVisibility(View.GONE);
         root.addView(phoneRow);
 
-        // main bottom bar
-        LinearLayout bar = row();
-        bar.addView(small(L.t("⌨ Klaviatura", "⌨ Keyboard"), this::toggleKeyboard));
-        tpBtn = small("", this::toggleTouchpad);              // 7.2: touchpad mode (computer remotes)
-        bar.addView(tpBtn);
+        // main bottom bar — buttons are reorderable (hold 2s → drag)
+        rootLayout = root;
         view.setTouchpad(getSharedPreferences("samir_remote", MODE_PRIVATE).getBoolean("touchpad", false));
-        updateTouchpadBtn();
-        bar.addView(small(L.t("Düymələr", "Keys"), () ->
-                keysRow.setVisibility(keysRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE)));
-        bar.addView(small(L.t("📋 Mətni göndər", "📋 Send text"), this::pushClipboard));
-        bar.addView(small(L.t("Tapşırıq meneceri", "Task Manager"), this::taskManager));
-        bar.addView(small(L.t("Keyfiyyət", "Quality"), this::chooseQuality));
-        bar.addView(small("Monitor", this::chooseMonitor));
-        bar.addView(small(L.t("⤢ Sığdır", "⤢ Fit"), () -> view.resetView()));
-        Button close = small(L.t("✕ Bağla", "✕ Close"), this::askClose);
-        close.setBackground(Ui.round(this, Ui.ACCENT, 6));
-        bar.addView(close);
-        root.addView(wrap(bar));
+        barRow = row();
+        barScroll = (HorizontalScrollView) wrap(barRow);
+        buildBar();
+        root.addView(barScroll);
 
         setContentView(root);
+    }
+
+    // ------------------------------------------------------------ reorderable bottom bar
+    private LinearLayout rootLayout;
+    private HorizontalScrollView barScroll;
+    private LinearLayout barRow;
+    private static final String[] BAR_DEFAULT = {"kb", "tp", "keys", "clip", "task", "qual", "mon", "fit", "close"};
+
+    private Button makeBarBtn(String key) {
+        switch (key) {
+            case "kb":   return small(L.t("⌨ Klaviatura", "⌨ Keyboard"), this::toggleKeyboard);
+            case "tp":   tpBtn = small("", this::toggleTouchpad); return tpBtn;   // dynamic text/visibility
+            case "keys": return small(L.t("Düymələr", "Keys"), () ->
+                    keysRow.setVisibility(keysRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
+            case "clip": return small(L.t("📋 Mətni göndər", "📋 Send text"), this::pushClipboard);
+            case "task": return small(L.t("Tapşırıq meneceri", "Task Manager"), this::taskManager);
+            case "qual": return small(L.t("Keyfiyyət", "Quality"), this::chooseQuality);
+            case "mon":  return small("Monitor", this::chooseMonitor);
+            case "fit":  return small(L.t("⤢ Sığdır", "⤢ Fit"), () -> view.resetView());
+            case "close": default: {
+                Button c = small(L.t("✕ Bağla", "✕ Close"), this::askClose);
+                c.setBackground(Ui.round(this, Ui.ACCENT, 6));
+                return c;
+            }
+        }
+    }
+
+    private List<String> loadBarOrder() {
+        List<String> def = Arrays.asList(BAR_DEFAULT);
+        List<String> out = new ArrayList<>();
+        String s = getSharedPreferences("samir_remote", MODE_PRIVATE).getString("bar_order", "");
+        if (!s.isEmpty())
+            for (String k : s.split(","))
+                if (def.contains(k) && !out.contains(k)) out.add(k);   // keep only known keys, no dups
+        for (String k : def) if (!out.contains(k)) out.add(k);         // append any new/missing buttons
+        return out;
+    }
+
+    private void saveBarOrder() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < barRow.getChildCount(); i++) {
+            Object tag = barRow.getChildAt(i).getTag();
+            if (tag instanceof String) { if (sb.length() > 0) sb.append(','); sb.append(tag); }
+        }
+        getSharedPreferences("samir_remote", MODE_PRIVATE).edit().putString("bar_order", sb.toString()).apply();
+    }
+
+    private void buildBar() {
+        barRow.removeAllViews();
+        for (String key : loadBarOrder()) {
+            Button b = makeBarBtn(key);
+            b.setTag(key);
+            attachBarTouch(b);
+            barRow.addView(b);
+        }
+        updateTouchpadBtn();     // tpBtn text + hide-for-phone
+    }
+
+    // --- hold-2s to enter reorder, then drag to move ---
+    private boolean reordering;
+    private View reorderHint;
+    private final Runnable holdRun = this::enterReorder;
+    private float holdDownX, holdDownY;
+    private Button dragView;
+    private float dragStartRawX, dragExtra;
+
+    private void attachBarTouch(Button b) {
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        b.setOnTouchListener((v, e) -> {
+            if (reordering) return onReorderTouch(b, e);
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    holdDownX = e.getRawX(); holdDownY = e.getRawY();
+                    ui.removeCallbacks(holdRun);
+                    ui.postDelayed(holdRun, 2000);          // 2 seconds
+                    break;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.abs(e.getRawX() - holdDownX) > slop || Math.abs(e.getRawY() - holdDownY) > slop)
+                        ui.removeCallbacks(holdRun);         // a scroll/scrub, not a hold
+                    break;
+                case MotionEvent.ACTION_UP:
+                case MotionEvent.ACTION_CANCEL:
+                    ui.removeCallbacks(holdRun);
+                    break;
+            }
+            return false;    // let the button click + the scroll view scroll work normally
+        });
+    }
+
+    private boolean onReorderTouch(Button b, MotionEvent e) {
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                barScroll.requestDisallowInterceptTouchEvent(true);
+                dragView = b; dragStartRawX = e.getRawX(); dragExtra = 0;
+                b.setTranslationZ(Ui.dp(this, 8));
+                b.animate().scaleX(1.06f).scaleY(1.06f).alpha(0.95f).setDuration(90).start();
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (dragView != b) return true;
+                barScroll.requestDisallowInterceptTouchEvent(true);
+                b.setTranslationX((e.getRawX() - dragStartRawX) + dragExtra);
+                maybeSwap(b);
+                return true;
+            case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (dragView == b) {
+                    b.animate().translationX(0).scaleX(1f).scaleY(1f).alpha(1f).setDuration(120)
+                            .withEndAction(() -> b.setTranslationZ(0)).start();
+                    dragView = null; dragExtra = 0;
+                    saveBarOrder();
+                }
+                return true;
+        }
+        return true;
+    }
+
+    private int occupied(View v) {
+        LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+        return v.getWidth() + lp.leftMargin + lp.rightMargin;
+    }
+
+    private void maybeSwap(Button b) {
+        int cur = barRow.indexOfChild(b);
+        if (cur < 0 || b.getWidth() == 0) return;
+        float center = b.getLeft() + b.getTranslationX() + b.getWidth() / 2f;
+        if (cur > 0) {
+            View l = barRow.getChildAt(cur - 1);
+            if (l.getVisibility() != View.GONE && center < l.getLeft() + l.getWidth() / 2f) {
+                int w = occupied(l);
+                barRow.removeViewAt(cur);
+                barRow.addView(b, cur - 1);
+                dragExtra += w;              // b's left drops by w → keep it under the finger
+                return;
+            }
+        }
+        if (cur < barRow.getChildCount() - 1) {
+            View r = barRow.getChildAt(cur + 1);
+            if (r.getVisibility() != View.GONE && center > r.getLeft() + r.getWidth() / 2f) {
+                int w = occupied(r);
+                barRow.removeViewAt(cur);
+                barRow.addView(b, cur + 1);
+                dragExtra -= w;
+                return;
+            }
+        }
+    }
+
+    private void enterReorder() {
+        if (reordering) return;
+        reordering = true;
+        barRow.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+        if (reorderHint == null) {
+            LinearLayout hb = new LinearLayout(this);
+            hb.setOrientation(LinearLayout.HORIZONTAL);
+            hb.setGravity(Gravity.CENTER_VERTICAL);
+            hb.setBackgroundColor(Ui.PANEL);
+            hb.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6));
+            TextView t = Ui.text(this, L.t("Düymələri sürüşdürüb düz", "Drag to reorder the buttons"), 12, Ui.MUTED, false);
+            hb.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+            Button done = small(L.t("✓ Bitti", "✓ Done"), this::exitReorder);
+            done.setBackground(Ui.round(this, Ui.ACCENT, 6));
+            hb.addView(done);
+            reorderHint = hb;
+        }
+        if (reorderHint.getParent() == null)
+            rootLayout.addView(reorderHint, rootLayout.indexOfChild(barScroll));
+        barScroll.setBackgroundColor((0x26 << 24) | (Ui.ACCENT & 0xFFFFFF));   // subtle accent tint
+    }
+
+    private void exitReorder() {
+        if (!reordering) return;
+        reordering = false;
+        ui.removeCallbacks(holdRun);
+        if (reorderHint != null && reorderHint.getParent() != null) rootLayout.removeView(reorderHint);
+        barScroll.setBackgroundColor(Ui.PANEL);
+        if (dragView != null) {
+            dragView.setTranslationX(0); dragView.setTranslationZ(0);
+            dragView.setScaleX(1f); dragView.setScaleY(1f); dragView.setAlpha(1f);
+            dragView = null; dragExtra = 0;
+        }
+        saveBarOrder();
     }
 
     // ------------------------------------------------------------ 7.2: touchpad mode
@@ -956,6 +1129,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     @Override
     public void onBackPressed() {
+        if (reordering) {            // back exits reorder mode first
+            exitReorder();
+            return;
+        }
         if (proto == null) {
             finish();
             return;

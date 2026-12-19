@@ -2,12 +2,15 @@ package az.samir.remote;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.Window;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -213,60 +216,98 @@ public class MainActivity extends Activity {
         root.addView(sectionLabel(L.t("GÖRÜNÜŞ", "APPEARANCE")));
         root.addView(themeModeCard());
         root.addView(accentCard());
-        root.addView(settingsRow("🌐", L.t("Dil", "Language"), langVal = valueText(L.isEn() ? "English" : "Azərbaycan"), this::chooseLanguage));
+        root.addView(settingsRow("🌐", L.t("Dil", "Language"), langVal = valueText(L.isEn() ? "English" : "Azərbaycan"), () ->
+                sheetPick(L.t("Dil seç", "Choose language"),
+                        new String[]{"Azərbaycan", "English"},
+                        null,
+                        L.isEn() ? 1 : 0,
+                        i -> {
+                            boolean en = (i == 1);
+                            if (en != L.isEn()) { L.setEn(this, en); applyThemeChange(); }
+                        })));
 
         // ===== SƏS VƏ VİDEO =====
         root.addView(sectionLabel(L.t("SƏS VƏ VİDEO", "SOUND & VIDEO")));
         if (AudioCapture.supported())
-            root.addView(settingsRow("🔊", L.t("Səs", "Sound"), soundSub = valueText(""), () -> {
-                HostPrefs.setAudioEnabled(this, !HostPrefs.audioEnabled(this));
-                refreshSettings();
-            }));
+            root.addView(settingsRow("🔊", L.t("Səs", "Sound"), soundSub = valueText(""), () ->
+                    sheetPick(L.t("Səs", "Sound"),
+                            new String[]{L.t("Açıq", "On"), L.t("Bağlı", "Off")},
+                            new String[]{L.t("Qarşı tərəf telefonun səsini eşidir", "The other side hears the phone's audio"),
+                                    L.t("Səs göndərilmir", "No audio is sent")},
+                            HostPrefs.audioEnabled(this) ? 0 : 1,
+                            i -> { HostPrefs.setAudioEnabled(this, i == 0); refreshSettings(); })));
         root.addView(settingsRow("🎞", L.t("Video", "Video"), h264Sub = valueText(""), () -> {
             String m = HostPrefs.videoMode(this);
-            String next = HostPrefs.VIDEO_AUTO.equals(m) ? HostPrefs.VIDEO_H264
-                    : HostPrefs.VIDEO_H264.equals(m) ? HostPrefs.VIDEO_JPEG : HostPrefs.VIDEO_AUTO;
-            HostPrefs.setVideoMode(this, next);
-            toast(HostPrefs.VIDEO_AUTO.equals(next)
-                    ? L.t("Avto: H.264 sınanır, alınmasa özü JPEG-ə keçir.", "Auto: tries H.264, falls back to JPEG.")
-                    : HostPrefs.VIDEO_H264.equals(next) ? L.t("Həmişə H.264.", "Always H.264.")
-                    : L.t("Həmişə JPEG.", "Always JPEG."));
-            refreshSettings();
+            int cur = HostPrefs.VIDEO_AUTO.equals(m) ? 0 : HostPrefs.VIDEO_H264.equals(m) ? 1 : 2;
+            sheetPick(L.t("Video rejimi", "Video mode"),
+                    new String[]{L.t("Avtomatik", "Automatic"), "H.264", "JPEG"},
+                    new String[]{L.t("H.264 sınanır, alınmasa JPEG-ə keçir", "Tries H.264, falls back to JPEG"),
+                            L.t("həmişə H.264 — daha keyfiyyətli", "always H.264 — better quality"),
+                            L.t("həmişə JPEG — daha uyğun", "always JPEG — more compatible")},
+                    cur,
+                    i -> {
+                        String next = i == 0 ? HostPrefs.VIDEO_AUTO : i == 1 ? HostPrefs.VIDEO_H264 : HostPrefs.VIDEO_JPEG;
+                        HostPrefs.setVideoMode(this, next);
+                        refreshSettings();
+                    });
         }));
         root.addView(settingsRow("🔔", L.t("Səslər və effektlər", "Sounds & effects"),
                 valueText(L.t("açılış, qoşuldu…", "start, connected…")), this::showSettings));
 
         // ===== TƏHLÜKƏSİZLİK =====
         root.addView(sectionLabel(L.t("TƏHLÜKƏSİZLİK", "SECURITY")));
-        root.addView(settingsRow("🤝", L.t("Qəbul rejimi", "Accept mode"), modeSub = valueText(""), this::chooseMode));
-        root.addView(settingsRow("🔒", L.t("Şifrələmə", "Encryption"), tlsSub = valueText(""), () -> {
-            boolean on = !HostPrefs.tlsRequired(this);
-            HostPrefs.setTlsRequired(this, on);
-            toast(on ? L.t("Şifrələmə məcburi — yalnız TLS qoşulma qəbul olunacaq.",
-                            "Encryption required — only TLS connections will be accepted.")
-                     : L.t("Şifrələmə məcburi deyil (yeni proqram yenə şifrəli qoşulur).",
-                            "Encryption not required (new app still connects encrypted)."));
-            refreshSettings();
-        }));
+        root.addView(settingsRow("🤝", L.t("Qəbul rejimi", "Accept mode"), modeSub = valueText(""), () ->
+                sheetPick(L.t("Qəbul rejimi", "Accept mode"),
+                        new String[]{L.t("Soruş", "Ask"), L.t("Şifrə ilə", "With password")},
+                        new String[]{L.t("Hər qoşulmada icazə soruşulur", "Permission is asked on every connection"),
+                                L.t("Etibarlı cihaz şifrə ilə avtomatik qoşulur", "A trusted device connects automatically with a password")},
+                        HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this)) ? 1 : 0,
+                        i -> {
+                            if (i == 0) {
+                                HostPrefs.setMode(this, HostPrefs.MODE_ASK);
+                                refreshHost();
+                            } else if (HostPrefs.hasPassword(this)) {
+                                HostPrefs.setMode(this, HostPrefs.MODE_PASSWORD);
+                                refreshHost();
+                                toast(L.t("Şifrəni bilən cihaz icazəsiz qoşulacaq. Bildiriş yenə görünəcək.",
+                                        "A device that knows the password connects without asking. You'll still see a notification."));
+                            } else {
+                                askNewPassword();
+                            }
+                            refreshSettings();
+                        },
+                        L.t("Şifrəni dəyiş", "Change password"), this::askNewPassword)));
+        root.addView(settingsRow("🔒", L.t("Şifrələmə", "Encryption"), tlsSub = valueText(""), () ->
+                sheetPick(L.t("Şifrələmə", "Encryption"),
+                        new String[]{L.t("Avtomatik", "Automatic"), L.t("Məcburi", "Required")},
+                        new String[]{L.t("Yeni proqram şifrəli qoşulur, köhnəyə də icazə var", "New app connects encrypted; older clients allowed too"),
+                                L.t("Yalnız şifrəli (TLS) qoşulma qəbul olunur", "Only encrypted (TLS) connections are accepted")},
+                        HostPrefs.tlsRequired(this) ? 1 : 0,
+                        i -> { HostPrefs.setTlsRequired(this, i == 1); refreshSettings(); })));
         root.addView(settingsRow("🛡", L.t("Etibarlı cihazlar", "Trusted devices"), trustSub = valueText(""), this::showTrusted));
 
         // ===== SİSTEM =====
         root.addView(sectionLabel(L.t("SİSTEM", "SYSTEM")));
-        root.addView(settingsRow("🔁", L.t("Avtostart", "Auto-start"), autoSub = valueText(""), () -> {
-            boolean on = !HostPrefs.autoStart(this);
-            HostPrefs.setAutoStart(this, on);
-            toast(on ? L.t("Telefon yananda “Paylaşımı başlat” bildirişi çıxacaq (bir toxunuş).",
-                            "After reboot, a \"Start sharing\" notification will appear (one tap).")
-                     : L.t("Avtomatik başlat söndürüldü.", "Auto-start turned off."));
-            PhoneSkin sk = PhoneSkin.get(this);
-            String path = sk.autostartPath();
-            if (on && path != null) {
-                Toast.makeText(this, L.t(sk.brand + "-da bunun işləməsi üçün: ", "On " + sk.brand + " this also needs: ")
-                        + path, Toast.LENGTH_LONG).show();
-                PhoneSkin.startFirst(this, sk.autostartIntents(this));
-            }
-            refreshSettings();
-        }));
+        root.addView(settingsRow("🔁", L.t("Avtostart", "Auto-start"), autoSub = valueText(""), () ->
+                sheetPick(L.t("Avtostart", "Auto-start"),
+                        new String[]{L.t("Açıq", "On"), L.t("Bağlı", "Off")},
+                        new String[]{L.t("Telefon yananda \"Paylaşımı başlat\" bildirişi çıxır", "After reboot a \"Start sharing\" notification appears"),
+                                L.t("Avtomatik başlatma söndürülüb", "Auto-start is off")},
+                        HostPrefs.autoStart(this) ? 0 : 1,
+                        i -> {
+                            boolean on = (i == 0);
+                            HostPrefs.setAutoStart(this, on);
+                            if (on) {
+                                PhoneSkin sk = PhoneSkin.get(this);
+                                String path = sk.autostartPath();
+                                if (path != null) {
+                                    Toast.makeText(this, L.t(sk.brand + "-da bunun işləməsi üçün: ", "On " + sk.brand + " this also needs: ")
+                                            + path, Toast.LENGTH_LONG).show();
+                                    PhoneSkin.startFirst(this, sk.autostartIntents(this));
+                                }
+                            }
+                            refreshSettings();
+                        })));
         if (!HostPrefs.storageGranted(this))
             root.addView(settingsRow("📁", L.t("Fayllar (icazə)", "Files (access)"), storageSub = valueText(""), this::askStorage));
         root.addView(settingsRow("⬇", L.t("Yeniləmə", "Updates"), valueText(L.t("yoxla", "check")), () -> Updater.check(this, false)));
@@ -319,6 +360,101 @@ public class MainActivity extends Activity {
         lp.topMargin = Ui.dp(this, 6);
         row.setLayoutParams(lp);
         return row;
+    }
+
+    // ---- bottom-sheet picker (alttan açılan, izahlı + tik) ----
+    interface Pick { void on(int i); }
+
+    private void sheetPick(String title, String[] labels, String[] descs, int sel, Pick cb) {
+        sheetPick(title, labels, descs, sel, cb, null, null);
+    }
+
+    private void sheetPick(String title, String[] labels, String[] descs, int sel, Pick cb,
+                           String footer, Runnable footerAct) {
+        final Dialog d = new Dialog(this);
+        d.requestWindowFeature(Window.FEATURE_NO_TITLE);
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(Ui.CARD);
+        float r = Ui.dp(this, 20);
+        bg.setCornerRadii(new float[]{r, r, r, r, 0, 0, 0, 0});   // round top corners only
+        box.setBackground(bg);
+        int pad = Ui.dp(this, 16);
+        box.setPadding(pad, Ui.dp(this, 10), pad, Ui.dp(this, 18));
+
+        // grab handle
+        View grab = new View(this);
+        grab.setBackground(Ui.round(this, Ui.MUTED, 2));
+        LinearLayout.LayoutParams glp = new LinearLayout.LayoutParams(Ui.dp(this, 36), Ui.dp(this, 4));
+        glp.gravity = Gravity.CENTER_HORIZONTAL;
+        glp.bottomMargin = Ui.dp(this, 12);
+        grab.setLayoutParams(glp);
+        box.addView(grab);
+
+        TextView tt = Ui.text(this, title, 15, Ui.TEXT, true);
+        tt.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 6));
+        box.addView(tt);
+
+        for (int i = 0; i < labels.length; i++) {
+            final int idx = i;
+            boolean on = (i == sel);
+            LinearLayout opt = new LinearLayout(this);
+            opt.setOrientation(LinearLayout.HORIZONTAL);
+            opt.setGravity(Gravity.CENTER_VERTICAL);
+            GradientDrawable ob = new GradientDrawable();
+            ob.setColor(on ? Ui.TILEICON : Ui.CARD);
+            ob.setCornerRadius(Ui.dp(this, 11));
+            ob.setStroke(Ui.dp(this, on ? 1.5f : 1), on ? Ui.ACCENT : Ui.BORDER);
+            opt.setBackground(ob);
+            opt.setPadding(Ui.dp(this, 14), Ui.dp(this, 11), Ui.dp(this, 14), Ui.dp(this, 11));
+
+            LinearLayout tb = new LinearLayout(this);
+            tb.setOrientation(LinearLayout.VERTICAL);
+            tb.addView(Ui.text(this, labels[i], 13.5f, Ui.TEXT, on));
+            if (descs != null && descs[i] != null && !descs[i].isEmpty()) {
+                TextView ds = Ui.text(this, descs[i], 10.5f, Ui.MUTED, false);
+                ds.setPadding(0, Ui.dp(this, 2), 0, 0);
+                tb.addView(ds);
+            }
+            opt.addView(tb, new LinearLayout.LayoutParams(0, -2, 1f));
+            if (on) opt.addView(Ui.text(this, "✓", 16, Ui.ACCENT, true));
+
+            LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(-1, -2);
+            olp.topMargin = Ui.dp(this, 8);
+            opt.setLayoutParams(olp);
+            opt.setOnClickListener(v -> { d.dismiss(); cb.on(idx); });
+            box.addView(opt);
+        }
+
+        if (footer != null) {
+            TextView f = Ui.text(this, footer, 12.5f, Ui.ACCENT, true);
+            f.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
+            flp.topMargin = Ui.dp(this, 12);
+            f.setLayoutParams(flp);
+            f.setPadding(0, Ui.dp(this, 8), 0, Ui.dp(this, 2));
+            f.setOnClickListener(v -> { d.dismiss(); if (footerAct != null) footerAct.run(); });
+            box.addView(f);
+        }
+
+        ScrollView sc = new ScrollView(this);
+        sc.addView(box);
+        d.setContentView(sc);
+
+        Window w = d.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new ColorDrawable(0));
+            w.setLayout(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            w.setGravity(Gravity.BOTTOM);
+            w.setDimAmount(0.55f);
+        }
+        d.show();
+        // slide-up on show
+        box.setTranslationY(Ui.dp(this, 420));
+        box.animate().translationY(0).setDuration(240)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator());
     }
 
     private View themeModeCard() {
@@ -450,19 +586,6 @@ public class MainActivity extends Activity {
         return row;
     }
 
-    private void chooseLanguage() {
-        String[] items = {"Azərbaycan", "English"};
-        new AlertDialog.Builder(this, DIALOG_THEME)
-                .setTitle(L.t("Dil seç", "Choose language"))
-                .setItems(items, (dlg, w) -> {
-                    boolean en = (w == 1);
-                    if (en == L.isEn()) return;
-                    L.setEn(this, en);
-                    applyThemeChange();
-                })
-                .show();
-    }
-
     private void copyAddress() {
         List<String> ips = localIps();
         if (ips.isEmpty()) { toast(L.t("İnternet yoxdur", "No internet")); return; }
@@ -513,28 +636,6 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------ accept rules / files / QR
-    private void chooseMode() {
-        String[] items = {L.t("🙋 Hər dəfə \"İcazə ver\" soruş (şifrəsiz)", "🙋 Ask \"Allow\" every time (no password)"),
-                L.t("🔑 Şifrə ilə avtomatik qəbul (etibarlı cihazlar)", "🔑 Auto-accept with password (trusted devices)"),
-                L.t("Şifrəni dəyiş", "Change password")};
-        new AlertDialog.Builder(this, DIALOG_THEME)
-                .setTitle(L.t("Bu telefona qoşulma qaydası", "How others connect to this phone"))
-                .setItems(items, (d, w) -> {
-                    if (w == 0) {
-                        HostPrefs.setMode(this, HostPrefs.MODE_ASK);
-                        refreshHost();
-                    } else if (w == 1 && HostPrefs.hasPassword(this)) {
-                        HostPrefs.setMode(this, HostPrefs.MODE_PASSWORD);
-                        refreshHost();
-                        toast(L.t("Şifrəni bilən cihaz icazəsiz qoşulacaq. Bildiriş yenə görünəcək.",
-                                "A device that knows the password connects without asking. You'll still see a notification."));
-                    } else {
-                        askNewPassword();
-                    }
-                })
-                .show();
-    }
-
     private void askNewPassword() {
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);

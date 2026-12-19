@@ -68,6 +68,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        L.load(this);
+        Ui.loadTheme(this);
         host = getIntent().getStringExtra("host");
         port = getIntent().getIntExtra("port", Proto.DEFAULT_PORT);
         int type = getIntent().getIntExtra("type", getIntent().getBooleanExtra("phone", false) ? 1 : -1);

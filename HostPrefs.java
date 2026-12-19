@@ -133,6 +133,12 @@ final class HostPrefs {
         p(c).edit().putString("lang", lang).apply();
     }
 
+    // ---- theme (0 dark / 1 dim / 2 light ; accent 0..5) ----
+    static int themeMode(Context c) { return p(c).getInt("theme_mode", 0); }
+    static void setThemeMode(Context c, int m) { p(c).edit().putInt("theme_mode", m).apply(); }
+    static int themeAccent(Context c) { return p(c).getInt("theme_accent", 0); }
+    static void setThemeAccent(Context c, int a) { p(c).edit().putInt("theme_accent", a).apply(); }
+
     static boolean autoStart(Context c) {
         return p(c).getBoolean("auto_start", false);     // start automatically when the phone boots (with a notification)
     }

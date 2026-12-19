@@ -25,6 +25,7 @@ public class SplashActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         L.load(this);
+        Ui.loadTheme(this);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);

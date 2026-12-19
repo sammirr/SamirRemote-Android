@@ -43,7 +43,8 @@ public class ApproveActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        L.load(this);                                    // language for this screen
+        L.load(this);
+        Ui.loadTheme(this);                                    // language for this screen
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);

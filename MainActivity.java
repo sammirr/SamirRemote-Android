@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
+import android.graphics.drawable.GradientDrawable;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.CheckBox;
@@ -35,6 +36,8 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         L.load(this);
+        Ui.loadTheme(this);
+        builtMode = Ui.themeMode; builtAccent = Ui.accentIndex; builtEn = L.isEn();
         pendingAutoStart = getIntent() != null && getIntent().getBooleanExtra("autostart", false);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
@@ -51,17 +54,11 @@ public class MainActivity extends Activity {
         TextView title = Ui.text(this, "", 26, Ui.TEXT, true);
         title.setText(Ui.brand());
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView lang = Ui.text(this, "  " + (L.isEn() ? "AZ" : "EN") + "  ", 15, Ui.MUTED, true);
-        lang.setOnClickListener(v -> { L.setEn(this, !L.isEn()); recreate(); });
-        head.addView(lang);
         TextView help = Ui.text(this, "  ?  ", 20, Ui.MUTED, true);
         help.setOnClickListener(v -> showHelp());
         head.addView(help);
-        TextView wiz = Ui.text(this, "  🧭  ", 20, Ui.MUTED, false);
-        wiz.setOnClickListener(v -> startActivity(new Intent(this, SetupActivity.class)));
-        head.addView(wiz);
         TextView gear = Ui.text(this, "  ⚙  ", 22, Ui.MUTED, false);
-        gear.setOnClickListener(v -> showSettings());
+        gear.setOnClickListener(v -> openSettings());     // language, theme and all options moved here
         head.addView(gear);
         root.addView(head);
         TextView sub = Ui.text(this, L.t("Telefondan kompüteri və telefonu idarə et", "Control a computer or phone from your phone"), 14, Ui.MUTED, false);
@@ -100,83 +97,22 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
         al.topMargin = Ui.dp(this, 6);
         me.addView(accBtn, al);
-        LinearLayout opts = new LinearLayout(this);
-        opts.setOrientation(LinearLayout.VERTICAL);
-        modeSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
-        modeTile = tile("🤝", L.t("Qəbul", "Accept"), modeSub, this::chooseMode);
-        storageTile = tile("📁", L.t("Fayllar", "Files"),
-                Ui.text(this, L.t("icazə", "access"), 10.5f, Ui.MUTED, false), this::askStorage);
-        soundSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
-        soundTile = tile("🔊", L.t("Səs", "Sound"), soundSub, () -> {
-            HostPrefs.setAudioEnabled(this, !HostPrefs.audioEnabled(this));
-            refreshHost();
-        });
-        h264Sub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
-        h264Tile = tile("🎞", L.t("Video", "Video"), h264Sub, () -> {
-            // Auto → H.264 → JPEG → Auto
-            String m = HostPrefs.videoMode(this);
-            String next = HostPrefs.VIDEO_AUTO.equals(m) ? HostPrefs.VIDEO_H264
-                    : HostPrefs.VIDEO_H264.equals(m) ? HostPrefs.VIDEO_JPEG : HostPrefs.VIDEO_AUTO;
-            HostPrefs.setVideoMode(this, next);
-            toast(HostPrefs.VIDEO_AUTO.equals(next)
-                    ? L.t("Avto: H.264 sınanır, alınmasa özü JPEG-ə keçir.", "Auto: tries H.264, falls back to JPEG.")
-                    : HostPrefs.VIDEO_H264.equals(next)
-                    ? L.t("Həmişə H.264.", "Always H.264.")
-                    : L.t("Həmişə JPEG.", "Always JPEG."));
-            refreshHost();
-        });
-        tlsSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
-        tlsTile = tile("🔒", L.t("Şifrələmə", "Encryption"), tlsSub, () -> {
-            boolean on = !HostPrefs.tlsRequired(this);
-            HostPrefs.setTlsRequired(this, on);
-            toast(on ? L.t("Şifrələmə məcburi — yalnız TLS qoşulma qəbul olunacaq.",
-                            "Encryption required — only TLS connections will be accepted.")
-                     : L.t("Şifrələmə məcburi deyil (yeni proqram yenə şifrəli qoşulur).",
-                            "Encryption not required (new app still connects encrypted)."));
-            refreshHost();
-        });
-        autoSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
-        autoTile = tile("🔁", L.t("Avtostart", "Auto-start"), autoSub, () -> {
-            boolean on = !HostPrefs.autoStart(this);
-            HostPrefs.setAutoStart(this, on);
-            toast(on ? L.t("Telefon yananda “Paylaşımı başlat” bildirişi çıxacaq (bir toxunuş).",
-                            "After reboot, a \"Start sharing\" notification will appear (one tap).")
-                     : L.t("Avtomatik başlat söndürüldü.", "Auto-start turned off."));
-            // vivo / Xiaomi / OPPO … don't deliver "phone started" to apps without their own Autostart switch —
-            // only when the user turns this option on, open that switch (the wizard doesn't ask for it)
-            PhoneSkin sk = PhoneSkin.get(this);
-            String path = sk.autostartPath();
-            if (on && path != null) {
-                Toast.makeText(this, L.t(sk.brand + "-da bunun işləməsi üçün: ", "On " + sk.brand + " this also needs: ")
-                        + path, Toast.LENGTH_LONG).show();
-                PhoneSkin.startFirst(this, sk.autostartIntents(this));
-            }
-            refreshHost();
-        });
-        trustSub = Ui.text(this, "", 10.5f, Ui.MUTED, false);
-        trustTile = tile("🛡", L.t("Etibarlı", "Trusted"), trustSub, this::showTrusted);     // 10.2
-        qrTile = tile("▦", L.t("QR", "QR"),
-                Ui.text(this, L.t("göstər", "show"), 10.5f, Ui.MUTED, false), this::showQr);
-        updTile = tile("⬇", L.t("Yenilə", "Update"),
-                Ui.text(this, L.t("yoxla", "check"), 10.5f, Ui.MUTED, false), () -> Updater.check(this, false));
-        View[] tiles = {modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, trustTile, qrTile, updTile};
-        int gpad = Ui.dp(this, 4);
-        for (int i = 0; i < tiles.length; i += 2) {        // D2: 2-column icon card grid
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams cellA = new LinearLayout.LayoutParams(0, -1, 1f);
-            cellA.setMargins(0, 0, gpad, 0);
-            row.addView(tiles[i], cellA);
-            if (i + 1 < tiles.length) {
-                LinearLayout.LayoutParams cellB = new LinearLayout.LayoutParams(0, -1, 1f);
-                cellB.setMargins(gpad, 0, 0, 0);
-                row.addView(tiles[i + 1], cellB);
-            }
-            LinearLayout.LayoutParams rl = new LinearLayout.LayoutParams(-1, -2);
-            rl.topMargin = Ui.dp(this, 8);
-            opts.addView(row, rl);
-        }
-        me.addView(opts);
+        // quick-share row for this phone's address: Copy + QR (QR stays on the main screen)
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        View copyBtn = Ui.button(this, L.t("⧉ Kopyala", "⧉ Copy"), Ui.CARD_HOVER);
+        copyBtn.setOnClickListener(v -> copyAddress());
+        View qrBtn = Ui.button(this, L.t("▦ QR", "▦ QR"), Ui.CARD_HOVER);
+        qrBtn.setOnClickListener(v -> showQr());
+        LinearLayout.LayoutParams qc1 = new LinearLayout.LayoutParams(0, -2, 1f);
+        qc1.rightMargin = Ui.dp(this, 4);
+        LinearLayout.LayoutParams qc2 = new LinearLayout.LayoutParams(0, -2, 1f);
+        qc2.leftMargin = Ui.dp(this, 4);
+        actions.addView(copyBtn, qc1);
+        actions.addView(qrBtn, qc2);
+        LinearLayout.LayoutParams actLp = new LinearLayout.LayoutParams(-1, -2);
+        actLp.topMargin = Ui.dp(this, 10);
+        me.addView(actions, actLp);
         root.addView(me);
         View gap = new View(this);
         root.addView(gap, new LinearLayout.LayoutParams(-1, Ui.dp(this, 16)));
@@ -221,7 +157,257 @@ public class MainActivity extends Activity {
         cards.setOrientation(LinearLayout.VERTICAL);
         root.addView(cards);
 
+        mainScroll = scroll;
         setContentView(scroll);
+        if (reopenSettings) { reopenSettings = false; ui.post(this::openSettings); }
+    }
+
+    // ---------------------------------------------------------------- Settings page (⚙)
+    void openSettings() {
+        inSettings = true;
+        setContentView(buildSettingsView());
+        refreshSettings();
+    }
+
+    void closeSettings() {
+        inSettings = false;
+        setContentView(mainScroll);
+        refresh();
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (inSettings) { closeSettings(); return; }
+        super.onBackPressed();
+    }
+
+    /** A theme or language change: save it, then rebuild the whole app so every screen is recoloured. */
+    private void applyThemeChange() {
+        reopenSettings = true;
+        recreate();
+    }
+
+    private View buildSettingsView() {
+        int p = Ui.dp(this, 16);
+        ScrollView sv = new ScrollView(this);
+        sv.setBackgroundColor(Ui.BG);
+        sv.setFillViewport(true);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setPadding(p, Ui.dp(this, 10), p, p);
+        sv.addView(root);
+
+        // header: back + title
+        LinearLayout head = new LinearLayout(this);
+        head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView back = Ui.text(this, "  ‹  ", 26, Ui.TEXT, true);
+        back.setOnClickListener(v -> closeSettings());
+        head.addView(back);
+        head.addView(Ui.text(this, L.t("Ayarlar", "Settings"), 22, Ui.TEXT, true));
+        head.setPadding(0, 0, 0, Ui.dp(this, 10));
+        root.addView(head);
+
+        // ===== GÖRÜNÜŞ =====
+        root.addView(sectionLabel(L.t("GÖRÜNÜŞ", "APPEARANCE")));
+        root.addView(themeModeCard());
+        root.addView(accentCard());
+        root.addView(settingsRow("🌐", L.t("Dil", "Language"), langVal = valueText(L.isEn() ? "English" : "Azərbaycan"), this::chooseLanguage));
+
+        // ===== SƏS VƏ VİDEO =====
+        root.addView(sectionLabel(L.t("SƏS VƏ VİDEO", "SOUND & VIDEO")));
+        if (AudioCapture.supported())
+            root.addView(settingsRow("🔊", L.t("Səs", "Sound"), soundSub = valueText(""), () -> {
+                HostPrefs.setAudioEnabled(this, !HostPrefs.audioEnabled(this));
+                refreshSettings();
+            }));
+        root.addView(settingsRow("🎞", L.t("Video", "Video"), h264Sub = valueText(""), () -> {
+            String m = HostPrefs.videoMode(this);
+            String next = HostPrefs.VIDEO_AUTO.equals(m) ? HostPrefs.VIDEO_H264
+                    : HostPrefs.VIDEO_H264.equals(m) ? HostPrefs.VIDEO_JPEG : HostPrefs.VIDEO_AUTO;
+            HostPrefs.setVideoMode(this, next);
+            toast(HostPrefs.VIDEO_AUTO.equals(next)
+                    ? L.t("Avto: H.264 sınanır, alınmasa özü JPEG-ə keçir.", "Auto: tries H.264, falls back to JPEG.")
+                    : HostPrefs.VIDEO_H264.equals(next) ? L.t("Həmişə H.264.", "Always H.264.")
+                    : L.t("Həmişə JPEG.", "Always JPEG."));
+            refreshSettings();
+        }));
+        root.addView(settingsRow("🔔", L.t("Səslər və effektlər", "Sounds & effects"),
+                valueText(L.t("açılış, qoşuldu…", "start, connected…")), this::showSettings));
+
+        // ===== TƏHLÜKƏSİZLİK =====
+        root.addView(sectionLabel(L.t("TƏHLÜKƏSİZLİK", "SECURITY")));
+        root.addView(settingsRow("🤝", L.t("Qəbul rejimi", "Accept mode"), modeSub = valueText(""), this::chooseMode));
+        root.addView(settingsRow("🔒", L.t("Şifrələmə", "Encryption"), tlsSub = valueText(""), () -> {
+            boolean on = !HostPrefs.tlsRequired(this);
+            HostPrefs.setTlsRequired(this, on);
+            toast(on ? L.t("Şifrələmə məcburi — yalnız TLS qoşulma qəbul olunacaq.",
+                            "Encryption required — only TLS connections will be accepted.")
+                     : L.t("Şifrələmə məcburi deyil (yeni proqram yenə şifrəli qoşulur).",
+                            "Encryption not required (new app still connects encrypted)."));
+            refreshSettings();
+        }));
+        root.addView(settingsRow("🛡", L.t("Etibarlı cihazlar", "Trusted devices"), trustSub = valueText(""), this::showTrusted));
+
+        // ===== SİSTEM =====
+        root.addView(sectionLabel(L.t("SİSTEM", "SYSTEM")));
+        root.addView(settingsRow("🔁", L.t("Avtostart", "Auto-start"), autoSub = valueText(""), () -> {
+            boolean on = !HostPrefs.autoStart(this);
+            HostPrefs.setAutoStart(this, on);
+            toast(on ? L.t("Telefon yananda “Paylaşımı başlat” bildirişi çıxacaq (bir toxunuş).",
+                            "After reboot, a \"Start sharing\" notification will appear (one tap).")
+                     : L.t("Avtomatik başlat söndürüldü.", "Auto-start turned off."));
+            PhoneSkin sk = PhoneSkin.get(this);
+            String path = sk.autostartPath();
+            if (on && path != null) {
+                Toast.makeText(this, L.t(sk.brand + "-da bunun işləməsi üçün: ", "On " + sk.brand + " this also needs: ")
+                        + path, Toast.LENGTH_LONG).show();
+                PhoneSkin.startFirst(this, sk.autostartIntents(this));
+            }
+            refreshSettings();
+        }));
+        if (!HostPrefs.storageGranted(this))
+            root.addView(settingsRow("📁", L.t("Fayllar (icazə)", "Files (access)"), storageSub = valueText(""), this::askStorage));
+        root.addView(settingsRow("⬇", L.t("Yeniləmə", "Updates"), valueText(L.t("yoxla", "check")), () -> Updater.check(this, false)));
+
+        return sv;
+    }
+
+    private void refreshSettings() {
+        if (!inSettings) return;
+        if (modeSub != null) modeSub.setText(HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this))
+                ? L.t("şifrə ilə", "password") : L.t("soruş", "ask"));
+        if (soundSub != null) soundSub.setText(HostPrefs.audioEnabled(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
+        if (h264Sub != null) {
+            String vm = HostPrefs.videoMode(this);
+            h264Sub.setText(HostPrefs.VIDEO_AUTO.equals(vm)
+                    ? L.t("avto", "auto") + " · " + (HostPrefs.h264Enabled(this) ? "H.264" : "JPEG")
+                    : HostPrefs.VIDEO_H264.equals(vm) ? "H.264" : "JPEG");
+        }
+        if (tlsSub != null) tlsSub.setText(HostPrefs.tlsRequired(this) ? L.t("məcburi", "required") : L.t("avtomatik", "automatic"));
+        if (autoSub != null) autoSub.setText(HostPrefs.autoStart(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
+        if (trustSub != null) trustSub.setText(trustSubText());
+    }
+
+    // ---- small builders for the settings page ----
+    private TextView sectionLabel(String s) {
+        TextView t = Ui.text(this, s, 11, Ui.MUTED, true);
+        t.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), 0, Ui.dp(this, 6));
+        return t;
+    }
+
+    private TextView valueText(String s) { return Ui.text(this, s, 11, Ui.MUTED, false); }
+
+    private View settingsRow(String emoji, String title, TextView value, Runnable onClick) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setBackground(Ui.card(this, Ui.CARD, 13, Ui.BORDER));
+        row.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        TextView ic = Ui.text(this, emoji, 18, Ui.TEXT, false);
+        ic.setPadding(0, 0, Ui.dp(this, 12), 0);
+        row.addView(ic);
+        LinearLayout tb = new LinearLayout(this);
+        tb.setOrientation(LinearLayout.VERTICAL);
+        tb.addView(Ui.text(this, title, 15, Ui.TEXT, true));
+        if (value != null) tb.addView(value);
+        row.addView(tb, new LinearLayout.LayoutParams(0, -2, 1f));
+        row.addView(Ui.text(this, "›", 18, Ui.MUTED, false));
+        row.setOnClickListener(v -> onClick.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Ui.dp(this, 8);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    private View themeModeCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setBackground(Ui.card(this, Ui.CARD, 13, Ui.BORDER));
+        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        card.addView(Ui.text(this, L.t("Tema modu", "Theme mode"), 15, Ui.TEXT, true));
+        LinearLayout seg = new LinearLayout(this);
+        seg.setOrientation(LinearLayout.HORIZONTAL);
+        seg.setBackground(Ui.round(this, Ui.PANEL, 8));
+        seg.setPadding(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+        String[] names = L.isEn() ? Ui.MODE_NAMES_EN : Ui.MODE_NAMES_AZ;
+        for (int i = 0; i < names.length; i++) {
+            final int mi = i;
+            boolean on = Ui.themeMode == i;
+            TextView t = Ui.text(this, names[i], 13, on ? Ui.ACCENT_DARK : Ui.MUTED, on);
+            t.setGravity(Gravity.CENTER);
+            t.setPadding(Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8));
+            if (on) t.setBackground(Ui.round(this, Ui.ACCENT, 6));
+            t.setOnClickListener(v -> {
+                if (Ui.themeMode == mi) return;
+                HostPrefs.setThemeMode(this, mi);
+                applyThemeChange();
+            });
+            seg.addView(t, new LinearLayout.LayoutParams(0, -2, 1f));
+        }
+        LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
+        sl.topMargin = Ui.dp(this, 8);
+        card.addView(seg, sl);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Ui.dp(this, 8);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private View accentCard() {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.HORIZONTAL);
+        card.setGravity(Gravity.CENTER_VERTICAL);
+        card.setBackground(Ui.card(this, Ui.CARD, 13, Ui.BORDER));
+        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+        card.addView(Ui.text(this, L.t("Vurğu rəngi", "Accent colour"), 15, Ui.TEXT, true),
+                new LinearLayout.LayoutParams(0, -2, 1f));
+        LinearLayout dots = new LinearLayout(this);
+        dots.setOrientation(LinearLayout.HORIZONTAL);
+        int d = Ui.dp(this, 26);
+        for (int i = 0; i < Ui.accentCount(); i++) {
+            final int ai = i;
+            int col = Ui.accentOf(i);
+            View dot = new View(this);
+            GradientDrawable g = new GradientDrawable();
+            g.setShape(GradientDrawable.OVAL);
+            g.setColor(col);
+            if (Ui.accentIndex == i) g.setStroke(Ui.dp(this, 2), Ui.TEXT);
+            dot.setBackground(g);
+            dot.setOnClickListener(v -> {
+                if (Ui.accentIndex == ai) return;
+                HostPrefs.setThemeAccent(this, ai);
+                applyThemeChange();
+            });
+            LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(d, d);
+            dl.leftMargin = Ui.dp(this, 6);
+            dots.addView(dot, dl);
+        }
+        card.addView(dots);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = Ui.dp(this, 8);
+        card.setLayoutParams(lp);
+        return card;
+    }
+
+    private void chooseLanguage() {
+        String[] items = {"Azərbaycan", "English"};
+        new AlertDialog.Builder(this, DIALOG_THEME)
+                .setTitle(L.t("Dil seç", "Choose language"))
+                .setItems(items, (dlg, w) -> {
+                    boolean en = (w == 1);
+                    if (en == L.isEn()) return;
+                    L.setEn(this, en);
+                    applyThemeChange();
+                })
+                .show();
+    }
+
+    private void copyAddress() {
+        List<String> ips = localIps();
+        if (ips.isEmpty()) { toast(L.t("İnternet yoxdur", "No internet")); return; }
+        android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("ip", ips.get(0)));
+        toast(L.t("Ünvan kopyalandı", "Address copied"));
     }
 
     @Override
@@ -434,8 +620,12 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ THIS PHONE
     private static final int REQ_PROJECTION = 7, REQ_NOTIF = 8, REQ_STORAGE = 9, REQ_CAMERA = 10;
     private android.widget.Button wizardBtn;
-    private View modeTile, storageTile, soundTile, h264Tile, tlsTile, autoTile, trustTile, qrTile, updTile;
-    private TextView modeSub, soundSub, h264Sub, tlsSub, autoSub, trustSub;
+    private TextView modeSub, soundSub, h264Sub, tlsSub, autoSub, trustSub, langVal, storageSub;
+    private ScrollView mainScroll;
+    private boolean inSettings;
+    private int builtMode, builtAccent;
+    private boolean builtEn;
+    private static boolean reopenSettings;      // survive recreate() after a theme/language change
     private boolean wizardShown;
     private static long lastUpdateCheck;    // per process: elapsedRealtime of the last automatic check
     private boolean pendingAutoStart;
@@ -474,18 +664,7 @@ public class MainActivity extends Activity {
                         "✕ Control is off — the other side will only see the screen"));
         accState.setTextColor(acc ? Ui.GREEN : Ui.ORANGE);
         accBtn.setVisibility(acc ? View.GONE : View.VISIBLE);
-        modeSub.setText(HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this))
-                ? L.t("şifrə ilə", "password") : L.t("soruş", "ask"));
-        storageTile.setVisibility(HostPrefs.storageGranted(this) ? View.GONE : View.VISIBLE);
-        soundTile.setVisibility(AudioCapture.supported() ? View.VISIBLE : View.GONE);
-        soundSub.setText(HostPrefs.audioEnabled(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
-        String vm = HostPrefs.videoMode(this);
-        h264Sub.setText(HostPrefs.VIDEO_AUTO.equals(vm)
-                ? L.t("avto", "auto") + " · " + (HostPrefs.h264Enabled(this) ? "H.264" : "JPEG")
-                : HostPrefs.VIDEO_H264.equals(vm) ? "H.264" : "JPEG");
-        tlsSub.setText(HostPrefs.tlsRequired(this) ? L.t("məcburi", "required") : L.t("avtomatik", "automatic"));
-        autoSub.setText(HostPrefs.autoStart(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
-        trustSub.setText(trustSubText());
+        refreshSettings();      // Qəbul / Səs / Video / Şifrələmə / Avtostart / Etibarlı are on the Settings page now
         if (HostService.running) {
             String c = HostService.activeClient;
             shareState.setText(c != null ? L.t("⚠ ", "⚠ ") + c + L.t(" bu telefonu idarə edir", " is controlling this phone")

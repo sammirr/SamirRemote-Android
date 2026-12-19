@@ -37,6 +37,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         L.load(this);
+        Ui.loadTheme(this);
         hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
         FrameLayout root = new FrameLayout(this);
         SurfaceView sv = new SurfaceView(this);

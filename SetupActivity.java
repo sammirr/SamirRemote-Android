@@ -68,6 +68,7 @@ public class SetupActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         L.load(this);
+        Ui.loadTheme(this);
         skin = PhoneSkin.get(this);
         scan = DeviceScan.get(this);      // first look at what this phone really has, then build the steps
         ScrollView sc = new ScrollView(this);

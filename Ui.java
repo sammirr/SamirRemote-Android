@@ -14,21 +14,59 @@ import android.widget.TextView;
 
 /** Same colors and small helpers as the computer app. */
 final class Ui {
-    // Dark + neon green theme (same as the PC app)
-    static final int BG = Color.parseColor("#0d1110");
-    static final int PANEL = Color.parseColor("#111816");
-    static final int CARD = Color.parseColor("#141b18");
-    static final int CARD_HOVER = Color.parseColor("#1a2420");
-    static final int BORDER = Color.parseColor("#21302a");
-    static final int ACCENT = Color.parseColor("#2BD67A");
-    static final int ACCENT_DARK = Color.parseColor("#06261a");     // text on a green button
-    static final int ACCENT_LINE = Color.parseColor("#552BD67A");   // semi-transparent green border
-    static final int GREEN = Color.parseColor("#1f9d5c");
-    static final int TILEICON = Color.parseColor("#10201a");
-    static final int ORANGE = Color.parseColor("#fb8c00");
-    static final int GRAY = Color.parseColor("#5f7469");
-    static final int TEXT = Color.parseColor("#e8f2ec");
-    static final int MUTED = Color.parseColor("#8da397");
+    // Themeable palette (mutable): set by applyTheme(). Defaults = dark + green.
+    static int BG = Color.parseColor("#0d1110");
+    static int PANEL = Color.parseColor("#111816");
+    static int CARD = Color.parseColor("#141b18");
+    static int CARD_HOVER = Color.parseColor("#1a2420");
+    static int BORDER = Color.parseColor("#21302a");
+    static int ACCENT = Color.parseColor("#2BD67A");
+    static int ACCENT_DARK = Color.parseColor("#06261a");     // text on an accent button
+    static int ACCENT_LINE = Color.parseColor("#552BD67A");   // semi-transparent accent border
+    static int GREEN = Color.parseColor("#2BD67A");
+    static int TILEICON = Color.parseColor("#10201a");
+    static final int ORANGE = Color.parseColor("#fb8c00");    // stays fixed (auto-start marker)
+    static int GRAY = Color.parseColor("#5f7469");
+    static int TEXT = Color.parseColor("#e8f2ec");
+    static int MUTED = Color.parseColor("#8da397");
+
+    // ---- Theme engine ----
+    static int themeMode = 0;      // 0 Qaranlıq (dark), 1 Tünd-boz (dim), 2 Açıq (light)
+    static int accentIndex = 0;    // 0 green, 1 blue, 2 purple, 3 orange, 4 pink, 5 teal
+
+    // per mode: BG, PANEL, CARD, CARD_HOVER, BORDER, TILEICON, TEXT, MUTED, GRAY
+    private static final String[][] MODE_PAL = {
+        {"#0d1110","#111816","#141b18","#1a2420","#21302a","#10201a","#e8f2ec","#8da397","#5f7469"},
+        {"#171b21","#141a20","#20262f","#28303a","#333b45","#1b2a22","#eef2f6","#9aa7b4","#6b7681"},
+        {"#f4f6f8","#eceff2","#ffffff","#e9edf1","#d7dde3","#eaf3ee","#1b232a","#5f6b76","#9aa7b4"},
+    };
+    // per accent: ACCENT, ACCENT_DARK (text on accent)
+    private static final String[][] ACC_PAL = {
+        {"#2BD67A","#06261a"}, {"#3B9EFF","#04203b"}, {"#A878FF","#1e0f3b"},
+        {"#FB8C00","#3b1e00"}, {"#FF5C8A","#3b0f1d"}, {"#28D3C7","#04302d"},
+    };
+
+    static final String[] MODE_NAMES_AZ = {"Qaranlıq", "Tünd-boz", "Açıq"};
+    static final String[] MODE_NAMES_EN = {"Dark", "Dim", "Light"};
+    static int accentCount() { return ACC_PAL.length; }
+    static int accentOf(int i) { return Color.parseColor(ACC_PAL[Math.max(0, Math.min(ACC_PAL.length - 1, i))][0]); }
+
+    static void applyTheme(int mode, int accent) {
+        themeMode = Math.max(0, Math.min(MODE_PAL.length - 1, mode));
+        accentIndex = Math.max(0, Math.min(ACC_PAL.length - 1, accent));
+        String[] m = MODE_PAL[themeMode];
+        BG = Color.parseColor(m[0]); PANEL = Color.parseColor(m[1]); CARD = Color.parseColor(m[2]);
+        CARD_HOVER = Color.parseColor(m[3]); BORDER = Color.parseColor(m[4]); TILEICON = Color.parseColor(m[5]);
+        TEXT = Color.parseColor(m[6]); MUTED = Color.parseColor(m[7]); GRAY = Color.parseColor(m[8]);
+        String[] a = ACC_PAL[accentIndex];
+        ACCENT = Color.parseColor(a[0]); ACCENT_DARK = Color.parseColor(a[1]); GREEN = ACCENT;
+        ACCENT_LINE = (0x55 << 24) | (ACCENT & 0xFFFFFF);   // accent at ~33% alpha
+    }
+
+    /** Load the saved theme and apply it. Call at the top of every Activity's onCreate. */
+    static void loadTheme(Context c) {
+        applyTheme(HostPrefs.themeMode(c), HostPrefs.themeAccent(c));
+    }
 
     private Ui() {}
 

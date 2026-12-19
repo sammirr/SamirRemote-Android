@@ -11,6 +11,7 @@ public class ShareActivity extends Activity {
     protected void onCreate(Bundle b) {
         super.onCreate(b);
         L.load(this);
+        Ui.loadTheme(this);
         Intent i = getIntent();
         CharSequence t = i != null ? i.getCharSequenceExtra(Intent.EXTRA_TEXT) : null;
         String msg;

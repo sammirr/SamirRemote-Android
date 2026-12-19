@@ -39,58 +39,64 @@ public class MainActivity extends Activity {
         Ui.loadTheme(this);
         builtMode = Ui.themeMode; builtAccent = Ui.accentIndex; builtEn = L.isEn();
         pendingAutoStart = getIntent() != null && getIntent().getBooleanExtra("autostart", false);
+        mainScroll = buildMainView();
+        setContentView(mainScroll);
+        if (reopenSettings) { reopenSettings = false; ui.post(this::openSettings); }
+    }
+
+    private ScrollView buildMainView() {
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Ui.BG);
         scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        int p = Ui.dp(this, 18);
+        int p = Ui.dp(this, 14);
         root.setPadding(p, p, p, p);
         scroll.addView(root);
 
         // header
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, "", 26, Ui.TEXT, true);
+        TextView title = Ui.text(this, "", 22, Ui.TEXT, true);
         title.setText(Ui.brand());
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView help = Ui.text(this, "  ?  ", 20, Ui.MUTED, true);
+        TextView help = Ui.text(this, "  ?  ", 18, Ui.MUTED, true);
         help.setOnClickListener(v -> showHelp());
         head.addView(help);
-        TextView gear = Ui.text(this, "  ⚙  ", 22, Ui.MUTED, false);
+        TextView gear = Ui.text(this, "  ⚙  ", 20, Ui.MUTED, false);
         gear.setOnClickListener(v -> openSettings());     // language, theme and all options moved here
         head.addView(gear);
         root.addView(head);
-        TextView sub = Ui.text(this, L.t("Telefondan kompüteri və telefonu idarə et", "Control a computer or phone from your phone"), 14, Ui.MUTED, false);
-        sub.setPadding(0, 0, 0, Ui.dp(this, 18));
+        TextView sub = Ui.text(this, L.t("Telefondan kompüteri və telefonu idarə et", "Control a computer or phone from your phone"), 11.5f, Ui.MUTED, false);
+        sub.setPadding(0, 0, 0, Ui.dp(this, 12));
         root.addView(sub);
 
         // ---- THIS PHONE (like AnyDesk: address + permission)
         LinearLayout me = new LinearLayout(this);
         me.setOrientation(LinearLayout.VERTICAL);
-        me.setBackground(Ui.card(this, Ui.PANEL, 18, Ui.ACCENT_LINE));
+        me.setBackground(Ui.card(this, Ui.PANEL, 14, Ui.ACCENT_LINE));
         me.setPadding(p, p, p, p);
         wizardBtn = Ui.button(this, L.t("🧭 Quraşdırma sihirbazı", "🧭 Setup wizard"), Ui.ACCENT);
         wizardBtn.setOnClickListener(v -> startActivity(new Intent(this, SetupActivity.class)));
         LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, -2);
         wl.bottomMargin = Ui.dp(this, 12);
         me.addView(wizardBtn, wl);
-        me.addView(Ui.text(this, L.t("BU TELEFON", "THIS PHONE"), 13, Ui.MUTED, true));
-        myAddr = Ui.text(this, "", 24, Ui.TEXT, true);
+        me.addView(Ui.text(this, L.t("BU TELEFON", "THIS PHONE"), 11, Ui.MUTED, true));
+        myAddr = Ui.text(this, "", 22, Ui.TEXT, true);
         myAddr.setTextIsSelectable(true);
         me.addView(myAddr);
-        myAddrNote = Ui.text(this, "", 12, Ui.MUTED, false);
+        myAddrNote = Ui.text(this, "", 10.5f, Ui.MUTED, false);
         me.addView(myAddrNote);
-        shareState = Ui.text(this, "", 14, Ui.MUTED, false);
-        shareState.setPadding(0, Ui.dp(this, 10), 0, 0);
+        shareState = Ui.text(this, "", 12, Ui.MUTED, false);
+        shareState.setPadding(0, Ui.dp(this, 8), 0, 0);
         me.addView(shareState);
         shareBtn = Ui.button(this, "", Ui.GREEN);
         shareBtn.setOnClickListener(v -> toggleSharing());
         LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(-1, -2);
         sl.topMargin = Ui.dp(this, 10);
         me.addView(shareBtn, sl);
-        accState = Ui.text(this, "", 13, Ui.MUTED, false);
-        accState.setPadding(0, Ui.dp(this, 10), 0, 0);
+        accState = Ui.text(this, "", 11, Ui.MUTED, false);
+        accState.setPadding(0, Ui.dp(this, 8), 0, 0);
         me.addView(accState);
         accBtn = Ui.button(this, L.t("İdarəyə icazə ver (Əlçatımlılıq)", "Grant control (Accessibility)"), Ui.CARD_HOVER);
         accBtn.setOnClickListener(v -> openAccessibility());
@@ -115,15 +121,15 @@ public class MainActivity extends Activity {
         me.addView(actions, actLp);
         root.addView(me);
         View gap = new View(this);
-        root.addView(gap, new LinearLayout.LayoutParams(-1, Ui.dp(this, 16)));
+        root.addView(gap, new LinearLayout.LayoutParams(-1, Ui.dp(this, 10)));
 
         // connect panel
         LinearLayout panel = new LinearLayout(this);
         panel.setOrientation(LinearLayout.VERTICAL);
-        panel.setBackground(Ui.card(this, Ui.PANEL, 18, Ui.BORDER));
+        panel.setBackground(Ui.card(this, Ui.PANEL, 14, Ui.BORDER));
         panel.setPadding(p, p, p, p);
         panel.addView(Ui.text(this, L.t("BAŞQA CİHAZA QOŞUL (kompüter və ya telefon)",
-                "CONNECT TO ANOTHER DEVICE (computer or phone)"), 13, Ui.MUTED, true));
+                "CONNECT TO ANOTHER DEVICE (computer or phone)"), 11, Ui.MUTED, true));
         address = Ui.input(this, L.t("Ünvan (məs. 192.168.1.20)", "Address (e.g. 192.168.1.20)"));
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
@@ -150,28 +156,26 @@ public class MainActivity extends Activity {
         panel.addView(scan, lp3);
         root.addView(panel);
 
-        TextView devTitle = Ui.text(this, L.t("Cihazlarım", "My devices"), 18, Ui.TEXT, true);
-        devTitle.setPadding(0, Ui.dp(this, 24), 0, Ui.dp(this, 8));
+        TextView devTitle = Ui.text(this, L.t("Cihazlarım", "My devices"), 15, Ui.TEXT, true);
+        devTitle.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 6));
         root.addView(devTitle);
         cards = new LinearLayout(this);
         cards.setOrientation(LinearLayout.VERTICAL);
         root.addView(cards);
-
-        mainScroll = scroll;
-        setContentView(scroll);
-        if (reopenSettings) { reopenSettings = false; ui.post(this::openSettings); }
+        return scroll;
     }
 
     // ---------------------------------------------------------------- Settings page (⚙)
     void openSettings() {
         inSettings = true;
-        setContentView(buildSettingsView());
+        slideSet(buildSettingsView(), true);     // slide in from the right
         refreshSettings();
     }
 
     void closeSettings() {
         inSettings = false;
-        setContentView(mainScroll);
+        slideSet(mainScroll, false);             // slide back to the left
+        refreshHost();
         refresh();
     }
 
@@ -181,10 +185,27 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
-    /** A theme or language change: save it, then rebuild the whole app so every screen is recoloured. */
+    /** A theme or language change: apply it in place and fade — no jarring full-screen restart. */
     private void applyThemeChange() {
-        reopenSettings = true;
-        recreate();
+        L.load(this);
+        Ui.loadTheme(this);                      // re-read the just-saved theme from prefs
+        mainScroll = buildMainView();            // rebuild the main screen with the new colours/language
+        inSettings = true;
+        View sv = buildSettingsView();           // fresh settings with the new colours
+        sv.setAlpha(0f);
+        setContentView(sv);
+        sv.animate().alpha(1f).setDuration(240).start();   // smooth cross-fade, not a white flash
+        refreshSettings();
+        refresh();                               // repopulate the (rebuilt) main screen behind
+    }
+
+    /** setContentView with a short slide + fade so navigation feels smooth. */
+    private void slideSet(View v, boolean fromRight) {
+        setContentView(v);
+        float w = getResources().getDisplayMetrics().widthPixels * 0.12f;
+        v.setTranslationX(fromRight ? w : -w);
+        v.setAlpha(0f);
+        v.animate().translationX(0f).alpha(1f).setDuration(200).start();
     }
 
     private View buildSettingsView() {
@@ -290,31 +311,31 @@ public class MainActivity extends Activity {
 
     // ---- small builders for the settings page ----
     private TextView sectionLabel(String s) {
-        TextView t = Ui.text(this, s, 11, Ui.MUTED, true);
-        t.setPadding(Ui.dp(this, 4), Ui.dp(this, 16), 0, Ui.dp(this, 6));
+        TextView t = Ui.text(this, s, 10.5f, Ui.MUTED, true);
+        t.setPadding(Ui.dp(this, 4), Ui.dp(this, 12), 0, Ui.dp(this, 5));
         return t;
     }
 
-    private TextView valueText(String s) { return Ui.text(this, s, 11, Ui.MUTED, false); }
+    private TextView valueText(String s) { return Ui.text(this, s, 10, Ui.MUTED, false); }
 
     private View settingsRow(String emoji, String title, TextView value, Runnable onClick) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(Ui.card(this, Ui.CARD, 13, Ui.BORDER));
-        row.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
-        TextView ic = Ui.text(this, emoji, 18, Ui.TEXT, false);
-        ic.setPadding(0, 0, Ui.dp(this, 12), 0);
+        row.setBackground(Ui.card(this, Ui.CARD, 12, Ui.BORDER));
+        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 9), Ui.dp(this, 12), Ui.dp(this, 9));
+        TextView ic = Ui.text(this, emoji, 15, Ui.TEXT, false);
+        ic.setPadding(0, 0, Ui.dp(this, 10), 0);
         row.addView(ic);
         LinearLayout tb = new LinearLayout(this);
         tb.setOrientation(LinearLayout.VERTICAL);
-        tb.addView(Ui.text(this, title, 15, Ui.TEXT, true));
+        tb.addView(Ui.text(this, title, 13, Ui.TEXT, true));
         if (value != null) tb.addView(value);
         row.addView(tb, new LinearLayout.LayoutParams(0, -2, 1f));
-        row.addView(Ui.text(this, "›", 18, Ui.MUTED, false));
+        row.addView(Ui.text(this, "›", 15, Ui.MUTED, false));
         row.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = Ui.dp(this, 8);
+        lp.topMargin = Ui.dp(this, 6);
         row.setLayoutParams(lp);
         return row;
     }
@@ -322,9 +343,9 @@ public class MainActivity extends Activity {
     private View themeModeCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(Ui.card(this, Ui.CARD, 13, Ui.BORDER));
-        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
-        card.addView(Ui.text(this, L.t("Tema modu", "Theme mode"), 15, Ui.TEXT, true));
+        card.setBackground(Ui.card(this, Ui.CARD, 12, Ui.BORDER));
+        card.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        card.addView(Ui.text(this, L.t("Tema modu", "Theme mode"), 13, Ui.TEXT, true));
         LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setBackground(Ui.round(this, Ui.PANEL, 8));
@@ -333,9 +354,9 @@ public class MainActivity extends Activity {
         for (int i = 0; i < names.length; i++) {
             final int mi = i;
             boolean on = Ui.themeMode == i;
-            TextView t = Ui.text(this, names[i], 13, on ? Ui.ACCENT_DARK : Ui.MUTED, on);
+            TextView t = Ui.text(this, names[i], 11.5f, on ? Ui.ACCENT_DARK : Ui.MUTED, on);
             t.setGravity(Gravity.CENTER);
-            t.setPadding(Ui.dp(this, 6), Ui.dp(this, 8), Ui.dp(this, 6), Ui.dp(this, 8));
+            t.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
             if (on) t.setBackground(Ui.round(this, Ui.ACCENT, 6));
             t.setOnClickListener(v -> {
                 if (Ui.themeMode == mi) return;
@@ -357,13 +378,13 @@ public class MainActivity extends Activity {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.HORIZONTAL);
         card.setGravity(Gravity.CENTER_VERTICAL);
-        card.setBackground(Ui.card(this, Ui.CARD, 13, Ui.BORDER));
-        card.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
-        card.addView(Ui.text(this, L.t("Vurğu rəngi", "Accent colour"), 15, Ui.TEXT, true),
+        card.setBackground(Ui.card(this, Ui.CARD, 12, Ui.BORDER));
+        card.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        card.addView(Ui.text(this, L.t("Vurğu rəngi", "Accent colour"), 13, Ui.TEXT, true),
                 new LinearLayout.LayoutParams(0, -2, 1f));
         LinearLayout dots = new LinearLayout(this);
         dots.setOrientation(LinearLayout.HORIZONTAL);
-        int d = Ui.dp(this, 26);
+        int d = Ui.dp(this, 22);
         for (int i = 0; i < Ui.accentCount(); i++) {
             final int ai = i;
             int col = Ui.accentOf(i);

@@ -109,12 +109,12 @@ final class Ui {
         b.setText(s);
         b.setAllCaps(false);
         b.setTextColor(color == ACCENT ? ACCENT_DARK : TEXT);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setStateListAnimator(null);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
-                color == ACCENT ? round(c, color, 12) : card(c, color, 12, BORDER), null));
-        b.setPadding(dp(c, 16), dp(c, 10), dp(c, 16), dp(c, 10));
+                color == ACCENT ? round(c, color, 10) : card(c, color, 10, BORDER), null));
+        b.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));
         b.setGravity(Gravity.CENTER);
         return b;
     }
@@ -125,9 +125,9 @@ final class Ui {
         e.setHintTextColor(GRAY);
         e.setTextColor(TEXT);
         e.setSingleLine(true);
-        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        e.setBackground(card(c, CARD, 12, BORDER));
-        e.setPadding(dp(c, 14), dp(c, 12), dp(c, 14), dp(c, 12));
+        e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        e.setBackground(card(c, CARD, 10, BORDER));
+        e.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
         return e;
     }
 }

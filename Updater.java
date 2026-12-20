@@ -136,8 +136,8 @@ public final class Updater {
                     if (!silent) {
                         String msg;
                         if (rc == 404 || rc == 200)
-                            msg = L.t("GitHub-da APK olan Release tapılmadı (" + REPO + "). Actions-da workflow-un sonuna qədər (yaşıl) bitdiyini yoxla.",
-                                      "No release with an APK found on GitHub (" + REPO + "). Check the Actions workflow finished (green).");
+                            msg = L.t("GitHub-da APK olan Release tapılmadı ({0}). Actions-da workflow-un sonuna qədər (yaşıl) bitdiyini yoxla.",
+                                      "No release with an APK found on GitHub ({0}). Check the Actions workflow finished (green).").replace("{0}", REPO);
                         else if (rc == -1)
                             msg = L.t("İnternet yoxdur və ya GitHub açılmır.", "No internet or GitHub unreachable.");
                         else if (rc == 403 || rc == 429)

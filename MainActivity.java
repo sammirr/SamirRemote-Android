@@ -303,7 +303,7 @@ public class MainActivity extends Activity {
                                 PhoneSkin sk = PhoneSkin.get(this);
                                 String path = sk.autostartPath();
                                 if (path != null) {
-                                    Toast.makeText(this, L.t(sk.brand + "-da bunun işləməsi üçün: ", "On " + sk.brand + " this also needs: ")
+                                    Toast.makeText(this, L.t("{0}-da bunun işləməsi üçün: ", "On {0} this also needs: ").replace("{0}", sk.brand)
                                             + path, Toast.LENGTH_LONG).show();
                                     PhoneSkin.startFirst(this, sk.autostartIntents(this));
                                 }
@@ -1323,7 +1323,7 @@ public class MainActivity extends Activity {
                 if (Trust.Store.expired(d, days)) exp = L.t("müddəti bitib", "expired");
                 else if (days > 0) {
                     long left = Math.max(1, (d.added + days * 86_400_000L - System.currentTimeMillis() + 86_399_999L) / 86_400_000L);
-                    exp = L.t(left + " gün qalıb", left + " days left");
+                    exp = L.t("{0} gün qalıb", "{0} days left").replace("{0}", String.valueOf(left));
                 } else exp = L.t("müddətsiz", "no expiry");
                 String ago = android.text.format.DateUtils.getRelativeTimeSpanString(d.last, System.currentTimeMillis(),
                         android.text.format.DateUtils.MINUTE_IN_MILLIS).toString();
@@ -1332,8 +1332,8 @@ public class MainActivity extends Activity {
                 android.widget.Button del = Ui.button(this, L.t("Sil", "Remove"), Ui.ACCENT);
                 final String id = d.id, nm = d.name;
                 del.setOnClickListener(v -> new AlertDialog.Builder(this, DIALOG_THEME)
-                        .setMessage(L.t("\"" + nm + "\" etibarlı cihazlardan silinsin? Növbəti dəfə şifrə soruşulacaq.",
-                                "Remove \"" + nm + "\" from the trusted devices? It will be asked for the password next time."))
+                        .setMessage(L.t("\"{0}\" etibarlı cihazlardan silinsin? Növbəti dəfə şifrə soruşulacaq.",
+                                "Remove \"{0}\" from the trusted devices? It will be asked for the password next time.").replace("{0}", nm))
                         .setPositiveButton(L.t("Sil", "Remove"), (dd, w) -> {
                             store.remove(id);
                             fill[0].run();

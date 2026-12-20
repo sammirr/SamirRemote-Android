@@ -126,7 +126,15 @@ final class HostPrefs {
     }
 
     static String lang(Context c) {
-        return p(c).getString("lang", "en");             // new install → English first; "az" or "en"
+        android.content.SharedPreferences pr = p(c);
+        if (pr.contains("lang")) return pr.getString("lang", "en");   // user has chosen → keep it
+        return deviceLang();                                          // first launch → follow the device language
+    }
+
+    /** Device UI language mapped to a supported one; anything else → English. */
+    static String deviceLang() {
+        String l = java.util.Locale.getDefault().getLanguage();       // "az", "tr", "ru", "en", …
+        return ("az".equals(l) || "tr".equals(l) || "ru".equals(l)) ? l : "en";
     }
 
     static void setLang(Context c, String lang) {

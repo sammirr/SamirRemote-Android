@@ -318,8 +318,8 @@ public class SetupActivity extends Activity {
         }
         if (ask && brandPopup) {
             r.add(manual("popup", L.t("“İcazə ver” pəncərəsi", "The \"Allow\" window"),
-                    L.t(brand + "-da kimsə qoşulanda “İcazə ver” pəncərəsi yalnız bu icazə ilə ekranda açılır.",
-                            "On " + brand + " the \"Allow\" window opens on screen only with this permission."),
+                    L.t("{0}-da kimsə qoşulanda “İcazə ver” pəncərəsi yalnız bu icazə ilə ekranda açılır.",
+                            "On {0} the \"Allow\" window opens on screen only with this permission.").replace("{0}", brand),
                     pp, L.t("İcazə pəncərəsi", "Allow window"), L.t("Aç", "Open"),
                     () -> openScanned(scan.popup,
                             L.t("👇 Arxa fonda pəncərə → İcazə ver", "👇 Background pop-ups → Allow"), pp,
@@ -347,8 +347,8 @@ public class SetupActivity extends Activity {
         }
         if (skin.needsRecentsLock()) {
             Req lk = manual("recents_lock", L.t("Son tətbiqlərdə kilidlə 🔒", "Lock in Recents 🔒"),
-                    L.t(brand + "-un “hamısını təmizlə” düyməsi proqramı bağlamasın deyə.",
-                            "So " + brand + "'s “clear all” doesn't close the app."),
+                    L.t("{0}-un “hamısını təmizlə” düyməsi proqramı bağlamasın deyə.",
+                            "So {0}'s “clear all” doesn't close the app.").replace("{0}", brand),
                     skin.recentsLockHow(), L.t("Kilid", "Lock"), null, null, true);
             lk.auto = false;
             r.add(lk);
@@ -446,12 +446,10 @@ public class SetupActivity extends Activity {
         if (!on && rs != PhoneSkin.Restrict.NONE) {
             q.more = L.t("Yenə alınmırsa: SamirBeam-ı sil və APK-nı brauzerdən/Telegram-dan YOX, Fayl menecerindən "
                             + "(Yükləmələr) aç və qur — çox telefonda kilid ümumiyyətlə qoyulmur.\n"
-                            + "Kompüterdə ADB varsa: adb shell appops set " + getPackageName()
-                            + " ACCESS_RESTRICTED_SETTINGS allow",
+                            + "Kompüterdə ADB varsa: adb shell appops set {0} ACCESS_RESTRICTED_SETTINGS allow",
                     "Still stuck: uninstall SamirBeam and install the APK from the File manager (Downloads), NOT from "
                             + "the browser/Telegram — on many phones the lock isn't applied then.\n"
-                            + "With ADB on a computer: adb shell appops set " + getPackageName()
-                            + " ACCESS_RESTRICTED_SETTINGS allow");
+                            + "With ADB on a computer: adb shell appops set {0} ACCESS_RESTRICTED_SETTINGS allow").replace("{0}", getPackageName());
         }
         return q;
     }

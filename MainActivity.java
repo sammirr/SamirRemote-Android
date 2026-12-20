@@ -469,7 +469,7 @@ public class MainActivity extends Activity {
         seg.setOrientation(LinearLayout.HORIZONTAL);
         seg.setBackground(Ui.round(this, Ui.PANEL, 8));
         seg.setPadding(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
-        String[] names = L.isEn() ? Ui.MODE_NAMES_EN : Ui.MODE_NAMES_AZ;
+        String[] names = { L.t("Qaranlıq", "Dark"), L.t("Tünd-boz", "Dim"), L.t("Açıq", "Light") };
         for (int i = 0; i < names.length; i++) {
             final int mi = i;
             boolean on = Ui.themeMode == i;

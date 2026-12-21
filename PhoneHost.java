@@ -305,10 +305,13 @@ public final class PhoneHost {
         Session cur = session;
         if (cur == null) return;
         long idle = System.currentTimeMillis() - cur.lastAckAt;
-        // Identify the client by its device id, NOT its IP: relay clients all share the relay server's IP,
-        // so an IP match would wrongly treat two different controllers as the same device.
-        boolean sameClient = newDevId != null && newDevId.equals(cur.devId);
-        if (!sameClient && idle <= 12000) return;              // a different, still-alive client — leave it (stays "busy")
+        // Identify the client by device id (relay clients all share the relay server's IP, so an IP match
+        // would wrongly treat two different controllers as the same device). A direct (non-relay) IP match
+        // still counts as the same device reconnecting. Otherwise only a genuinely dead session is evicted.
+        boolean sameDev = newDevId != null && newDevId.equals(cur.devId);
+        boolean sameAddr = newIp != null && newIp.equals(cur.ip) && !newIp.equals(Relay.HOST);
+        boolean dead = idle > 12000;
+        if (!sameDev && !sameAddr && !dead) return;            // a different, still-alive client — leave it (stays "busy")
         cur.close();                                           // close the socket → the blocked read returns
         for (int i = 0; i < 60 && session != null; i++) {
             try { Thread.sleep(25); } catch (InterruptedException e) { break; }

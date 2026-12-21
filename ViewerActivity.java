@@ -63,6 +63,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private View waitBox, keysRow, phoneRow;
     private LinearLayout lostButtons;                // on-screen Back / Try-again buttons on the red "lost" screen
     private Button lostPrimary;
+    private LinearLayout deviceChip;                 // pill: ● device name · status
+    private TextView chipDot, chipText, infoBox;     // status dot, chip label, rounded ⚠ info card
     private BeamView beam;
     private Button soundBtn;
     private boolean soundOn = true;
@@ -122,6 +124,34 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         waitText.setGravity(Gravity.CENTER);
         waitText.setPadding(Ui.dp(this, 24), Ui.dp(this, 12), Ui.dp(this, 24), 0);
         wb.addView(waitText);
+
+        deviceChip = new LinearLayout(this);             // ● device name · status pill (which device, and why)
+        deviceChip.setOrientation(LinearLayout.HORIZONTAL);
+        deviceChip.setGravity(Gravity.CENTER_VERTICAL);
+        deviceChip.setVisibility(View.GONE);
+        deviceChip.setBackground(Ui.card(this, 0x33000000, 16, Ui.BORDER));
+        deviceChip.setPadding(Ui.dp(this, 12), Ui.dp(this, 6), Ui.dp(this, 14), Ui.dp(this, 6));
+        chipDot = Ui.text(this, "●", 11, Ui.ORANGE, false);
+        chipDot.setPadding(0, 0, Ui.dp(this, 7), 0);
+        deviceChip.addView(chipDot);
+        chipText = Ui.text(this, "", 13, Ui.TEXT, false);
+        deviceChip.addView(chipText);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
+        clp.topMargin = Ui.dp(this, 14);
+        clp.gravity = Gravity.CENTER;
+        wb.addView(deviceChip, clp);
+
+        infoBox = Ui.text(this, "", 13, Ui.TEXT, false);   // rounded ⚠ card: which side the problem is on
+        infoBox.setVisibility(View.GONE);
+        infoBox.setBackground(Ui.card(this, 0x22000000, 12, Ui.BORDER));
+        infoBox.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
+        infoBox.setLineSpacing(Ui.dp(this, 3), 1f);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(-1, -2);
+        ilp.topMargin = Ui.dp(this, 18);
+        ilp.leftMargin = Ui.dp(this, 28);
+        ilp.rightMargin = Ui.dp(this, 28);
+        wb.addView(infoBox, ilp);
+
         lostButtons = new LinearLayout(this);            // shown only on a terminal "lost" screen (no popup dialog)
         lostButtons.setOrientation(LinearLayout.HORIZONTAL);
         lostButtons.setGravity(Gravity.CENTER);
@@ -413,7 +443,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private void connect(boolean useSaved) {
         if (connecting || proto != null) return;     // 5.5: a second parallel connection evicts the old one on the PC → endless drops
         connecting = true;
-        hideLostButtons();                            // a new attempt is starting — drop the terminal buttons
+        hideLostButtons();                            // a new attempt is starting — drop the terminal UI
+        hideLostChip();
+        if (infoBox != null) infoBox.setVisibility(View.GONE);
         waitBox.setVisibility(View.VISIBLE);
         if (autoRetries == 0) {
             waitBox.animate().cancel();
@@ -510,7 +542,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                         connect(false);
                     });
                 } else {
-                    fail(e.getMessage(), true);           // ConnectError carries a definite reason (busy, rejected, …)
+                    fail(e.getMessage(), true, e.code);   // ConnectError carries a definite reason (busy, rejected, …)
                 }
             } catch (Exception e) {
                 connecting = false;
@@ -687,9 +719,24 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     // ------------------------------------------------------------ 5.9: whose side is the problem on?
-    private String lostBase = "";
+    private CharSequence lostBase = "";
     private String faultNote = "";
     private int diagId;
+
+    /** Headline with an optional muted subtitle under it (bold title + reason), like the mockup. */
+    private CharSequence headline(String title, String subtitle) {
+        if (subtitle == null || subtitle.isEmpty()) {
+            android.text.SpannableString t = new android.text.SpannableString(title);
+            t.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, title.length(), 0);
+            return t;
+        }
+        android.text.SpannableString sp = new android.text.SpannableString(title + "\n" + subtitle);
+        int s = title.length() + 1;
+        sp.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, title.length(), 0);
+        sp.setSpan(new android.text.style.RelativeSizeSpan(0.8f), s, sp.length(), 0);
+        sp.setSpan(new android.text.style.ForegroundColorSpan(0xFFC99A9A), s, sp.length(), 0);
+        return sp;
+    }
 
     /** Show the on-screen buttons on the red "lost" screen (replaces the old pop-up dialog). */
     private void showLostButtons(String primaryLabel, Runnable primaryAction) {
@@ -703,18 +750,47 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (lostButtons != null) lostButtons.setVisibility(View.GONE);
     }
 
-    private void setLostText(String base) {
+    /** Saved name of the device we're connecting to (falls back to the address). */
+    private String deviceLabel() {
+        Devices.Device d = Devices.get(this, host, port);
+        if (d != null && d.title() != null && !d.title().isEmpty()) return d.title();
+        return host;
+    }
+
+    /** Show the "● name · status" pill on the lost screen. statusWord/dotColor may say "busy", etc. */
+    private void showLostChip(String statusWord, int dotColor) {
+        if (deviceChip == null) return;
+        chipDot.setTextColor(dotColor);
+        chipText.setText(statusWord == null || statusWord.isEmpty()
+                ? deviceLabel() : deviceLabel() + "  ·  " + statusWord);
+        deviceChip.setVisibility(View.VISIBLE);
+    }
+
+    private void hideLostChip() {
+        if (deviceChip != null) deviceChip.setVisibility(View.GONE);
+    }
+
+    private void setLostText(CharSequence base) {
         lostBase = base;
+        waitText.setText(base);                              // headline only; the ⚠ detail lives in its own card
+        if (infoBox == null) return;
         if (faultNote.isEmpty()) {
-            waitText.setText(base);
+            infoBox.setVisibility(View.GONE);
             return;
         }
-        // 6.2: the ⚠ line is yellow and bold — so whose side the problem is on shows at once
-        android.text.SpannableString sp = new android.text.SpannableString(base + "\n\n" + faultNote);
-        int st = base.length() + 2;
-        sp.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFD27A), st, sp.length(), 0);
-        sp.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), st, sp.length(), 0);
-        waitText.setText(sp);
+        // rounded info card: the "⚠ … :" part bold-yellow, the explanation after it muted (like the mockup)
+        infoBox.setTextColor(0xFFC2A3A3);
+        int sep = faultNote.indexOf(": ");
+        if (sep > 0) {
+            android.text.SpannableString sp = new android.text.SpannableString(faultNote);
+            sp.setSpan(new android.text.style.ForegroundColorSpan(0xFFFFD27A), 0, sep + 1, 0);
+            sp.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, sep + 1, 0);
+            infoBox.setText(sp);
+        } else {
+            infoBox.setTextColor(0xFFFFD27A);
+            infoBox.setText(faultNote);
+        }
+        infoBox.setVisibility(View.VISIBLE);
     }
 
     /** In the background: does this phone have internet? If yes the problem is on the remote, if not it's on this phone. */
@@ -762,24 +838,32 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         }).start();
     }
 
-    private void fail(String msg) { fail(msg, false); }
+    private void fail(String msg) { fail(msg, false, null); }
+    private void fail(String msg, boolean definitive) { fail(msg, definitive, null); }
 
-    /** Red animated "couldn't connect" screen (no pop-up). definitive = the reason is known (e.g. busy),
-     *  so show it as-is; otherwise run a side-diagnosis (which phone/computer is the problem on). */
-    private void fail(String msg, boolean definitive) {
+    /** Red animated "couldn't connect" screen (no pop-up). definitive = reason is known (code carries it:
+     *  "busy", "rejected"…); otherwise run a side-diagnosis (which phone/computer is the problem on). */
+    private void fail(String msg, boolean definitive, String code) {
         ui.post(() -> {
             if (isFinishing()) return;
             Fx.play(this, Fx.LOST);
             showLostBackdrop();
             beam.play(BeamView.LOST, null);
-            String base = msg != null && !msg.isEmpty() ? msg : L.t("Qoşulmaq olmadı", "Couldn't connect");
-            if (definitive) {
+            beam.setFault(BeamView.FAULT_UNKNOWN);
+            if ("busy".equals(code)) {
+                faultNote = L.t("⚠ Başqa cihaz onu idarə edir: boşalan kimi yenidən qoşula bilərsən.",
+                                "⚠ Another device is controlling it: reconnect once it's free.");
+                setLostText(headline(L.t("Qoşulmaq olmadı", "Couldn't connect"),
+                        msg != null && !msg.isEmpty() ? msg : L.t("Bu cihaz başqa bağlantıdadır.", "This device is busy.")));
+                showLostChip(L.t("məşğul", "busy"), Ui.ORANGE);
+            } else if (definitive) {
                 faultNote = "";                              // the reason is already certain — no guess
-                beam.setFault(BeamView.FAULT_UNKNOWN);
-                setLostText(base);
+                setLostText(headline(L.t("Qoşulmaq olmadı", "Couldn't connect"), msg));
+                showLostChip(null, 0xFF9A9A9A);
             } else {
-                setLostText(base);
-                diagnose(false);                             // append the ⚠ which-side line
+                setLostText(L.t("Qoşulmaq olmadı", "Couldn't connect"));
+                showLostChip(null, 0xFF9A9A9A);
+                diagnose(false);                             // fills the ⚠ which-side card
             }
             showLostButtons(L.t("Yenidən cəhd et", "Try again"), () -> connect(true));
         });
@@ -881,7 +965,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 qualityDot.setTextColor(Ui.ORANGE);
                 showLostBackdrop();
                 beam.play(BeamView.LOST, null);
-                setLostText(lastCloseReason != null ? lastCloseReason : L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection."));
+                setLostText(headline(L.t("Bağlantı kəsildi", "Disconnected"),
+                        lastCloseReason != null ? lastCloseReason : L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection.")));
+                showLostChip(null, 0xFF9A9A9A);
                 diagnose(true);
                 showLostButtons(L.t("Yenidən qoşul", "Reconnect"), () -> {
                     autoRetries = 0;
@@ -923,6 +1009,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             showLostBackdrop();
             beam.play(BeamView.LOST, null);
             setLostText(L.t("Avtomatik yenidən qoşulma alınmadı", "Automatic reconnect failed"));
+            showLostChip(null, 0xFF9A9A9A);
             diagnose(false);
             showLostButtons(L.t("Yenidən qoşul", "Reconnect"), () -> {
                 autoRetries = 0;

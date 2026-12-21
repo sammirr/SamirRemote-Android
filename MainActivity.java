@@ -979,6 +979,10 @@ public class MainActivity extends Activity {
             TextView addr = Ui.text(this, d.address() + L.t("  ·  yoxlanılır…", "  ·  checking…"), 13, Ui.MUTED, false);
             col.addView(addr);
             card.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
+            Waves waves = new Waves(this);                       // animated "busy" indicator (shown only while busy)
+            LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 18));
+            wlp.leftMargin = Ui.dp(this, 6);
+            card.addView(waves, wlp);
             card.setOnClickListener(v -> openViewer(d.host, d.port, d.type()));
             card.setOnLongClickListener(v -> {
                 deviceMenu(d);
@@ -1006,11 +1010,13 @@ public class MainActivity extends Activity {
                             boolean busy = "busy".equals(st[0]);
                             dot.setTextColor(busy ? Ui.ORANGE : Ui.GREEN);
                             addr.setText(d.address() + "  ·  " + (busy ? L.t("məşğuldur", "busy") : L.t("onlayn", "online")) + batt);
+                            waves.setRunning(busy);              // animate waves while the device is being controlled
                             break;
                         }
                         default:
                             dot.setTextColor(Ui.GRAY);
                             addr.setText(d.address() + "  ·  " + L.t("oflayn (", "offline (") + reason(st[1]) + ")");
+                            waves.setRunning(false);
                     }
                 });
             });

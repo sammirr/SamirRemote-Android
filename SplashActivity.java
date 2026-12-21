@@ -16,6 +16,7 @@ import android.widget.TextView;
 /** Splash screen (5.8): SplashView animation. No sound. Tap to skip. */
 public class SplashActivity extends Activity {
     private static final long SHOW_MS = 1500;
+    private static boolean splashShown = false;   // play the intro once per process: skip while the app stays in recents; replay after it's removed (process killed)
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private boolean went;
@@ -24,6 +25,14 @@ public class SplashActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (splashShown) {                         // warm start (app still in memory) → straight to the app, no intro
+            went = true;
+            startActivity(new Intent(this, MainActivity.class));
+            overridePendingTransition(0, 0);
+            finish();
+            return;
+        }
+        splashShown = true;
         L.load(this);
         Ui.loadTheme(this);
         LinearLayout root = new LinearLayout(this);

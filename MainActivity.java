@@ -35,6 +35,7 @@ public class MainActivity extends Activity {
     private LinearLayout cards;
     private EditText address;
     private int generation;
+    private final java.util.List<Runnable> cardProbes = new java.util.ArrayList<>();   // re-run to refresh each device card without rebuilding
 
     @Override
     protected void onCreate(Bundle b) {
@@ -609,6 +610,8 @@ public class MainActivity extends Activity {
         }
         refresh();
         ui.post(hostTicker);
+        ui.removeCallbacks(cardTicker);
+        ui.postDelayed(cardTicker, 1500);                // first re-probe soon (clears "busy" left after returning from a session)
         ui.postDelayed(this::pushClipboardToController, 400);
         if (pendingAutoStart) {                  // opened from the boot notification → start sharing
             pendingAutoStart = false;
@@ -779,6 +782,7 @@ public class MainActivity extends Activity {
         generation++;
         pool.shutdownNow();
         ui.removeCallbacks(hostTicker);
+        ui.removeCallbacks(cardTicker);
     }
 
     // ------------------------------------------------------------ THIS PHONE
@@ -802,6 +806,15 @@ public class MainActivity extends Activity {
         public void run() {
             refreshHost();
             ui.postDelayed(this, 1500);
+        }
+    };
+
+    // re-probe every device card on a timer so a stale status (e.g. "busy" left over after a session) self-corrects
+    private final Runnable cardTicker = new Runnable() {
+        @Override
+        public void run() {
+            if (pool != null) for (Runnable p : cardProbes) p.run();
+            ui.postDelayed(this, 3000);
         }
     };
 
@@ -953,6 +966,7 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ kartlar
     private void refresh() {
         final int gen = ++generation;
+        cardProbes.clear();
         cards.removeAllViews();
         List<Devices.Device> list = Devices.load(this);
         if (list.isEmpty()) {
@@ -993,7 +1007,7 @@ public class MainActivity extends Activity {
             lp.bottomMargin = Ui.dp(this, 10);
             cards.addView(card, lp);
 
-            pool.execute(() -> {
+            Runnable probe = () -> pool.execute(() -> {
                 String[] st = Proto.probe(d.host, d.port, 2500);
                 ui.post(() -> {
                     if (gen != generation) return;
@@ -1024,6 +1038,8 @@ public class MainActivity extends Activity {
                     }
                 });
             });
+            probe.run();                       // probe now…
+            cardProbes.add(probe);             // …and let the ticker re-probe it (no rebuild → no flicker)
         }
         TextView hint = Ui.text(this, L.t("Karta uzun bas: adını dəyiş, şifrəni unut, sil.",
                 "Long-press a card: rename, forget password, delete."), 12, Ui.GRAY, false);

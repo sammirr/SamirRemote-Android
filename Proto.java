@@ -178,7 +178,12 @@ public final class Proto {
 
     public static Proto connect(String host, int port, KeyProvider keys, String clientName,
                                 Runnable onWaiting, int timeoutMs, boolean useTls, TrustOpts trust) throws Exception {
-        Socket s = Relay.openSocket(host, port, timeoutMs);   // direct IP, or relay by 9-digit id
+        Socket s;
+        try {
+            s = Relay.openSocket(host, port, timeoutMs);   // direct IP, or relay by 9-digit id
+        } catch (RelayBusyException be) {                  // relay: device online but already in a session
+            throw new ConnectError("busy", L.t("Bu cihaz hazırda başqa bağlantıdadır.", "This device is busy with another connection."));
+        }
         if (useTls) {
             for (int attempt = 0; attempt < 2; attempt++) {  // TLS twice — a transient error shouldn't drop us to plain text
                 try {
@@ -273,6 +278,8 @@ public final class Proto {
             Map<String, Object> inf = Json.parseObj(m.data);
             return new String[]{Json.bool(inf.get("busy")) ? "busy" : "online", Json.text(inf.get("name"), ""),
                     Json.bool(inf.get("phone")) ? "1" : "", String.valueOf(Json.num(inf.get("battery"), -1))};
+        } catch (RelayBusyException e) {
+            return new String[]{"busy", ""};                // relay: device online but in a session (len 2 → keep saved icon/type)
         } catch (ConnectException e) {
             return new String[]{"offline", "refused"};
         } catch (SocketTimeoutException e) {

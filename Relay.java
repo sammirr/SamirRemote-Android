@@ -2,6 +2,7 @@ package az.samir.remote;
 
 import android.content.Context;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.ConnectException;
@@ -56,6 +57,10 @@ final class Relay {
         s.setSoTimeout(timeoutMs);
         String resp = readLine(s.getInputStream());
         s.setSoTimeout(0);
+        if (resp != null && resp.startsWith("ERR busy")) {
+            try { s.close(); } catch (Exception ignored) {}
+            throw new RelayBusyException();                 // device online but in a session → "busy"
+        }
         if (resp == null || !resp.startsWith("OK")) {
             try { s.close(); } catch (Exception ignored) {}
             throw new ConnectException("relay: host offline");
@@ -109,3 +114,6 @@ final class RelayId {
                 : id;
     }
 }
+
+/** Thrown when the relay reports the device exists but is in a session ("ERR busy"). */
+class RelayBusyException extends IOException { }

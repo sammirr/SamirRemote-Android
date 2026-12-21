@@ -61,6 +61,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private TextView status, waitText, qualityDot;
     private int autoRetries;
     private View waitBox, keysRow, phoneRow;
+    private LinearLayout lostButtons;                // on-screen Back / Try-again buttons on the red "lost" screen
+    private Button lostPrimary;
     private BeamView beam;
     private Button soundBtn;
     private boolean soundOn = true;
@@ -120,6 +122,20 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         waitText.setGravity(Gravity.CENTER);
         waitText.setPadding(Ui.dp(this, 24), Ui.dp(this, 12), Ui.dp(this, 24), 0);
         wb.addView(waitText);
+        lostButtons = new LinearLayout(this);            // shown only on a terminal "lost" screen (no popup dialog)
+        lostButtons.setOrientation(LinearLayout.HORIZONTAL);
+        lostButtons.setGravity(Gravity.CENTER);
+        lostButtons.setVisibility(View.GONE);
+        Button lb = Ui.button(this, L.t("Geri", "Back"), Ui.CARD);
+        lb.setFocusable(false);
+        lb.setOnClickListener(v -> finish());
+        lostPrimary = Ui.button(this, L.t("Yenidən cəhd et", "Try again"), Ui.ACCENT);
+        lostPrimary.setFocusable(false);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
+        blp.setMargins(Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 6), 0);
+        lostButtons.addView(lb, blp);
+        lostButtons.addView(lostPrimary, blp);
+        wb.addView(lostButtons);
         waitBox = wb;
         stage.addView(wb, new FrameLayout.LayoutParams(-1, -1));
 
@@ -397,6 +413,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private void connect(boolean useSaved) {
         if (connecting || proto != null) return;     // 5.5: a second parallel connection evicts the old one on the PC → endless drops
         connecting = true;
+        hideLostButtons();                            // a new attempt is starting — drop the terminal buttons
         waitBox.setVisibility(View.VISIBLE);
         if (autoRetries == 0) {
             waitBox.animate().cancel();
@@ -493,7 +510,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                         connect(false);
                     });
                 } else {
-                    fail(e.getMessage());
+                    fail(e.getMessage(), true);           // ConnectError carries a definite reason (busy, rejected, …)
                 }
             } catch (Exception e) {
                 connecting = false;
@@ -674,6 +691,18 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private String faultNote = "";
     private int diagId;
 
+    /** Show the on-screen buttons on the red "lost" screen (replaces the old pop-up dialog). */
+    private void showLostButtons(String primaryLabel, Runnable primaryAction) {
+        if (lostButtons == null) return;
+        lostPrimary.setText(primaryLabel);
+        lostPrimary.setOnClickListener(v -> primaryAction.run());
+        lostButtons.setVisibility(View.VISIBLE);
+    }
+
+    private void hideLostButtons() {
+        if (lostButtons != null) lostButtons.setVisibility(View.GONE);
+    }
+
     private void setLostText(String base) {
         lostBase = base;
         if (faultNote.isEmpty()) {
@@ -733,21 +762,26 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         }).start();
     }
 
-    private void fail(String msg) {
+    private void fail(String msg) { fail(msg, false); }
+
+    /** Red animated "couldn't connect" screen (no pop-up). definitive = the reason is known (e.g. busy),
+     *  so show it as-is; otherwise run a side-diagnosis (which phone/computer is the problem on). */
+    private void fail(String msg, boolean definitive) {
         ui.post(() -> {
             if (isFinishing()) return;
             Fx.play(this, Fx.LOST);
             showLostBackdrop();
             beam.play(BeamView.LOST, null);
-            setLostText(L.t("Qoşulmaq olmadı", "Couldn't connect"));
-            diagnose(false);
-            new AlertDialog.Builder(this, DLG)
-                    .setTitle(L.t("Qoşulmaq olmadı", "Couldn't connect"))
-                    .setMessage(msg)
-                    .setPositiveButton(L.t("Yenidən cəhd et", "Try again"), (d, w) -> connect(true))
-                    .setNegativeButton(L.t("Geri", "Back"), (d, w) -> finish())
-                    .setOnCancelListener(d -> finish())
-                    .show();
+            String base = msg != null && !msg.isEmpty() ? msg : L.t("Qoşulmaq olmadı", "Couldn't connect");
+            if (definitive) {
+                faultNote = "";                              // the reason is already certain — no guess
+                beam.setFault(BeamView.FAULT_UNKNOWN);
+                setLostText(base);
+            } else {
+                setLostText(base);
+                diagnose(false);                             // append the ⚠ which-side line
+            }
+            showLostButtons(L.t("Yenidən cəhd et", "Try again"), () -> connect(true));
         });
     }
 
@@ -849,16 +883,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 beam.play(BeamView.LOST, null);
                 setLostText(lastCloseReason != null ? lastCloseReason : L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection."));
                 diagnose(true);
-                new AlertDialog.Builder(this, DLG)
-                        .setTitle(L.t("Bağlantı kəsildi", "Disconnected"))
-                        .setMessage(lastCloseReason != null ? lastCloseReason : L.t("Qarşı tərəf bağlantını kəsdi.", "The other side ended the connection."))
-                        .setPositiveButton(L.t("Yenidən qoşul", "Reconnect"), (d, w) -> {
-                            autoRetries = 0;
-                            connect(true);
-                        })
-                        .setNegativeButton(L.t("Geri", "Back"), (d, w) -> finish())
-                        .setOnCancelListener(d -> finish())
-                        .show();
+                showLostButtons(L.t("Yenidən qoşul", "Reconnect"), () -> {
+                    autoRetries = 0;
+                    connect(true);
+                });
             });
             return;
         }
@@ -894,22 +922,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             Fx.play(this, Fx.LOST);
             showLostBackdrop();
             beam.play(BeamView.LOST, null);
-            setLostText(L.t("Bağlantı kəsildi", "Disconnected"));
+            setLostText(L.t("Avtomatik yenidən qoşulma alınmadı", "Automatic reconnect failed"));
             diagnose(false);
-            new AlertDialog.Builder(this, DLG)
-                    .setTitle(L.t("Bağlantı kəsildi", "Disconnected"))
-                    .setMessage(!typeKnown
-                            ? L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı cihazda paylaşım dayandı və ya internet itdi.", "Automatic reconnect failed. Sharing stopped on the other device or the internet dropped.")
-                            : lastInfoPhone
-                            ? L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı telefonda paylaşım dayandı və ya internet itdi.", "Automatic reconnect failed. Sharing stopped on the other phone or the internet dropped.")
-                            : L.t("Avtomatik yenidən qoşulma alınmadı. Qarşı kompüter bağladı və ya internet itdi.", "Automatic reconnect failed. The other computer closed or the internet dropped."))
-                    .setPositiveButton(L.t("Yenidən qoşul", "Reconnect"), (d, w) -> {
-                        autoRetries = 0;
-                        connect(true);
-                    })
-                    .setNegativeButton(L.t("Geri", "Back"), (d, w) -> finish())
-                    .setOnCancelListener(d -> finish())
-                    .show();
+            showLostButtons(L.t("Yenidən qoşul", "Reconnect"), () -> {
+                autoRetries = 0;
+                connect(true);
+            });
         });
     }
 

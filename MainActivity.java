@@ -966,7 +966,8 @@ public class MainActivity extends Activity {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            card.setBackground(Ui.card(this, Ui.CARD, 14, Ui.BORDER));
+            final GradientDrawable cardBg = Ui.card(this, Ui.CARD, 14, Ui.BORDER);   // edge is recolored by status below
+            card.setBackground(cardBg);
             int p = Ui.dp(this, 14);
             card.setPadding(p, p, p, p);
             TextView dot = Ui.text(this, "●", 22, Ui.GRAY, false);
@@ -1009,12 +1010,15 @@ public class MainActivity extends Activity {
                             }
                             boolean busy = "busy".equals(st[0]);
                             dot.setTextColor(busy ? Ui.ORANGE : Ui.GREEN);
+                            // 13.9: status-colored card edge, same as the Windows DeviceCard
+                            cardBg.setStroke(Math.max(2, Ui.dp(this, 1.6f)), busy ? Ui.ORANGE : Ui.GREEN);
                             addr.setText(d.address() + "  ·  " + (busy ? L.t("məşğuldur", "busy") : L.t("onlayn", "online")) + batt);
                             waves.setRunning(busy);              // animate waves while the device is being controlled
                             break;
                         }
                         default:
                             dot.setTextColor(Ui.GRAY);
+                            cardBg.setStroke(Math.max(1, Ui.dp(this, 1)), Ui.BORDER);
                             addr.setText(d.address() + "  ·  " + L.t("oflayn (", "offline (") + reason(st[1]) + ")");
                             waves.setRunning(false);
                     }

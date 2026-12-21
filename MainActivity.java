@@ -807,15 +807,10 @@ public class MainActivity extends Activity {
 
     private void refreshHost() {
         List<String> ips = localIps();
-        if (!ips.isEmpty()) {
-            myAddr.setText(ips.get(0));
-            myAddrNote.setText(L.t("Bu ünvanı qarşı tərəfə de — o, SamirBeam-da yazıb qoşulur.",
-                    "Tell the other side this address — they type it into SamirBeam to connect.")
-                    + (ips.size() > 1 ? L.t("\nDigər ünvan: ", "\nOther address: ") + ips.get(1) : ""));
-        } else {
-            myAddr.setText("—");
-            myAddrNote.setText(L.t("İnternet yoxdur", "No internet"));
-        }
+        myAddr.setText(RelayId.pretty(Relay.myId(this)));        // the 9-digit id to share for internet connections
+        myAddrNote.setText(L.t("Bu ID-ni qarşı tərəfə de — o, SamirBeam-da yazıb qoşulur.",
+                "Tell the other side this ID — they type it into SamirBeam to connect.")
+                + (!ips.isEmpty() ? L.t("\nŞəbəkə IP: ", "\nLAN IP: ") + ips.get(0) : ""));
         if (wizardBtn != null) {
             boolean ready = SetupActivity.complete(this);
             wizardBtn.setText(ready ? L.t("✓ Quraşdırma tamamdır", "✓ Setup complete")
@@ -1107,6 +1102,10 @@ public class MainActivity extends Activity {
     // ------------------------------------------------------------ connecting
     private void connectTyped() {
         String t = address.getText().toString();
+        if (RelayId.isId(t)) {                                  // a 9-digit id → connect through the relay server
+            openViewer(RelayId.normalize(t), Proto.DEFAULT_PORT, -1);
+            return;
+        }
         try {
             Object[] a = Devices.parseAddress(t);
             Devices.Device known = Devices.get(this, (String) a[0], (Integer) a[1]);

@@ -152,7 +152,9 @@ public final class PhoneHost {
     private final AuthProvider auth;
     private final String name;
     private final int port;
+    private final String relayId;              // this device's 9-digit relay id ("" disables relay)
     private ServerSocket server;
+    private volatile Socket relayConn;          // the relay connection currently waiting for a joiner
     private volatile boolean running;
     private volatile Session session;
     private final Object sessionLock = new Object();
@@ -161,6 +163,11 @@ public final class PhoneHost {
 
     public PhoneHost(Screen screen, Input input, Callbacks cb, Storage storage, AuthProvider auth,
                      String name, int port) {
+        this(screen, input, cb, storage, auth, name, port, "");
+    }
+
+    public PhoneHost(Screen screen, Input input, Callbacks cb, Storage storage, AuthProvider auth,
+                     String name, int port, String relayId) {
         this.screen = screen;
         this.input = input;
         this.cb = cb;
@@ -168,6 +175,7 @@ public final class PhoneHost {
         this.auth = auth;
         this.name = name;
         this.port = port;
+        this.relayId = relayId == null ? "" : relayId;
     }
 
     // ------------------------------------------------------------ start / stop
@@ -180,6 +188,11 @@ public final class PhoneHost {
         Thread t = new Thread(this::acceptLoop, "phonehost-accept");
         t.setDaemon(true);
         t.start();
+        if (!relayId.isEmpty()) {
+            Thread r = new Thread(this::relayLoop, "phonehost-relay");
+            r.setDaemon(true);
+            r.start();
+        }
     }
 
     public void stop() {
@@ -188,7 +201,48 @@ public final class PhoneHost {
             if (server != null) server.close();
         } catch (IOException ignored) {
         }
+        try { Socket rc = relayConn; if (rc != null) rc.close(); } catch (IOException ignored) { }   // wake the relay thread
+        relayConn = null;
         kick(false);                               // 6.1: sharing stopped (e.g. lock) — let the PC reconnect by itself
+    }
+
+    // ------------------------------------------------------------ relay registration (internet, no port-forward)
+    // Registers this device's 9-digit id on the relay server and waits. When a joiner pairs, the relay
+    // socket carries the joiner's handshake, so it is handled exactly like an accepted local connection.
+    private void relayLoop() {
+        while (running) {
+            Socket conn = null;
+            try {
+                conn = new Socket();
+                conn.connect(new InetSocketAddress(Relay.HOST, Relay.PORT), 10_000);
+                conn.setTcpNoDelay(true);
+                try { conn.setKeepAlive(true); } catch (Exception ignored) {}
+                Relay.sendLine(conn, "SBEAM1 HOST " + relayId);
+                conn.setSoTimeout(10_000);
+                String resp = Relay.readLine(conn.getInputStream());
+                if (resp == null || !resp.startsWith("OK")) {
+                    conn.close(); conn = null;
+                    if (running) Thread.sleep(4000);
+                    continue;
+                }
+                relayConn = conn;
+                conn.setSoTimeout(0);                       // block until a joiner pairs or the relay closes
+                int b0 = conn.getInputStream().read();
+                relayConn = null;
+                if (b0 < 0) {
+                    conn.close(); conn = null;
+                    if (running) Thread.sleep(1000);
+                    continue;
+                }
+                handleConn(conn, b0);                       // run the session (owns and closes the socket)
+                conn = null;
+            } catch (Exception e) {
+                relayConn = null;
+                try { if (conn != null) conn.close(); } catch (Exception ignored) {}
+                conn = null;
+                if (running) { try { Thread.sleep(4000); } catch (InterruptedException ie) { break; } }
+            }
+        }
     }
 
     public void kick() {
@@ -338,14 +392,26 @@ public final class PhoneHost {
     }
 
     private void handle(Socket sock) {
-        String ip = sock.getInetAddress().getHostAddress();
+        int b0;
+        try {
+            sock.setSoTimeout(3000);                               // the TLS hello may arrive late
+            b0 = sock.getInputStream().read();
+        } catch (java.net.SocketTimeoutException te) {
+            b0 = -2;
+        } catch (Exception e) {
+            try { sock.close(); } catch (Exception ignored) {}
+            return;
+        }
+        handleConn(sock, b0);
+    }
+
+    // Handles a connection whose first byte (b0) is already read: an accepted socket or a relay-paired socket.
+    private void handleConn(Socket sock, int b0) {
+        String ip = sock.getInetAddress() != null ? sock.getInetAddress().getHostAddress() : "?";
         Chan ch = null;
         try {
-            // --- opportunistic TLS: check the first byte (0x16 => TLS ClientHello) ---
-            sock.setSoTimeout(3000);                               // the TLS hello may arrive late on a relay
+            // --- opportunistic TLS: the first byte (0x16 => TLS ClientHello) was already read ---
             java.io.InputStream raw = sock.getInputStream();
-            int b0;
-            try { b0 = raw.read(); } catch (java.net.SocketTimeoutException te) { b0 = -2; }
             sock.setSoTimeout(120_000);
             if (b0 == -1) return;                                  // connection closed
             if (b0 == Tls.TLS_HELLO) {

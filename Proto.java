@@ -178,9 +178,7 @@ public final class Proto {
 
     public static Proto connect(String host, int port, KeyProvider keys, String clientName,
                                 Runnable onWaiting, int timeoutMs, boolean useTls, TrustOpts trust) throws Exception {
-        Socket s = new Socket();
-        s.connect(new InetSocketAddress(host, port), timeoutMs);
-        s.setTcpNoDelay(true);
+        Socket s = Relay.openSocket(host, port, timeoutMs);   // direct IP, or relay by 9-digit id
         if (useTls) {
             for (int attempt = 0; attempt < 2; attempt++) {  // TLS twice — a transient error shouldn't drop us to plain text
                 try {
@@ -188,9 +186,7 @@ public final class Proto {
                     break;
                 } catch (Exception tlsEx) {
                     try { s.close(); } catch (Exception ignore) {}
-                    s = new Socket();                        // again (last resort: plain text — old/unencrypted host)
-                    s.connect(new InetSocketAddress(host, port), timeoutMs);
-                    s.setTcpNoDelay(true);
+                    s = Relay.openSocket(host, port, timeoutMs);   // again (last resort: plain text — old/unencrypted host)
                 }
             }
         }
@@ -262,9 +258,9 @@ public final class Proto {
     public static volatile boolean remoteKnown = true;
 
     public static String[] probe(String host, int port, int timeoutMs) {
-        Socket s = new Socket();
+        Socket s = null;
         try {
-            s.connect(new InetSocketAddress(host, port), timeoutMs);
+            s = Relay.openSocket(host, port, timeoutMs);
             s.setSoTimeout(timeoutMs);
             Proto p = new Proto(s);
             p.send('P', null);                         // send right away: the host shouldn't wait for a TLS hello
@@ -286,7 +282,7 @@ public final class Proto {
         } catch (Exception e) {
             return new String[]{"offline", "timeout"};
         } finally {
-            try { s.close(); } catch (Exception ignored) {}
+            try { if (s != null) s.close(); } catch (Exception ignored) {}
         }
     }
 

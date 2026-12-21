@@ -118,7 +118,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             });
             input = new PhoneInput(this);
             host = new PhoneHost(capture, input, this, HostPrefs.storage(this), () -> HostPrefs.auth(this),
-                    deviceName(this), Proto.DEFAULT_PORT);
+                    deviceName(this), Proto.DEFAULT_PORT, Relay.myId(this));
             input.setClipboardSink(this::sendText);
             host.start();
             if (AudioCapture.supported()) audio = new AudioCapture(mp, pkt -> {

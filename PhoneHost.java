@@ -301,12 +301,14 @@ public final class PhoneHost {
      * we close the old socket; that unblocks recv() and run()'s finally nulls the session,
      * so a new connection is accepted instead of "busy".
      */
-    private void evictStale(String newIp) {
+    private void evictStale(String newIp, String newDevId) {
         Session cur = session;
         if (cur == null) return;
         long idle = System.currentTimeMillis() - cur.lastAckAt;
-        boolean sameClient = cur.ip != null && cur.ip.equals(newIp);
-        if (!sameClient && idle <= 8000) return;               // a different client and still alive — leave it
+        // Identify the client by its device id, NOT its IP: relay clients all share the relay server's IP,
+        // so an IP match would wrongly treat two different controllers as the same device.
+        boolean sameClient = newDevId != null && newDevId.equals(cur.devId);
+        if (!sameClient && idle <= 12000) return;              // a different, still-alive client — leave it (stays "busy")
         cur.close();                                           // close the socket → the blocked read returns
         for (int i = 0; i < 60 && session != null; i++) {
             try { Thread.sleep(25); } catch (InterruptedException e) { break; }
@@ -512,7 +514,7 @@ public final class PhoneHost {
                 }
                 failures.remove(ip);
             }
-            evictStale(ip);                                        // clean up a dead session after a lock
+            evictStale(ip, trust.devId);                           // clean up a dead session after a lock
             if (session != null) {
                 cb.log(L.t("Məşğul (başqa bağlantı var): ", "Busy (another connection): ") + client);
                 ch.sendJson('X', Json.obj("code", "busy", "msg", L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")));
@@ -547,6 +549,7 @@ public final class PhoneHost {
                 s = new Session(ch, client, ip, wantH264);
                 s.trusted = trust.trusted;
                 s.viaTrust = viaTrust;
+                s.devId = trust.devId;                            // identify this controller by device id, not IP
                 session = s;
             }
             sock.setSoTimeout(0);
@@ -594,7 +597,8 @@ public final class PhoneHost {
         volatile boolean force = true;
         int seq;
         int inflight;
-        long lastAckAt;
+        volatile long lastAckAt;                    // last time ANY message arrived from the client (liveness)
+        String devId;                               // the controller's device id (stable across transports)
         final Object flow = new Object();
         final List<long[]> sentTimes = new ArrayList<>();   // {seq, time}
         volatile long rttMs = -1;
@@ -646,6 +650,7 @@ public final class PhoneHost {
                 st.start();
                 while (true) {
                     byte[] d = ch.recv();
+                    lastAckAt = System.currentTimeMillis();   // any inbound traffic (ack, input, heartbeat) means the session is alive
                     try {
                         dispatch(ch.kindRead, d);
                     } catch (RuntimeException badMsg) {

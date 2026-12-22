@@ -559,5 +559,6 @@ final class Lx {
         TR.put("✋ You need to do this · ", "✋ Bunu sen yapmalısın · "); RU.put("✋ You need to do this · ", "✋ Это нужно сделать вам · ");
         TR.put("Couldn't do it automatically — tap the button and I'll show the way", "Otomatik olmadı — düğmeye bas, yolu göstereyim"); RU.put("Couldn't do it automatically — tap the button and I'll show the way", "Автоматически не вышло — нажмите кнопку, я покажу путь");
         TR.put("⚡ The wizard does these itself · ", "⚡ Bunları sihirbaz kendi yapar · "); RU.put("⚡ The wizard does these itself · ", "⚡ Это мастер сделает сам · ");
+        TR.put("The buttons are under ☰ — you can drag it anywhere", "Düğmeler ☰ altında — istediğin yere sürükleyebilirsin"); RU.put("The buttons are under ☰ — you can drag it anywhere", "Кнопки спрятаны под ☰ — её можно перетащить");
     }
 }

@@ -113,6 +113,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         statusBar.addView(status);
         FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
         stage.addView(statusBar, sp);
+        statusBox = statusBar;
+
+        fab = makeFab();                                 // full-screen phone view: shows / hides the buttons
+        stage.addView(fab, new FrameLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46), Gravity.TOP | Gravity.START));
 
         LinearLayout wb = new LinearLayout(this);
         wb.setOrientation(LinearLayout.VERTICAL);
@@ -181,6 +185,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
 
+        bars = new LinearLayout(this);                   // all button rows: under the picture (computer) or over it (phone)
+        bars.setOrientation(LinearLayout.VERTICAL);
+
         // row of special keys (hidden)
         LinearLayout keys = row();
         for (String[] m : new String[][]{{"Ctrl", "ctrl_l"}, {"Alt", "alt_l"}, {"Shift", "shift"}, {"Win", "cmd"}}) {
@@ -204,7 +211,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         keys.addView(small("Ctrl+Z", () -> comboCh("ctrl_l", "z")));
         keysRow = wrap(keys);
         keysRow.setVisibility(View.GONE);
-        root.addView(keysRow);
+        bars.addView(keysRow);
 
         // phone buttons (visible if the remote is a phone)
         LinearLayout ph = row();
@@ -217,7 +224,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         ph.addView(soundBtn);
         phoneRow = wrap(ph);
         phoneRow.setVisibility(View.GONE);
-        root.addView(phoneRow);
+        bars.addView(phoneRow);
 
         // main bottom bar — buttons are reorderable (hold 2s → drag)
         rootLayout = root;
@@ -225,9 +232,117 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         barRow = row();
         barScroll = (HorizontalScrollView) wrap(barRow);
         buildBar();
-        root.addView(barScroll);
+        bars.addView(barScroll);
+        root.addView(bars);
 
-        setContentView(root);
+        outer = new FrameLayout(this);
+        outer.setBackgroundColor(Color.BLACK);
+        outer.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        if (Build.VERSION.SDK_INT >= 30) outer.setOnApplyWindowInsetsListener((v, in) -> {
+            v.setPadding(0, 0, 0, full ? in.getInsets(android.view.WindowInsets.Type.ime()).bottom : 0);   // keyboard
+            return in;
+        });
+        setContentView(outer);
+    }
+
+    // ------------------------------------------------------------ full screen (the remote is a phone)
+    private FrameLayout outer;
+    private LinearLayout bars;
+    private TextView fab;
+    private View statusBox;
+    private volatile boolean full;
+    private volatile Boolean frameLand;               // the remote's picture is wide (its screen is turned sideways)
+
+    /**
+     * Phone remote: the picture takes the whole screen (camera area included) and the button rows lie over
+     * it, opened with the small round button. Computer remote: the rows stay under the picture as before.
+     */
+    private void setFull(boolean on) {
+        full = on;
+        if (bars.getParent() != null) ((android.view.ViewGroup) bars.getParent()).removeView(bars);
+        if (on) outer.addView(bars, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
+        else rootLayout.addView(bars, new LinearLayout.LayoutParams(-1, -2));
+        showBars(!on);
+        fab.setVisibility(on ? View.VISIBLE : View.GONE);
+        WindowManager.LayoutParams wl = getWindow().getAttributes();
+        if (Build.VERSION.SDK_INT >= 28) {
+            wl.layoutInDisplayCutoutMode = !on ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
+                    : Build.VERSION.SDK_INT >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    : WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(wl);
+        }
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(!on);
+        frameLand = null;
+        if (!on) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
+        else {
+            outer.post(this::placeFab);
+            android.content.SharedPreferences sp = getSharedPreferences("samir_remote", MODE_PRIVATE);
+            if (!sp.getBoolean("full_hint", false)) {
+                sp.edit().putBoolean("full_hint", true).apply();
+                Toast.makeText(this, L.t("Düymələr ☰ altındadır — çəkib yerini dəyişə bilərsən",
+                        "The buttons are under ☰ — you can drag it anywhere"), Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void showBars(boolean show) {
+        bars.setVisibility(show ? View.VISIBLE : View.GONE);
+        statusBox.setVisibility(show ? View.VISIBLE : View.GONE);
+        fab.setAlpha(show ? 1f : 0.55f);
+    }
+
+    /** Small round ☰: tap = show/hide the buttons, drag = move it out of the way (it sticks to an edge). */
+    private TextView makeFab() {
+        TextView f = Ui.text(this, "☰", 20, Ui.TEXT, true);
+        f.setGravity(Gravity.CENTER);
+        f.setBackground(Ui.card(this, Ui.PANEL, 23, Ui.ACCENT));
+        f.setVisibility(View.GONE);
+        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
+        final float[] d = new float[4];
+        final boolean[] moved = {false};
+        f.setOnTouchListener((v, e) -> {
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    d[0] = e.getRawX(); d[1] = e.getRawY(); d[2] = v.getX(); d[3] = v.getY();
+                    moved[0] = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    if (Math.abs(e.getRawX() - d[0]) > slop || Math.abs(e.getRawY() - d[1]) > slop) moved[0] = true;
+                    if (moved[0]) {
+                        v.setX(d[2] + e.getRawX() - d[0]);
+                        v.setY(d[3] + e.getRawY() - d[1]);
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (!moved[0]) {
+                        showBars(bars.getVisibility() != View.VISIBLE);
+                    } else {
+                        getSharedPreferences("samir_remote", MODE_PRIVATE).edit()
+                                .putBoolean("fab_left", v.getX() + v.getWidth() / 2f < outer.getWidth() / 2f)
+                                .putFloat("fab_y", v.getY() / Math.max(1, outer.getHeight())).apply();
+                        placeFab();
+                    }
+                    return true;
+                default:
+                    return true;
+            }
+        });
+        return f;
+    }
+
+    private void placeFab() {
+        int w = outer.getWidth(), h = outer.getHeight(), s = Ui.dp(this, 46), m = Ui.dp(this, 6);
+        if (w == 0 || h == 0) return;
+        android.content.SharedPreferences sp = getSharedPreferences("samir_remote", MODE_PRIVATE);
+        fab.setX(sp.getBoolean("fab_left", false) ? m : w - s - m);
+        float max = h - Ui.dp(this, 190);            // never under the opened button rows
+        fab.setY(Math.max(Ui.dp(this, 40), Math.min(max, sp.getFloat("fab_y", 0.4f) * h)));
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        if (full) outer.postDelayed(this::placeFab, 150);
     }
 
     // ------------------------------------------------------------ reorderable bottom bar
@@ -677,6 +792,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int longSide = Math.max(dm.widthPixels, dm.heightPixels);
         sendEvent(Json.obj("t", "cfg", "view", Arrays.asList(longSide, longSide)));
+        setFull(lastInfoPhone);
         if (Json.bool(p.info.get("phone"))) {
             phoneRow.setVisibility(View.VISIBLE);
             if (soundOn) startSound();
@@ -707,6 +823,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     /** 5.8: disconnected — red backdrop (soft red glow in the middle). */
     private void showLostBackdrop() {
+        if (full) {                                      // the red screen has its own buttons
+            showBars(false);
+            fab.setVisibility(View.GONE);
+        }
         waitBox.animate().cancel();
         if (linkAnim != null) linkAnim.cancel();
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
@@ -883,6 +1003,15 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     @Override
     public void onFrame(int fw, int fh, List<Proto.Patch> patches) {
         view.applyFrame(fw, fh, patches);
+        if (full && fw > 0 && fh > 0 && (frameLand == null || frameLand != fw > fh)) {   // turn with the remote phone
+            boolean land = fw > fh;
+            frameLand = land;
+            ui.post(() -> {
+                if (full && !isFinishing()) setRequestedOrientation(land
+                        ? android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                        : android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT);
+            });
+        }
     }
 
     @Override
@@ -1231,6 +1360,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private void hideSystemBars() {
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
                 | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_FULLSCREEN
+                | (full ? View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION : 0)
                 | View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
     }
 

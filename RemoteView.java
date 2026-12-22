@@ -159,6 +159,26 @@ public class RemoteView extends View {
         return baseScale() * zoom;
     }
 
+    /**
+     * Phone on phone: screens are nearly the same shape, so the last few percent are filled by a tiny
+     * stretch instead of black strips. Clearly different shapes (tablet, sideways) keep their proportions.
+     */
+    private static final float MAX_STRETCH = 1.08f;
+
+    private float stretch(int room, int size) {
+        if (!remotePhone || size == 0) return 1f;
+        float k = room / (size * baseScale());
+        return k > 1f && k <= MAX_STRETCH ? k : 1f;
+    }
+
+    private float sx() {
+        return scale() * stretch(getWidth(), fw);
+    }
+
+    private float sy() {
+        return scale() * stretch(getHeight(), fh);
+    }
+
     void resetView() {
         zoom = 1f;
         clamp();
@@ -166,8 +186,7 @@ public class RemoteView extends View {
     }
 
     private void clamp() {
-        float s = scale();
-        float iw = fw * s, ih = fh * s;
+        float iw = fw * sx(), ih = fh * sy();
         int w = getWidth(), h = getHeight();
         tx = iw <= w ? (w - iw) / 2f : Math.min(0, Math.max(w - iw, tx));
         ty = ih <= h ? (h - ih) / 2f : Math.min(0, Math.max(h - ih, ty));
@@ -185,11 +204,10 @@ public class RemoteView extends View {
             if (screen == null) return;
             canvas.save();
             canvas.translate(tx, ty);
-            float s = scale();
-            canvas.scale(s, s);
+            canvas.scale(sx(), sy());
             canvas.drawBitmap(screen, 0, 0, paint);
             canvas.restore();
-            if (tpActive()) drawCursor(canvas, tx + curX * fw * s, ty + curY * fh * s);
+            if (tpActive()) drawCursor(canvas, tx + curX * fw * sx(), ty + curY * fh * sy());
         }
     }
 
@@ -211,12 +229,12 @@ public class RemoteView extends View {
 
     private float nx(float px) {
         if (fw == 0) return 0;
-        return Math.max(0f, Math.min(1f, (px - tx) / scale() / fw));
+        return Math.max(0f, Math.min(1f, (px - tx) / sx() / fw));
     }
 
     private float ny(float py) {
         if (fh == 0) return 0;
-        return Math.max(0f, Math.min(1f, (py - ty) / scale() / fh));
+        return Math.max(0f, Math.min(1f, (py - ty) / sy() / fh));
     }
 
     // ------------------------------------------------------------ touch
@@ -468,15 +486,13 @@ public class RemoteView extends View {
         float dist = (float) Math.hypot(e.getX(0) - e.getX(1), e.getY(0) - e.getY(1));
         if (!start && prevDist > 0) {
             float ratio = dist / prevDist;
-            float s0 = scale();
             float nz = Math.max(1f, Math.min(6f, zoom * ratio));
-            float imgX = (prevCx - tx) / s0, imgY = (prevCy - ty) / s0;
+            float imgX = (prevCx - tx) / sx(), imgY = (prevCy - ty) / sy();
             boolean zoomed = nz > 1.02f || zoom > 1.02f;
             zoom = nz;
             if (zoomed) {                             // zoom in/out + pan
-                float s1 = scale();
-                tx = cx - imgX * s1;
-                ty = cy - imgY * s1;
+                tx = cx - imgX * sx();
+                ty = cy - imgY * sy();
                 clamp();
                 invalidate();
             } else {                                  // not zoomed: two fingers = scroll

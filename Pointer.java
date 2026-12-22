@@ -45,6 +45,8 @@ final class Pointer {
     private static final int MAX_NODES = 2500;
     /** Key: "the only switch on SamirBeam's own page" — needs no words at all. */
     static final String SOLE_SWITCH = "*switch";
+    /** Marker: SamirBeam's own App info is opened → its name there is a title, never a row to tap. */
+    static final String OWN_PAGE = "!own";
 
     private static Pointer cur;
     /** Set by the wizard's "⚡ Do everything": the next pointer also TAPS the framed switch / button. */
@@ -121,7 +123,8 @@ final class Pointer {
             String x = norm(w.trim());
             if (x.replace("@", "").length() >= 3 && !k.contains(x)) k.add(x);
         }
-        if (!k.contains("samirbeam")) k.add("samirbeam");
+        if (!k.remove(OWN_PAGE) && !k.contains("samirbeam")) k.add("samirbeam");
+        if (k.isEmpty()) return false;
         cur = new Pointer(s, c, k, hint, done, doneKey);
         cur.typeFirst = typeFirst;
         cur.autoTap = autoNext;
@@ -195,7 +198,7 @@ final class Pointer {
         int seen = 0;
         Rect r = new Rect();
         List<Object[]> cands = new ArrayList<>();
-        boolean appOnScreen = false;
+        boolean appOnScreen = false, ownInfo = false;
         AccessibilityNodeInfo searchBox = null, soleSwitch = null;
         int switches = 0;
         int headBottom = (int) (sh * 0.16);
@@ -222,6 +225,7 @@ final class Pointer {
             if (searchBox == null && n.isEditable() && r.top < sh * 0.45) searchBox = n;
             int rank = n.isEditable() ? Integer.MAX_VALUE : rank(n);   // never frame the search box itself
             if (textHas(n, "samirbeam")) appOnScreen = true;
+            if (textHas(n, svc.getPackageName())) ownInfo = true;      // "az.samir.remote" = our App info page
             if (rank < Integer.MAX_VALUE && r.top >= topLimit) {
                 AccessibilityNodeInfo tap = tappable(n);
                 if (tap != null) {
@@ -262,6 +266,7 @@ final class Pointer {
         for (Object[] cnd : cands) {
             int rk = (Integer) cnd[0];
             if (rk >= bestRank || (scoped[rk] && !appOnScreen)) continue;
+            if (ownInfo && keys.get(rk).equals("samirbeam")) continue;
             bestRank = rk;
             best = (Rect) cnd[1];
             bestNode = (AccessibilityNodeInfo) cnd[2];
@@ -270,7 +275,7 @@ final class Pointer {
         // no words matched, but this is SamirBeam's own page with exactly one switch, still off → that's it
         int sole = keys.indexOf(SOLE_SWITCH);
         if (sole >= 0 && appOnScreen && switches == 1 && !soleSwitch.isChecked()
-                && (best == null || bestRank == keys.size() - 1)) {
+                && (best == null || keys.get(bestRank).equals("samirbeam"))) {
             AccessibilityNodeInfo tap = tappable(soleSwitch);
             if (tap != null) {
                 best = new Rect();

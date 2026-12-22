@@ -985,7 +985,9 @@ public class SetupActivity extends Activity {
                 toast(L.t("Axtarışa yaz: ", "Type in the search: ") + it.searchWord + "  →  📍 " + path);
             return;
         }
-        guide(hint, "📍 " + path, words, key);
+        List<String> w = new ArrayList<>(words);
+        if (it.how == DeviceScan.How.APP_INFO) w.add(Pointer.OWN_PAGE);
+        guide(hint, "📍 " + path, w, key);
     }
 
     /**

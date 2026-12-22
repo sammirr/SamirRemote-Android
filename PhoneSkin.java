@@ -171,6 +171,12 @@ final class PhoneSkin {
         String model = firstNonEmpty(prop("ro.product.marketname"), prop("ro.product.vendor.marketname"),
                 prop("ro.vendor.oplus.market.name"), prop("ro.vivo.market.name"),
                 prop("ro.config.marketing_name"), deviceName(c), Build.MODEL);
+        // POCO C71, Redmi A-series…: Xiaomi phones with plain Android (Go) and no Xiaomi "Security" app —
+        // the pop-up / autostart switches don't exist there, so use the standard Android steps
+        if (f == Family.XIAOMI && !installed(c, "com.miui.securitycenter")) {
+            f = Family.OTHER;
+            if (hyper.isEmpty() && miui.isEmpty()) skin = "";
+        }
         return new PhoneSkin(f, brand, skin, model == null ? "" : model);
     }
 
@@ -558,7 +564,7 @@ final class PhoneSkin {
 
     /** Android ≤10 app-permission page: the storage row. */
     static List<String> oldStorageWords() {
-        return words("storage", "files and media", "yaddaş", "fayllar", "память", "хранилище", "depolama", "dosyalar");
+        return words(Pointer.OWN_PAGE, "storage", "files and media", "yaddaş", "fayllar", "память", "хранилище", "depolama", "dosyalar");
     }
 
     /** App info → Permissions → Microphone → Allow (whichever of them is on the screen). */
@@ -569,7 +575,7 @@ final class PhoneSkin {
             mic = String.valueOf(pm.getPermissionGroupInfo("android.permission-group.MICROPHONE", 0).loadLabel(pm));
         } catch (Throwable ignored) {
         }
-        return words("#allow_foreground_only_radio_button", "#allow_radio_button", mic, "microphone", "mikrofon", "микрофон",
+        return words("#allow_foreground_only_radio_button", "#allow_radio_button", Pointer.OWN_PAGE, mic, "microphone", "mikrofon", "микрофон",
                 sysLabel(c, "permissions_label", "permission_settings"), "permissions", "icazələr", "разрешения", "izinler");
     }
 

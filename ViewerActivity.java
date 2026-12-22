@@ -160,10 +160,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         lb.setOnClickListener(v -> finish());
         lostPrimary = Ui.button(this, L.t("Yenidən cəhd et", "Try again"), Ui.ACCENT);
         lostPrimary.setFocusable(false);
-        int bh = Ui.dp(this, 54);                         // equal-height, equal-width split (tidy)
-        LinearLayout.LayoutParams lbp = new LinearLayout.LayoutParams(0, bh, 1f);
+        // equal-width split; height adapts to the label (long translations wrap to 2 lines and BOTH grow together)
+        int bmin = Ui.dp(this, 56);
+        lb.setMinHeight(bmin); lb.setMaxLines(2); lb.setLineSpacing(Ui.dp(this, 1), 1f);
+        lostPrimary.setMinHeight(bmin); lostPrimary.setMaxLines(2); lostPrimary.setLineSpacing(Ui.dp(this, 1), 1f);
+        lostButtons.setBaselineAligned(false);
+        LinearLayout.LayoutParams lbp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         lbp.rightMargin = Ui.dp(this, 7);
-        LinearLayout.LayoutParams rbp = new LinearLayout.LayoutParams(0, bh, 1f);
+        LinearLayout.LayoutParams rbp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
         rbp.leftMargin = Ui.dp(this, 7);
         lostButtons.addView(lb, lbp);
         lostButtons.addView(lostPrimary, rbp);

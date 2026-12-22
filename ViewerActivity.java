@@ -154,18 +154,24 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
         lostButtons = new LinearLayout(this);            // shown only on a terminal "lost" screen (no popup dialog)
         lostButtons.setOrientation(LinearLayout.HORIZONTAL);
-        lostButtons.setGravity(Gravity.CENTER);
         lostButtons.setVisibility(View.GONE);
         Button lb = Ui.button(this, L.t("Geri", "Back"), Ui.CARD);
         lb.setFocusable(false);
         lb.setOnClickListener(v -> finish());
         lostPrimary = Ui.button(this, L.t("Yenidən cəhd et", "Try again"), Ui.ACCENT);
         lostPrimary.setFocusable(false);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(-2, -2);
-        blp.setMargins(Ui.dp(this, 6), Ui.dp(this, 16), Ui.dp(this, 6), 0);
-        lostButtons.addView(lb, blp);
-        lostButtons.addView(lostPrimary, blp);
-        wb.addView(lostButtons);
+        int bh = Ui.dp(this, 54);                         // equal-height, equal-width split (tidy)
+        LinearLayout.LayoutParams lbp = new LinearLayout.LayoutParams(0, bh, 1f);
+        lbp.rightMargin = Ui.dp(this, 7);
+        LinearLayout.LayoutParams rbp = new LinearLayout.LayoutParams(0, bh, 1f);
+        rbp.leftMargin = Ui.dp(this, 7);
+        lostButtons.addView(lb, lbp);
+        lostButtons.addView(lostPrimary, rbp);
+        LinearLayout.LayoutParams lblp = new LinearLayout.LayoutParams(-1, -2);
+        lblp.topMargin = Ui.dp(this, 22);
+        lblp.leftMargin = Ui.dp(this, 28);
+        lblp.rightMargin = Ui.dp(this, 28);
+        wb.addView(lostButtons, lblp);
         waitBox = wb;
         stage.addView(wb, new FrameLayout.LayoutParams(-1, -1));
 

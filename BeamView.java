@@ -155,15 +155,15 @@ final class BeamView extends View {
                 break;
             }
             case LOST: {
-                leftCol = faultLeft(); rightCol = faultRight();
-                float p = Math.min(1f, Math.max(0f, (t - 150) / 600f));
-                line.setColor(RED);
-                line.setAlpha((int) (255 * (1f - p)));
-                float half = (rx - lx) / 2f * (1f - p);
-                c.drawLine(lx, cy, lx + half, cy, line);            // the beam breaks in the middle
-                c.drawLine(rx - half, cy, rx, cy, line);
-                if (t > 150) ringAt(c, cx, cy, (t - 150) / 700f, 80 * dp, RED);
-                if (t > 450) cross(c, cx, cy, 9 * dp * ease((t - 450) / 300f), 1f);   // broken-link ✕ in the middle
+                // my side (left) stays green — no problem here; the problem side (usually the remote) is amber.
+                boolean remoteProblem = (fault != FAULT_LEFT);
+                leftCol  = remoteProblem ? GREEN  : ORANGE;
+                rightCol = remoteProblem ? ORANGE : GREEN;
+                float grow = ease(Math.min(1f, t / 300f));
+                float xr = 10.5f * dp * grow * (1f + 0.06f * (float) Math.sin(t / 300.0));   // gentle breathing ✕
+                flowDots(c, lx, cx - 16 * dp, cy, leftCol, t);     // dots stream toward the ✕ from both sides (alive, not frozen)
+                flowDots(c, rx, cx + 16 * dp, cy, rightCol, t);
+                cross(c, cx, cy, xr, 1f);
                 break;
             }
             case LINK: {
@@ -220,7 +220,7 @@ final class BeamView extends View {
                 Runnable d = onDone;
                 post(d);
             }
-            return;                                         // stay on the last frame
+            if (mode != LOST) return;                       // LOST keeps flowing (dots); other one-shots hold the last frame
         }
         if (anim) postInvalidateOnAnimation();
     }
@@ -243,20 +243,37 @@ final class BeamView extends View {
         return fault == FAULT_LEFT ? 0xFF8A8A8A : RED;
     }
 
-    /** Broken-link mark: ✕ inside a circle (background filled so the line doesn't show through). */
+    /** Broken-link mark: a red badge with a white ✕ and a thin dark rim (flush border, no floating halo). */
     private void cross(Canvas c, float x, float y, float r, float a) {
         if (r <= 0.5f) return;
-        fill.setColor(0xFF1C0606);
-        fill.setAlpha(255);
-        c.drawCircle(x, y, r * 1.9f, fill);
-        ring.setColor(RED);
-        ring.setAlpha((int) (255 * Math.max(0f, Math.min(1f, a))));
-        c.drawCircle(x, y, r * 1.9f, ring);
-        line.setColor(RED);
-        line.setAlpha((int) (255 * Math.max(0f, Math.min(1f, a))));
+        int al = (int) (255 * Math.max(0f, Math.min(1f, a)));
+        float R = r * 1.9f;
+        fill.setColor(RED);
+        fill.setAlpha(al);
+        c.drawCircle(x, y, R, fill);
+        ring.setColor(0xFF2A0E10);                      // thin dark rim right on the badge edge
+        ring.setAlpha(al);
+        c.drawCircle(x, y, R, ring);
+        line.setColor(0xFFFFFFFF);
+        line.setAlpha(al);
         line.setPathEffect(null);
-        c.drawLine(x - r, y - r, x + r, y + r, line);
-        c.drawLine(x - r, y + r, x + r, y - r, line);
+        float d = r * 0.6f;
+        c.drawLine(x - d, y - d, x + d, y + d, line);
+        c.drawLine(x - d, y + d, x + d, y - d, line);
+    }
+
+    /** Small dots streaming from x0 toward x1 — gives the lost screen continuous life (not a frozen frame). */
+    private void flowDots(Canvas c, float x0, float x1, float y, int col, long t) {
+        float span = x1 - x0, dist = Math.abs(span);
+        if (dist < 1f) return;
+        float speed = 130f * dp;                        // px per second
+        for (int k = 0; k < 3; k++) {
+            float p = (((t / 1000f) * speed / dist) + k / 3f) % 1f;
+            float fade = (float) Math.sin(p * Math.PI);
+            fill.setColor(col);
+            fill.setAlpha((int) (235 * Math.max(0f, fade)));
+            c.drawCircle(x0 + span * p, y, 4.3f * dp, fill);
+        }
     }
 
     private void drawDevice(Canvas c, boolean phone, float x, float y, float s, int col, float k) {

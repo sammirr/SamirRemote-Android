@@ -553,5 +553,11 @@ final class Lx {
         TR.put("⏹ Stop", "⏹ Durdur"); RU.put("⏹ Stop", "⏹ Остановить");
         TR.put("⚡ Set everything up", "⚡ Hepsini kur"); RU.put("⚡ Set everything up", "⚡ Настроить всё");
         TR.put("🔍 Searching…", "🔍 Arıyorum…"); RU.put("🔍 Searching…", "🔍 Ищу…");
+        TR.put("⚡ Finished. Do the rest yourself: ", "⚡ Bitti. Kalanları kendin yap: "); RU.put("⚡ Finished. Do the rest yourself: ", "⚡ Готово. Остальное сделайте сами: ");
+        TR.put("End the call first", "Önce aramayı bitir"); RU.put("End the call first", "Сначала завершите звонок");
+        TR.put("During a call (Discord and WhatsApp too) Android doesn't let this permission be turned on. The wizard goes on by itself when the call ends.", "Arama sırasında (Discord ve WhatsApp dahil) Android bu iznin açılmasına izin vermez. Arama bitince sihirbaz kendi devam eder."); RU.put("During a call (Discord and WhatsApp too) Android doesn't let this permission be turned on. The wizard goes on by itself when the call ends.", "Во время звонка (в том числе Discord и WhatsApp) Android не даёт включить это разрешение. Когда звонок закончится, мастер продолжит сам.");
+        TR.put("✋ You need to do this · ", "✋ Bunu sen yapmalısın · "); RU.put("✋ You need to do this · ", "✋ Это нужно сделать вам · ");
+        TR.put("Couldn't do it automatically — tap the button and I'll show the way", "Otomatik olmadı — düğmeye bas, yolu göstereyim"); RU.put("Couldn't do it automatically — tap the button and I'll show the way", "Автоматически не вышло — нажмите кнопку, я покажу путь");
+        TR.put("⚡ The wizard does these itself · ", "⚡ Bunları sihirbaz kendi yapar · "); RU.put("⚡ The wizard does these itself · ", "⚡ Это мастер сделает сам · ");
     }
 }

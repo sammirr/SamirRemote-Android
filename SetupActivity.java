@@ -54,6 +54,8 @@ public class SetupActivity extends Activity {
     private static final List<Req> autoQ = new ArrayList<>();
     private static boolean autoOn;
     private static int autoTotal, autoNum;
+    private static Req autoNow;                                    // the step the pointer was sent to
+    private static final java.util.Set<String> autoFailed = new java.util.HashSet<>();   // titles: ⚡ tried, still off
 
     private static final class Req {
         String title, desc, shortName, actionLabel, action2Label, key, more, skipKey, skipLabel, undoKey;
@@ -135,6 +137,7 @@ public class SetupActivity extends Activity {
 
     private void startFlow() {
         flowTried.clear();
+        autoFailed.clear();
         flowUntil = android.os.SystemClock.uptimeMillis() + 20 * 60_000L;
         flowStep();
     }
@@ -161,6 +164,11 @@ public class SetupActivity extends Activity {
             rebuild();
             return;
         }
+        if (inCall()) {                               // Android 16+ refuses this permission during any call
+            if (flowTried.add("call")) rebuild();     // the card now says "end the call first"
+            ui.postDelayed(flowTick, 2000);
+            return;
+        }
         // "Display over other apps" first: with it the floating guide can show the way above Settings.
         // (Android 15+ may lock that switch for apps installed from a file → not asked for there.)
         if (Build.VERSION.SDK_INT < 35 && scan.overlayPage && !OverlayGuide.canDraw(this) && flowTried.add("overlay")) {
@@ -176,6 +184,20 @@ public class SetupActivity extends Activity {
         }
         flowUntil = 0;
         rebuild();
+    }
+
+    /** A phone or voice-chat call (Discord, WhatsApp…) is on and this Android blocks the permission meanwhile. */
+    private boolean inCall() {
+        if (Build.VERSION.SDK_INT < 36) return false;
+        android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+        int m = am == null ? 0 : am.getMode();
+        return m == android.media.AudioManager.MODE_IN_CALL || m == android.media.AudioManager.MODE_IN_COMMUNICATION;
+    }
+
+    private TextView section(String s, int color) {
+        TextView t = Ui.text(this, s, 14, color, true);
+        t.setPadding(Ui.dp(this, 4), Ui.dp(this, 6), 0, Ui.dp(this, 10));
+        return t;
     }
 
     /** "3 / 5" with a bar. */
@@ -212,6 +234,7 @@ public class SetupActivity extends Activity {
 
     private void stopAuto() {
         autoOn = false;
+        autoNow = null;
         flowUntil = 0;
         autoQ.clear();
         ui.removeCallbacks(flowTick);
@@ -228,6 +251,7 @@ public class SetupActivity extends Activity {
             stopAuto();
             return;
         }
+        checkLast();
         while (!autoQ.isEmpty()) {
             Req q = autoQ.remove(0);
             autoNum++;
@@ -240,13 +264,27 @@ public class SetupActivity extends Activity {
             if (st == READY) continue;               // done meanwhile
             toast("⚡ " + autoNum + "/" + autoTotal + ": " + q.title);
             Pointer.autoNext = true;
+            autoNow = q;
             safe(q.action);
             if (!Pointer.active()) Pointer.autoNext = false;
             return;
         }
         autoOn = false;
-        toast(L.t("⚡ Avtomatik quraşdırma bitdi", "⚡ Automatic setup finished"));
+        toast(autoFailed.isEmpty() ? L.t("⚡ Avtomatik quraşdırma bitdi", "⚡ Automatic setup finished")
+                : L.t("⚡ Bitdi. Qalanlarını özün et: ", "⚡ Finished. Do the rest yourself: ") + autoFailed.size());
         rebuild();
+    }
+
+    /** Did the last automatic step really switch its setting on? If not, it moves to "do it yourself". */
+    private void checkLast() {
+        Req q = autoNow;
+        autoNow = null;
+        if (q == null) return;
+        try {
+            if (q.check.state() != READY) autoFailed.add(q.title);
+        } catch (Throwable ignored) {
+            autoFailed.add(q.title);
+        }
     }
 
     // ------------------------------------------------------------ coming back by itself
@@ -402,13 +440,18 @@ public class SetupActivity extends Activity {
                     L.t("İcazə ver", "Allow"), this::overlayFlow, false));
         }
         if (ask && brandPopup) {
-            r.add(manual("popup", L.t("“İcazə ver” pəncərəsi", "The \"Allow\" window"),
+            Req pw = manual("popup", L.t("“İcazə ver” pəncərəsi", "The \"Allow\" window"),
                     L.t("{0}-da kimsə qoşulanda “İcazə ver” pəncərəsi yalnız bu icazə ilə ekranda açılır.",
                             "On {0} the \"Allow\" window opens on screen only with this permission.").replace("{0}", brand),
                     pp, L.t("İcazə pəncərəsi", "Allow window"), L.t("Aç", "Open"),
                     () -> openScanned(scan.popup,
                             L.t("👇 Arxa fonda pəncərə → İcazə ver", "👇 Background pop-ups → Allow"), pp,
-                            skin.popupWords(this), "popup"), false));
+                            skin.popupWords(this), "popup"), false);
+            if (PhoneSkin.popupAllowed(this) != null) {       // the phone tells the real state → no "✓ Done" to press
+                pw.key = null;
+                pw.check = () -> Boolean.TRUE.equals(PhoneSkin.popupAllowed(this)) ? READY : NEEDED;
+            }
+            r.add(pw);
         }
 
         // ---- extras: only for a feature, folded by default
@@ -522,7 +565,11 @@ public class SetupActivity extends Activity {
                 q.desc = why + "\n📍 " + where;
                 break;
         }
-        if (!on) {
+        if (!on && inCall()) {
+            q.stepTag = L.t("Əvvəlcə zəngi bitir", "End the call first");
+            q.desc = L.t("Zəng (Discord, WhatsApp da daxil) gedəndə Android bu icazəni açmağa qoymur. Zəng bitəndə sihirbaz özü davam edəcək.",
+                    "During a call (Discord and WhatsApp too) Android doesn't let this permission be turned on. The wizard goes on by itself when the call ends.");
+        } else if (!on) {
             q.desc += L.t("\n\n💻 Kompüterdə SamirBeam varsa: telefonu kabel ilə qoş → ☰ → “Telefonu avtomatik qur (USB)” — "
                             + "bu da daxil olmaqla bütün icazələri 10 saniyəyə özü verir.",
                     "\n\n💻 If SamirBeam is on a computer: connect the phone by cable → ☰ → “Set up the phone automatically (USB)” — "
@@ -638,8 +685,32 @@ public class SetupActivity extends Activity {
             list.addView(an);
         }
 
-        int n = 0;
-        for (Req q : need) list.addView(card(q, q.check.state(), ++n));
+        // ✋ only the person can do these · ⚡ the wizard does these itself (folded, already named above)
+        List<Req> mine = new ArrayList<>(), autos = new ArrayList<>();
+        for (Req q : need) (q.auto && q.action != null && !autoFailed.contains(q.title) ? autos : mine).add(q);
+        for (Req q : new ArrayList<>(extra)) if (autoFailed.contains(q.title)) {
+            mine.add(q);
+            extra.remove(q);
+        }
+        if (!mine.isEmpty()) {
+            list.addView(section(L.t("✋ Bunu özün etməlisən · ", "✋ You need to do this · ") + mine.size(), Ui.ORANGE));
+            int n = 0;
+            for (Req q : mine) {
+                if (autoFailed.contains(q.title) && q.stepTag == null)
+                    q.stepTag = L.t("Avtomatik alınmadı — düyməyə bas, yolu göstərim", "Couldn't do it automatically — tap the button and I'll show the way");
+                list.addView(card(q, q.check.state(), ++n));
+            }
+        }
+        if (!autos.isEmpty()) {
+            boolean open = prefs().getBoolean("wiz_autos_open", false);
+            TextView h = section((open ? "▾ " : "▸ ") + L.t("⚡ Bunları sihirbaz özü edir · ", "⚡ The wizard does these itself · ") + autos.size(), Ui.MUTED);
+            h.setOnClickListener(v -> {
+                prefs().edit().putBoolean("wiz_autos_open", !open).apply();
+                rebuild();
+            });
+            list.addView(h);
+            if (open) for (Req q : autos) list.addView(card(q, q.check.state(), 0));
+        }
 
         if (need.isEmpty()) {
             LinearLayout ok = new LinearLayout(this);
@@ -987,6 +1058,11 @@ public class SetupActivity extends Activity {
         }
         List<String> w = new ArrayList<>(words);
         if (it.how == DeviceScan.How.APP_INFO) w.add(Pointer.OWN_PAGE);
+        Context a = getApplicationContext();
+        if (PhoneSkin.popupAllowed(a) != null && "popup".equals(key)) {
+            watch(() -> Boolean.TRUE.equals(PhoneSkin.popupAllowed(a)) ? READY : NEEDED);
+            if (Pointer.start(this, w, hint.replace("👇", "").trim(), () -> Boolean.TRUE.equals(PhoneSkin.popupAllowed(a)), null)) return;
+        }
         guide(hint, "📍 " + path, w, key);
     }
 

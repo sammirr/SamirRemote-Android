@@ -308,6 +308,11 @@ final class Pointer {
                     progress();
                     break;
                 case GIVE_UP:                    // say so once and leave the list alone
+                    if (autoTap) {               // ⚡: not here → straight back, the wizard shows it as "do it yourself"
+                        giveUp = true;
+                        finish(L.t("Bu addımı avtomatik edə bilmədim — sihirbaza qayıdıram", "Couldn't do this step automatically — back to the wizard"));
+                        return;
+                    }
                     showMessage(L.t("Bu səhifədə lazım olan yeri tapa bilmədim. Kartdakı 📍 yolla get və ya siyahıda SamirBeam-ı özün tap.",
                             "I couldn't find the right place on this page. Follow the 📍 path on the card or find SamirBeam yourself."));
                     return;

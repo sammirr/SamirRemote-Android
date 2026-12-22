@@ -171,9 +171,11 @@ final class PhoneSkin {
         String model = firstNonEmpty(prop("ro.product.marketname"), prop("ro.product.vendor.marketname"),
                 prop("ro.vendor.oplus.market.name"), prop("ro.vivo.market.name"),
                 prop("ro.config.marketing_name"), deviceName(c), Build.MODEL);
-        // POCO C71, Redmi A-series…: Xiaomi phones with plain Android (Go) and no Xiaomi "Security" app —
-        // the pop-up / autostart switches don't exist there, so use the standard Android steps
-        if (f == Family.XIAOMI && !installed(c, "com.miui.securitycenter")) {
+        // The name on the phone isn't enough: POCO C71, Redmi A-series… are Xiaomi phones with plain Android
+        // (Go). Without the brand's own security app its hidden switches don't exist → standard Android steps
+        if (f == Family.XIAOMI && !installed(c, "com.miui.securitycenter")
+                || f == Family.VIVO && !installed(c, "com.vivo.permissionmanager") && !installed(c, "com.iqoo.secure")
+                || f == Family.MEIZU && !installed(c, "com.meizu.safe")) {
             f = Family.OTHER;
             if (hyper.isEmpty() && miui.isEmpty()) skin = "";
         }
@@ -347,6 +349,32 @@ final class PhoneSkin {
             default:
                 return null;      // everyone else: Android's own "Display over other apps" opens the window
         }
+    }
+
+    /**
+     * Is the brand's "open windows from the background" permission on? Read from the phone itself:
+     * Xiaomi keeps it as app-op 10021, vivo in its permission manager. null = this phone doesn't tell.
+     */
+    static Boolean popupAllowed(Context c) {
+        try {
+            Family f = get(c).family;
+            if (f == Family.XIAOMI) {
+                AppOpsManager m = (AppOpsManager) c.getSystemService(Context.APP_OPS_SERVICE);
+                Object v = AppOpsManager.class.getMethod("checkOpNoThrow", int.class, int.class, String.class)
+                        .invoke(m, 10021, Process.myUid(), c.getPackageName());
+                return ((Integer) v) == AppOpsManager.MODE_ALLOWED;
+            }
+            if (f == Family.VIVO) {
+                try (android.database.Cursor q = c.getContentResolver().query(
+                        Uri.parse("content://com.vivo.permissionmanager.provider.permission/start_bg_activity"),
+                        null, "pkgname = ?", new String[]{c.getPackageName()}, null)) {
+                    int col = q == null ? -1 : q.getColumnIndex("currentstate");
+                    if (col >= 0 && q.moveToFirst()) return q.getInt(col) == 0;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     /** Brand-specific "don't kill in background" path (on top of Android's own battery optimization). */

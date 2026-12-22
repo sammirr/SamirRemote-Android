@@ -107,7 +107,15 @@ public class SetupActivity extends Activity {
         prefs().edit().remove("wiz_return_until").apply();
         rebuild();
         ui.removeCallbacks(autoTick);
+        ui.removeCallbacks(flowTick);
         if (autoOn) ui.postDelayed(autoTick, 900);      // back from one step → the next one
+        else if (flowActive()) ui.postDelayed(flowTick, 900);
+    }
+
+    @Override
+    protected void onPause() {
+        ui.removeCallbacks(flowTick);
+        super.onPause();
     }
 
     @Override
@@ -117,7 +125,82 @@ public class SetupActivity extends Activity {
         super.onDestroy();
     }
 
-    // ------------------------------------------------------------ ⚡ do everything automatically
+    // ------------------------------------------------------------ ⚡ one button: control first, then the rest
+    private static final java.util.Set<String> flowTried = new java.util.HashSet<>();
+    private static long flowUntil;
+
+    private static boolean flowActive() {
+        return android.os.SystemClock.uptimeMillis() < flowUntil;
+    }
+
+    private void startFlow() {
+        flowTried.clear();
+        flowUntil = android.os.SystemClock.uptimeMillis() + 20 * 60_000L;
+        flowStep();
+    }
+
+    private final Runnable flowTick = this::flowStep;
+
+    /**
+     * Next step of "Set everything up" while the control permission is still off. Every page is opened
+     * once: coming back without having done it stops the flow, so the wizard never traps anybody.
+     */
+    private void flowStep() {
+        if (!flowActive()) return;
+        if (RemoteInputService.isEnabled(this)) {
+            if (RemoteInputService.instance == null && flowTried.size() < 40) {   // on, but still connecting
+                flowTried.add("wait" + flowTried.size());
+                ui.postDelayed(flowTick, 700);
+                return;
+            }
+            flowUntil = 0;
+            List<Req> todo = new ArrayList<>();
+            for (int pass = 0; pass < 2; pass++)
+                for (Req q : requirements()) if (q.optional == (pass == 1) && q.check.state() != READY) todo.add(q);
+            startAuto(todo);
+            rebuild();
+            return;
+        }
+        // "Display over other apps" first: with it the floating guide can show the way above Settings.
+        // (Android 15+ may lock that switch for apps installed from a file → not asked for there.)
+        if (Build.VERSION.SDK_INT < 35 && scan.overlayPage && !OverlayGuide.canDraw(this) && flowTried.add("overlay")) {
+            overlayFlow();
+            return;
+        }
+        if (flowTried.add("control " + PhoneSkin.restrict(this))) {
+            Req q = controlCard();
+            if (q.action != null) {
+                safe(q.action);
+                return;
+            }
+        }
+        flowUntil = 0;
+        rebuild();
+    }
+
+    /** "3 / 5" with a bar. */
+    private View progress(int ready, int total) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout bar = new LinearLayout(this);
+        for (int i = 0; i < total; i++) {
+            View seg = new View(this);
+            seg.setBackground(Ui.round(this, i < ready ? Ui.ACCENT : Ui.CARD_HOVER, 3));
+            LinearLayout.LayoutParams sl = new LinearLayout.LayoutParams(0, Ui.dp(this, 6), 1);
+            sl.rightMargin = Ui.dp(this, 4);
+            bar.addView(seg, sl);
+        }
+        row.addView(bar, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView t = Ui.text(this, ready + " / " + total, 13, ready == total ? Ui.GREEN : Ui.MUTED, true);
+        t.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 4), 0);
+        row.addView(t);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.bottomMargin = Ui.dp(this, 14);
+        row.setLayoutParams(lp);
+        return row;
+    }
+
+    // ------------------------------------------------------------ ⚡ the steps after control is on
     private void startAuto(List<Req> pending) {
         autoQ.clear();
         for (Req q : pending) if (q.action != null && q.auto) autoQ.add(q);
@@ -129,7 +212,9 @@ public class SetupActivity extends Activity {
 
     private void stopAuto() {
         autoOn = false;
+        flowUntil = 0;
         autoQ.clear();
+        ui.removeCallbacks(flowTick);
         ui.removeCallbacks(autoTick);       // (a "this::runNextAuto" here was a NEW object → removed nothing)
         rebuild();
     }
@@ -521,31 +606,35 @@ public class SetupActivity extends Activity {
             list.addView(sp);
         }
 
-        // ⚡ one button for everything that can be done by tapping (needs the control permission)
+        int total = need.size();
+        for (Req q : done) if (!q.optional) total++;
+        list.addView(progress(total - need.size(), total));
+
+        // ⚡ one button for everything: the control permission first (Android lets only the person turn it
+        // on), then every other setting is opened and switched on by the pointer
         List<Req> autoable = new ArrayList<>();
         for (Req q : need) if (q.auto && q.action != null) autoable.add(q);
         for (Req q : extra) if (q.auto && q.action != null) autoable.add(q);
-        if (autoOn || (!autoable.isEmpty() && RemoteInputService.instance != null)) {
-            Button ab = Ui.button(this, autoOn ? L.t("⏹ Avtomatik quraşdırmanı dayandır", "⏹ Stop automatic setup")
-                    : L.t("⚡ Hamısını avtomatik et (", "⚡ Do everything automatically (") + autoable.size() + ")",
-                    autoOn ? Ui.CARD_HOVER : Ui.ACCENT);
+        boolean control = RemoteInputService.isEnabled(this), busy = autoOn || flowActive();
+        if (busy || !control || !autoable.isEmpty()) {
+            Button ab = Ui.button(this, busy ? L.t("⏹ Dayandır", "⏹ Stop") : L.t("⚡ Hamısını qur", "⚡ Set everything up"),
+                    busy ? Ui.CARD_HOVER : Ui.ACCENT);
+            ab.setTextSize(16);
+            ab.setMinHeight(Ui.dp(this, 54));
             ab.setOnClickListener(v -> {
-                if (autoOn) stopAuto();
-                else startAuto(autoable);
+                if (busy) stopAuto();
+                else startFlow();
             });
             LinearLayout.LayoutParams al = new LinearLayout.LayoutParams(-1, -2);
-            al.bottomMargin = Ui.dp(this, 6);
+            al.bottomMargin = Ui.dp(this, 8);
             list.addView(ab, al);
-            TextView an = Ui.text(this, L.t("Proqram ayarları bir-bir açıb açarları özü basacaq. Telefona toxunma, bitəndə bura qayıdacaq.",
-                    "The app opens each setting and taps the switches itself. Don't touch the phone — it comes back here when done."),
-                    12, Ui.MUTED, false);
-            an.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 12));
-            list.addView(an);
-        } else if (!autoable.isEmpty()) {
-            TextView an = Ui.text(this, L.t("İdarə icazəsini açandan sonra burada “⚡ Hamısını avtomatik et” düyməsi çıxacaq.",
-                    "After you turn on the control permission, a “⚡ Do everything automatically” button appears here."),
-                    12, Ui.MUTED, false);
-            an.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 12));
+            StringBuilder names = new StringBuilder();       // say exactly what will be switched on
+            for (Req q : autoable) names.append(names.length() == 0 ? "" : " · ").append(q.shortName);
+            String note = control ? "" : L.t("Əvvəlcə İdarə icazəsi: onu Android yalnız sənin barmağınla açır, yolu addım-addım göstərəcəyəm. ",
+                    "First the Control permission: Android lets only you turn it on, I'll show the way step by step. ");
+            if (names.length() > 0) note += L.t("Bunları ayarlarda özüm tapıb açacağam: ", "I'll find and turn these on in Settings myself: ") + names + ".";
+            TextView an = Ui.text(this, note, 12, Ui.MUTED, false);
+            an.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 14));
             list.addView(an);
         }
 
@@ -802,7 +891,7 @@ public class SetupActivity extends Activity {
             prefs().edit().putBoolean("asked_notif", true).apply();
             askedAt = android.os.SystemClock.uptimeMillis();
             requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIF);
-            pointAt(PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), "android.permission.POST_NOTIFICATIONS");
+            pointAt(PhoneSkin.allowWords(this), L.t("İcazə ver", "Allow"), "android.permission.POST_NOTIFICATIONS");
         } else {
             openNotificationSettings();
             watchPerm("android.permission.POST_NOTIFICATIONS");
@@ -817,11 +906,11 @@ public class SetupActivity extends Activity {
             prefs().edit().putBoolean(k, true).apply();
             askedAt = android.os.SystemClock.uptimeMillis();
             requestPermissions(new String[]{perm}, code);
-            pointAt(PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), perm);
+            pointAt(PhoneSkin.allowWords(this), L.t("İcazə ver", "Allow"), perm);
         } else {                                      // "don't ask again" → app permissions page
             PhoneSkin.startFirst(this, single(PhoneSkin.appDetails(this)));
             watchPerm(perm);
-            if (!pointAt(PhoneSkin.micWords(), L.t("Mikrofon → İcazə ver", "Microphone → Allow"), perm))
+            if (!pointAt(PhoneSkin.micWords(this), L.t("Mikrofon → İcazə ver", "Microphone → Allow"), perm))
                 toast(L.t("İcazələr → Mikrofon → İcazə ver", "Permissions → Microphone → Allow"));
         }
     }
@@ -843,7 +932,7 @@ public class SetupActivity extends Activity {
             askedAt = android.os.SystemClock.uptimeMillis();
             requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE",
                     "android.permission.READ_EXTERNAL_STORAGE"}, REQ_STORAGE);
-            pointAt(PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), "android.permission.WRITE_EXTERNAL_STORAGE");
+            pointAt(PhoneSkin.allowWords(this), L.t("İcazə ver", "Allow"), "android.permission.WRITE_EXTERNAL_STORAGE");
         }
     }
 
@@ -862,7 +951,7 @@ public class SetupActivity extends Activity {
             PowerManager pm = (PowerManager) a.getSystemService(POWER_SERVICE);
             return pm != null && pm.isIgnoringBatteryOptimizations(a.getPackageName()) ? READY : NEEDED;
         });
-        Pointer.start(this, PhoneSkin.allowWords(), L.t("İcazə ver", "Allow"), () -> {
+        Pointer.start(this, PhoneSkin.allowWords(this), L.t("İcazə ver", "Allow"), () -> {
             PowerManager pm = (PowerManager) a.getSystemService(POWER_SERVICE);
             return pm != null && pm.isIgnoringBatteryOptimizations(a.getPackageName());
         }, null);
@@ -954,7 +1043,7 @@ public class SetupActivity extends Activity {
         }
         Context a = getApplicationContext();
         watch(() -> fullScreenOk(a) ? READY : NEEDED);
-        Pointer.start(this, java.util.Arrays.asList("full screen", "full-screen", "tam ekran", "полноэкранн", "tam ekran bildirim"),
+        Pointer.start(this, PhoneSkin.fullScreenWords(this),
                 L.t("açarı aç", "turn on"), () -> fullScreenOk(a), null);
     }
 
@@ -983,7 +1072,10 @@ public class SetupActivity extends Activity {
         String sec = skin.accessibilitySectionLive(this);
         String hint = scan.accDetails ? L.t("👇 SamirBeam açarını aç", "👇 Turn on the SamirBeam switch")
                 : "👇 " + sec + " → SamirBeam";
-        if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, hint, null, true);
+        String sw = L.t("Açarı aç", "Turn the switch on");
+        if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, L.t("İdarə icazəsini aç", "Turn on the control permission"),
+                L.t("“Məhdud ayar” çıxsa — OK bas və proqrama qayıt.", "If “Restricted setting” appears — tap OK and go back to the app."), true,
+                scan.accDetails ? new String[]{sw} : new String[]{sec.replaceAll("[“”]", ""), "SamirBeam", sw});
         else toast(hint.replace("👇 ", ""));
     }
 
@@ -999,7 +1091,8 @@ public class SetupActivity extends Activity {
         String live = PhoneSkin.allowRestrictedLive(this);
         String where = live.isEmpty() ? skin.restrictedWhere()
                 : skin.restrictedWhere() + L.t("\nBu telefonda adı: “", "\nOn this phone it is called: “") + live + "”";
-        if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, t, "→ " + where, false);
+        if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, L.t("Məhdudiyyəti götür", "Lift the restriction"), null, false,
+                "SamirBeam", where, L.t("Təsdiqlə və proqrama qayıt", "Confirm and go back to the app"));
         else toast(t);
     }
 
@@ -1063,7 +1156,7 @@ public class SetupActivity extends Activity {
         } else {
             PhoneSkin.startFirst(this, single(PhoneSkin.appDetails(this)));
             watchPerm(perm);
-            pointAt(code == REQ_AUDIO ? PhoneSkin.micWords() : PhoneSkin.oldStorageWords(),
+            pointAt(code == REQ_AUDIO ? PhoneSkin.micWords(this) : PhoneSkin.oldStorageWords(),
                     L.t("İcazələr → İcazə ver", "Permissions → Allow"), perm);
         }
     }

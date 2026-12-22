@@ -391,27 +391,33 @@ final class PhoneSkin {
     private static final java.util.Map<String, String> LABELS = new java.util.HashMap<>();
 
     static String sysLabel(Context c, String... names) {
-        String key = L.lang() + "|" + java.util.Arrays.toString(names) + "|" + Locale.getDefault();
+        return label(c, SETTINGS_APPS, names);
+    }
+
+    private static final String[] SETTINGS_APPS = {"com.android.settings", "com.samsung.android.settings"};
+
+    private static String label(Context c, String[] apps, String... names) {
+        String key = apps[0] + "|" + java.util.Arrays.toString(names) + "|" + Locale.getDefault();
         synchronized (LABELS) {
             String v = LABELS.get(key);
             if (v != null) return v;
         }
-        String v = readLabel(c, names);
+        String v = readLabel(c, apps, names);
         synchronized (LABELS) {
             LABELS.put(key, v);
         }
         return v;
     }
 
-    private static String readLabel(Context c, String... names) {
-        for (String pkg : new String[]{"com.android.settings", "com.samsung.android.settings"}) {
+    private static String readLabel(Context c, String[] apps, String... names) {
+        for (String pkg : apps) {
             try {
                 android.content.res.Resources r = c.getPackageManager().getResourcesForApplication(pkg);
                 for (String n : names) {
                     int id = r.getIdentifier(n, "string", pkg);
                     if (id != 0) {
                         String v = r.getString(id).trim();
-                        if (!v.isEmpty() && v.length() < 60 && !v.contains("%")) return v;
+                        if (!v.isEmpty() && v.length() < 60 && !v.contains("%") && !v.contains("^")) return v;
                     }
                 }
             } catch (Throwable ignored) {
@@ -477,18 +483,31 @@ final class PhoneSkin {
     }
 
     static List<String> overlayWords(Context c) {
-        return words(sysLabel(c, "permit_draw_overlay", "allow_overlay_description"),
+        return words(sysLabel(c, "permit_draw_overlay", "allow_overlay_description"), Pointer.SOLE_SWITCH,
                 "display over other apps", "appear on top", "üstündə göstər", "поверх других", "diğer uygulamaların üzerinde");
     }
 
     static List<String> storageWords(Context c) {
-        return words(sysLabel(c, "permit_manage_external_storage"),
+        return words(sysLabel(c, "permit_manage_external_storage"), Pointer.SOLE_SWITCH,
                 "manage all files", "all files", "bütün fayllar", "всеми файлами", "tüm dosya");
     }
 
-    /** "Allow" buttons of permission dialogs ("Don't allow" is excluded by the pointer itself). */
-    static List<String> allowWords() {
-        return words("while using the app", "istifadə edərkən", "при использовании", "kullanırken",
+    static List<String> fullScreenWords(Context c) {
+        return words(sysLabel(c, "permit_full_screen_intent", "full_screen_intent_title"), Pointer.SOLE_SWITCH,
+                "full screen", "full-screen", "tam ekran", "полноэкранн");
+    }
+
+    private static final String[] PERM_APPS = {"com.google.android.permissioncontroller", "com.android.permissioncontroller"};
+
+    /**
+     * "Allow" buttons of permission dialogs: first by the button's system id (the same in every language),
+     * then by the label this phone really shows, then by our own list ("Don't allow" is never framed).
+     */
+    static List<String> allowWords(Context c) {
+        return words("#permission_allow_foreground_only_button", "#permission_allow_button", "#android:id/button1",
+                label(c, PERM_APPS, "grant_dialog_button_allow_foreground"), label(c, PERM_APPS, "grant_dialog_button_allow"),
+                androidLabel("allow"),
+                "while using the app", "istifadə edərkən", "при использовании", "kullanırken",
                 "allow", "icazə ver", "разрешить", "izin ver", "permitir", "zulassen");
     }
 
@@ -496,6 +515,36 @@ final class PhoneSkin {
         return words(sysLabel(c, "notifications_enabled", "app_notifications_switch_label", "allow_notifications"),
                 "allow notifications", "show notifications", "all samirbeam notifications", "bildirişlərə icazə",
                 "bildirişləri göstər", "разрешить уведомления", "показывать уведомления", "bildirimlere izin");
+    }
+
+    private static List<String> deny;
+    private static String denyFor;
+
+    /** "Don't allow / Deny / Cancel" as this phone writes them (lower-case) — the pointer never frames these. */
+    static synchronized List<String> denyWords(Context c) {
+        String loc = Locale.getDefault().toString();
+        if (deny == null || !loc.equals(denyFor)) {
+            List<String> l = new ArrayList<>();
+            for (String x : new String[]{label(c, PERM_APPS, "grant_dialog_button_deny"),
+                    label(c, PERM_APPS, "grant_dialog_button_no_upgrade"), androidLabel("deny"), androidLabel("cancel")}) {
+                String v = Pointer.norm(x.trim());
+                if (v.length() >= 4 && !l.contains(v)) l.add(v);
+            }
+            deny = l;
+            denyFor = loc;
+        }
+        return deny;
+    }
+
+    /** A text of Android itself in the phone's language. */
+    private static String androidLabel(String name) {
+        try {
+            android.content.res.Resources r = android.content.res.Resources.getSystem();
+            int id = r.getIdentifier(name, "string", "android");
+            return id == 0 ? "" : r.getString(id);
+        } catch (Throwable t) {
+            return "";
+        }
     }
 
     /** "Pop on screen" switches of a notification channel page. */
@@ -512,8 +561,16 @@ final class PhoneSkin {
         return words("storage", "files and media", "yaddaş", "fayllar", "память", "хранилище", "depolama", "dosyalar");
     }
 
-    static List<String> micWords() {
-        return words("microphone", "mikrofon", "микрофон");
+    /** App info → Permissions → Microphone → Allow (whichever of them is on the screen). */
+    static List<String> micWords(Context c) {
+        String mic = "";
+        try {                                       // Android's own name of the permission, in the phone's language
+            android.content.pm.PackageManager pm = c.getPackageManager();
+            mic = String.valueOf(pm.getPermissionGroupInfo("android.permission-group.MICROPHONE", 0).loadLabel(pm));
+        } catch (Throwable ignored) {
+        }
+        return words("#allow_foreground_only_radio_button", "#allow_radio_button", mic, "microphone", "mikrofon", "микрофон",
+                sysLabel(c, "permissions_label", "permission_settings"), "permissions", "icazələr", "разрешения", "izinler");
     }
 
     static List<String> installWords() {

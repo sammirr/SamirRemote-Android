@@ -543,5 +543,15 @@ final class Lx {
         TR.put("\nLAN IP: ", "\nYerel IP: "); RU.put("\nLAN IP: ", "\nЛокальный IP: ");
         TR.put("then turn the switch on. If “Restricted setting” appears — tap OK and go back to the app, ", "sonra anahtarı aç. “Kısıtlanmış ayar” çıkarsa — Tamam'a bas ve uygulamaya geri dön, "); RU.put("then turn the switch on. If “Restricted setting” appears — tap OK and go back to the app, ", "затем включите переключатель. Если появится «Ограниченная настройка» — нажмите ОК и вернитесь в приложение, ");
         TR.put("⚠ Another device is controlling it: reconnect once it's free.", "⚠ Başka bir cihaz onu kontrol ediyor: boşaldığında yeniden bağlan."); RU.put("⚠ Another device is controlling it: reconnect once it's free.", "⚠ Им управляет другое устройство: переподключитесь, когда освободится.");
+        TR.put("Confirm and go back to the app", "Onayla ve uygulamaya dön"); RU.put("Confirm and go back to the app", "Подтвердите и вернитесь в приложение");
+        TR.put("First the Control permission: Android lets only you turn it on, I'll show the way step by step. ", "Önce Kontrol izni: Android bunu yalnızca sana açtırır, yolu adım adım göstereceğim. "); RU.put("First the Control permission: Android lets only you turn it on, I'll show the way step by step. ", "Сначала разрешение управления: Android позволяет включить его только вам, я покажу путь шаг за шагом. ");
+        TR.put("I'll find and turn these on in Settings myself: ", "Bunları ayarlarda kendim bulup açacağım: "); RU.put("I'll find and turn these on in Settings myself: ", "Это я сам найду и включу в настройках: ");
+        TR.put("If “Restricted setting” appears — tap OK and go back to the app.", "“Kısıtlı ayar” çıkarsa — Tamam'a dokun ve uygulamaya dön."); RU.put("If “Restricted setting” appears — tap OK and go back to the app.", "Если появится “Ограниченная настройка” — нажмите ОК и вернитесь в приложение.");
+        TR.put("Lift the restriction", "Kısıtlamayı kaldır"); RU.put("Lift the restriction", "Снимите ограничение");
+        TR.put("Turn on the control permission", "Kontrol iznini aç"); RU.put("Turn on the control permission", "Включите разрешение управления");
+        TR.put("Turn the switch on", "Anahtarı aç"); RU.put("Turn the switch on", "Включите переключатель");
+        TR.put("⏹ Stop", "⏹ Durdur"); RU.put("⏹ Stop", "⏹ Остановить");
+        TR.put("⚡ Set everything up", "⚡ Hepsini kur"); RU.put("⚡ Set everything up", "⚡ Настроить всё");
+        TR.put("🔍 Searching…", "🔍 Arıyorum…"); RU.put("🔍 Searching…", "🔍 Ищу…");
     }
 }

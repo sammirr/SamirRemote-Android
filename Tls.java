@@ -83,6 +83,7 @@ public final class Tls {
         SSLSocket ss = (SSLSocket) f.createSocket(src,
                 ia != null ? ia.getHostAddress() : "", plain.getPort(), true);
         ss.setUseClientMode(false);
+        ss.setSoTimeout(15_000);                 // a silent visitor must not hold the only relay connection
         ss.startHandshake();
         return ss;
     }
@@ -117,11 +118,14 @@ public final class Tls {
         @Override public void close() throws IOException { d.close(); }
     }
 
-    /** Wraps a plain socket as an SSL client + checks the pin (thrown during the handshake). */
-    public static SSLSocket wrapClient(Socket plain, String host, int port) throws Exception {
+    /** Wraps a plain socket as an SSL client + checks the pin (thrown during the handshake).
+     *  timeoutMs: without it a remote that is connected but silent kept "connecting…" on the screen for ever. */
+    public static SSLSocket wrapClient(Socket plain, String host, int port, int timeoutMs) throws Exception {
+        plain.setSoTimeout(timeoutMs);
         SSLSocketFactory f = clientContext().getSocketFactory();
         SSLSocket ss = (SSLSocket) f.createSocket(plain, host, port, true);
         ss.setUseClientMode(true);
+        ss.setSoTimeout(timeoutMs);
         ss.startHandshake();
         return ss;
     }

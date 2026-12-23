@@ -21,7 +21,7 @@ final class AudioCapture {
     private final MediaProjection mp;
     private final Consumer<byte[]> sink;
     private volatile boolean running;
-    private Thread thread;
+    private volatile Thread thread;
     volatile String error;
 
     AudioCapture(MediaProjection mp, Consumer<byte[]> sink) {
@@ -69,7 +69,7 @@ final class AudioCapture {
             rec.startRecording();
             Adpcm enc = new Adpcm();
             short[] buf = new short[FRAME];
-            while (running) {
+            while (running && thread == Thread.currentThread()) {      // stop + start quickly: only the newest thread goes on
                 int n = rec.read(buf, 0, FRAME);
                 if (n <= 0) {
                     if (n < 0) break;
@@ -84,7 +84,12 @@ final class AudioCapture {
                 try { rec.stop(); } catch (Exception ignored) {}
                 rec.release();
             }
-            running = false;
+            synchronized (this) {
+                if (thread == Thread.currentThread()) {               // the old thread must not switch off the new one
+                    running = false;
+                    thread = null;
+                }
+            }
         }
     }
 }

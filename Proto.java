@@ -187,8 +187,11 @@ public final class Proto {
         if (useTls) {
             for (int attempt = 0; attempt < 2; attempt++) {  // TLS twice — a transient error shouldn't drop us to plain text
                 try {
-                    s = Tls.wrapClient(s, host, port);      // handshake + fingerprint pin
+                    s = Tls.wrapClient(s, host, port, timeoutMs);      // handshake + fingerprint pin
                     break;
+                } catch (SocketTimeoutException silent) {     // it doesn't answer at all — more attempts only take longer
+                    try { s.close(); } catch (Exception ignore) {}
+                    throw silent;
                 } catch (Exception tlsEx) {
                     try { s.close(); } catch (Exception ignore) {}
                     s = Relay.openSocket(host, port, timeoutMs);   // again (last resort: plain text — old/unencrypted host)

@@ -72,6 +72,7 @@ final class Lx {
         TR.put("Allow trusted devices", "Güvenilir cihazlara izin ver"); RU.put("Allow trusted devices", "Разрешить доверенные устройства");
         TR.put("No trusted devices yet.", "Henüz güvenilir cihaz yok."); RU.put("No trusted devices yet.", "Пока нет доверенных устройств.");
         TR.put("Sound", "Ses"); RU.put("Sound", "Звук");
+        TR.put(" fps · ", " kare/sn · "); RU.put(" fps · ", " кадр/с · ");
         TR.put("Phone name & sounds", "Telefon adı ve sesler"); RU.put("Phone name & sounds", "Имя телефона и звуки");
         TR.put("Globe, lights and transitions. Turn off on a slow phone", "Dünya, ışıklar ve geçişler. Telefon zayıfsa kapat"); RU.put("Globe, lights and transitions. Turn off on a slow phone", "Глобус, свет и переходы. Выключите на слабом телефоне");
         TR.put("Settings", "Ayarlar"); RU.put("Settings", "Настройки");

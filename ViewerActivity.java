@@ -1024,7 +1024,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         StringBuilder t = new StringBuilder();
         Proto p = proto;
         if (p != null && p.info != null) t.append(Json.text(p.info.get("name"), host)).append("  ·  ");
-        t.append(fps).append(" kadr/san · ").append(kb).append(" KB/s");
+        t.append(fps).append(L.t(" kadr/san · ", " fps · ")).append(kb).append(" KB/s");
         if (rtt instanceof Number) t.append(L.t(" · gecikmə ", " · latency ")).append(((Number) rtt).longValue()).append(" ms");
         if (lvl instanceof Number) t.append(L.t(" · keyfiyyət ", " · quality ")).append(((Number) lvl).longValue())
                 .append("/").append(Json.num(s.get("lvls"), 5));

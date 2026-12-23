@@ -186,6 +186,7 @@ public final class Updater {
     }
 
     private static void promptUpdate(Activity act, String ver, String local, String url, String name) {
+        if (gone(act)) return;                             // the screen was closed while GitHub was asked
         new AlertDialog.Builder(act, MainActivity.DIALOG_THEME)
                 .setTitle(L.t("Yeni versiya var: ", "New version available: ") + ver)
                 .setMessage(L.t("Sənin versiyan: ", "Your version: ") + local + L.t("\nYeni versiya: ", "\nNew version: ") + ver
@@ -233,12 +234,12 @@ public final class Updater {
                 String bad = verifyApk(out, total, got);
                 if (bad != null) {
                     try { out.delete(); } catch (Exception ignore) {}
-                    act.runOnUiThread(() -> { dlg.dismiss(); toast(act, bad); });
+                    act.runOnUiThread(() -> { close(act, dlg); toast(act, bad); });
                     return;
                 }
-                act.runOnUiThread(() -> { dlg.dismiss(); install(act, out); });
+                act.runOnUiThread(() -> { close(act, dlg); install(act, out); });
             } catch (Exception e) {
-                act.runOnUiThread(() -> { dlg.dismiss(); toast(act, L.t("Yükləmə alınmadı. İnterneti yoxla.", "Download failed. Check your internet.")); });
+                act.runOnUiThread(() -> { close(act, dlg); toast(act, L.t("Yükləmə alınmadı. İnterneti yoxla.", "Download failed. Check your internet.")); });
             }
         }, "updater-dl").start();
     }
@@ -326,6 +327,18 @@ public final class Updater {
         while ((r = in.read(buf)) != -1) bo.write(buf, 0, r);
         in.close();
         return bo.toByteArray();
+    }
+
+    private static boolean gone(Activity act) {
+        return act.isFinishing() || act.isDestroyed();
+    }
+
+    /** Closing a window of a screen that no longer exists would crash the app. */
+    private static void close(Activity act, AlertDialog dlg) {
+        try {
+            if (!act.isDestroyed()) dlg.dismiss();
+        } catch (Exception ignored) {
+        }
     }
 
     private static void toast(Activity act, String m) {

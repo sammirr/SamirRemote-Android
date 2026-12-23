@@ -553,7 +553,7 @@ public class RemoteView extends View {
 
             @Override
             public boolean deleteSurroundingText(int before, int after) {
-                int n = Math.max(1, before);
+                int n = before <= 0 && after > 0 ? 0 : Math.max(1, before);
                 for (int i = 0; i < n; i++) press("backspace", null);
                 for (int i = 0; i < after; i++) press("delete", null);
                 return true;
@@ -590,7 +590,7 @@ public class RemoteView extends View {
             if (cp == '\n') press("enter", null);
             else if (cp == '\t') press("tab", null);
             else if (cp == ' ') press("space", null);
-            else if (cp <= 0xffff) press(null, new String(Character.toChars(cp)));
+            else press(null, new String(Character.toChars(cp)));
         }
     }
 

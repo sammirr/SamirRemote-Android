@@ -53,7 +53,8 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     private AudioCapture audio;
     private MediaProjection projection;
     private ClipboardManager.OnPrimaryClipChangedListener clipListener;
-    private String lastSentClip;
+    private volatile String lastSentClip;
+    private final java.util.concurrent.ExecutorService clipSender = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     private final Object askLock = new Object();
     private CountDownLatch askLatch;
@@ -150,6 +151,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             } catch (Exception ignored) {
             }
         }
+        clipSender.shutdown();
         if (host != null) host.stop();
         if (capture != null) capture.stop();
         if (input != null) {
@@ -648,9 +650,17 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         PhoneHost h = host;
         if (h == null || text == null || text.isEmpty()) return false;
         if (input != null && text.equals(input.lastRemoteClip())) return false;   // don't send back what came from the computer
-        if (text.equals(lastSentClip)) return false;
+        if (text.equals(lastSentClip) || h.activeName() == null) return false;
         lastSentClip = text;
-        return h.sendClipboard(text);
+        // never on the main thread: Android refuses network there — "Share → SamirBeam" crashed and copied text never arrived
+        try {
+            clipSender.execute(() -> {
+                if (!h.sendClipboard(text)) lastSentClip = null;   // not sent → the same text may be tried again
+            });
+            return true;
+        } catch (java.util.concurrent.RejectedExecutionException stopped) {      // sharing has just been stopped
+            return false;
+        }
     }
 
     static boolean shareText(String text) {

@@ -131,6 +131,7 @@ public final class PhoneHost {
     private static final int CHUNK = 192 * 1024;
     private static final int TILE = 64;
     private static final int MAX_LIST = 5000;
+    private static final int RELAY_RENEW_MS = 4 * 60_000;
 
     // quality: max of the long side (0 = original), JPEG, fps
     private static final Object[][] PRESETS = {
@@ -226,8 +227,18 @@ public final class PhoneHost {
                     continue;
                 }
                 relayConn = conn;
-                conn.setSoTimeout(0);                       // block until a joiner pairs or the relay closes
-                int b0 = conn.getInputStream().read();
+                // Wait until a joiner pairs or the relay closes — but not for ever: mobile networks and routers silently
+                // drop a connection that is quiet for long, and then this phone could no longer be reached by its ID
+                // although sharing was on. Registering again every few minutes always gives a live connection.
+                conn.setSoTimeout(RELAY_RENEW_MS);
+                int b0;
+                try {
+                    b0 = conn.getInputStream().read();
+                } catch (java.net.SocketTimeoutException quiet) {
+                    relayConn = null;
+                    conn.close(); conn = null;
+                    continue;
+                }
                 relayConn = null;
                 if (b0 < 0) {
                     conn.close(); conn = null;
@@ -236,7 +247,7 @@ public final class PhoneHost {
                 }
                 handleConn(conn, b0);                       // run the session (owns and closes the socket)
                 conn = null;
-            } catch (Exception e) {
+            } catch (Throwable e) {
                 relayConn = null;
                 try { if (conn != null) conn.close(); } catch (Exception ignored) {}
                 conn = null;
@@ -500,22 +511,28 @@ public final class PhoneHost {
             }
             if (pw && !trust.trusted) {
                 pwChecked = true;
-                if (tooManyFailures(ip)) {
+                String mac = Json.text(req.get("mac"), "");
+                String good = Proto.hex(Proto.hmac(a.key, nonce));
+                boolean locked, right = false;
+                synchronized (failures) {          // one attempt at a time: many connections at once don't get more guesses
+                    locked = tooManyFailures(ip);
+                    if (!locked) {
+                        right = MessageDigest.isEqual(good.getBytes(StandardCharsets.US_ASCII), mac.getBytes(StandardCharsets.US_ASCII));
+                        if (right) failures.remove(ip);
+                        else failed(ip);
+                    }
+                }
+                if (locked) {
                     ch.sendJson('X', Json.obj("code", "locked",
                             "msg", L.t("Çox səhv cəhd. 1 dəqiqə sonra yenidən yoxla.", "Too many wrong attempts. Try again in 1 minute.")));
                     return;
                 }
-                String mac = Json.text(req.get("mac"), "");
-                String good = Proto.hex(Proto.hmac(a.key, nonce));
-                if (!MessageDigest.isEqual(good.getBytes(StandardCharsets.US_ASCII),
-                        mac.getBytes(StandardCharsets.US_ASCII))) {
-                    failed(ip);
+                if (!right) {
                     Thread.sleep(1500);
                     cb.log(L.t("Səhv şifrə: ", "Wrong password: ") + client + " (" + ip + ")");
                     ch.sendJson('X', Json.obj("code", "bad_pw", "msg", L.t("Şifrə səhvdir.", "Wrong password.")));
                     return;
                 }
-                failures.remove(ip);
             }
             evictStale(ip, trust.devId);                           // clean up a dead session after a lock
             if (session != null) {
@@ -555,7 +572,9 @@ public final class PhoneHost {
                 s.devId = trust.devId;                            // identify this controller by device id, not IP
                 session = s;
             }
-            sock.setSoTimeout(0);
+            // the client's first "I'm here" sets 20 s; until then a relay session must end by itself too (nobody else could
+            // reach this phone by its ID meanwhile)
+            ch.sock.setSoTimeout(Relay.HOST.equals(ip) ? 30_000 : 0);
             s.run();
         } catch (Exception ignored) {
         } finally {
@@ -605,6 +624,7 @@ public final class PhoneHost {
         final Object flow = new Object();
         final List<long[]> sentTimes = new ArrayList<>();   // {seq, time}
         volatile long rttMs = -1;
+        volatile boolean newRtt;         // measured since effectivePreset() last looked
         volatile double emaRtt = -1;     // for "auto" adaptation (seconds)
         int autoGood = 0;
         int autoLevel = AUTO_START;
@@ -707,6 +727,7 @@ public final class PhoneHost {
                         for (int i = 0; i < sentTimes.size(); i++) {
                             if (sentTimes.get(i)[0] == s) {
                                 rttMs = now - sentTimes.get(i)[1];
+                                newRtt = true;
                                 double r = rttMs / 1000.0;
                                 emaRtt = (emaRtt < 0) ? r : 0.7 * emaRtt + 0.3 * r;
                                 sentTimes.subList(0, i + 1).clear();
@@ -893,6 +914,7 @@ public final class PhoneHost {
                             }
                             if (rects.isEmpty()) {
                                 prev = px;
+                                Thread.sleep(ov != null ? 200 : 10);     // nothing changed: don't compare in a tight loop
                                 continue;
                             }
                             List<byte[]> jpgs = new ArrayList<>(rects.size());
@@ -947,7 +969,8 @@ public final class PhoneHost {
             Object[] pr = preset;
             if (!"auto".equals(pr[0])) return pr;
             double e = emaRtt;
-            if (e >= 0) {
+            if (e >= 0 && newRtt) {              // once per answer, not once per loop — otherwise the quality jumped up and down
+                newRtt = false;
                 if (e > A_VERY_SLOW && autoLevel > 0) {           // sharp spike — step down right away
                     autoLevel--; emaRtt = -1; autoGood = 0;
                 } else if (e > A_SLOW && autoLevel > 0) {
@@ -1348,20 +1371,26 @@ public final class PhoneHost {
                         break;
                     }
                     File f = (File) it[0];
-                    long fid = nextFid();
-                    ch.sendJson('D', Json.obj("req", rid, "fid", fid, "rel", it[1], "size", f.length()));
+                    long fid = nextFid(), size = f.length();
+                    ch.sendJson('D', Json.obj("req", rid, "fid", fid, "rel", it[1], "size", size));
                     boolean ok = true;
                     String ferr = null;
+                    long left = size;                      // exactly what was announced, also when the file grows meanwhile
                     try (InputStream in = new FileInputStream(f)) {
                         byte[] buf = new byte[CHUNK];
-                        while (true) {
+                        while (left > 0) {
                             if (cancelled.contains(key)) {
                                 ok = false;
                                 ferr = CANCELLED_ERR;
                                 break;
                             }
-                            int n = in.read(buf);
-                            if (n <= 0) break;
+                            int n = in.read(buf, 0, (int) Math.min(buf.length, left));
+                            if (n <= 0) {
+                                ok = false;
+                                ferr = L.t("fayl tam gəlmədi", "file arrived incomplete");
+                                break;
+                            }
+                            left -= n;
                             byte[] msg = new byte[4 + n];
                             ByteBuffer.wrap(msg).putInt((int) fid);
                             System.arraycopy(buf, 0, msg, 4, n);

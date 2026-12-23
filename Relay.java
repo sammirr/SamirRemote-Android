@@ -26,7 +26,7 @@ final class Relay {
     /** This device's own stable 9-digit id. */
     static String myId(Context c) {
         try { return RelayId.of(DeviceKey.get(c).pub()); }
-        catch (Exception e) { return "000000000"; }
+        catch (Exception e) { return ""; }                  // no key → no ID (a made-up one would be shared by many phones)
     }
 
     static void sendLine(Socket s, String line) throws Exception {
@@ -49,7 +49,31 @@ final class Relay {
 
     /** Client side: open a relay socket paired to id, ready for the host handshake. */
     static Socket join(String id, int timeoutMs) throws Exception {
+        // A device registers again after every visit (a status check, the end of a session). In that short moment the relay
+        // says "no host" although the device is there → ask once more before calling it offline.
+        Socket s = joinOnce(id, timeoutMs);
+        if (s == null) {
+            Thread.sleep(700);
+            s = joinOnce(id, timeoutMs);
+        }
+        if (s == null) throw new ConnectException("relay: host offline");
+        return s;
+    }
+
+    /** null = the relay knows no such device now. */
+    private static Socket joinOnce(String id, int timeoutMs) throws Exception {
         Socket s = new Socket();
+        boolean ok = false;
+        try {
+            Socket r = joinOn(s, id, timeoutMs);
+            ok = r != null;
+            return r;
+        } finally {
+            if (!ok) try { s.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    private static Socket joinOn(Socket s, String id, int timeoutMs) throws Exception {
         s.connect(new InetSocketAddress(HOST, PORT), timeoutMs);
         s.setTcpNoDelay(true);
         try { s.setKeepAlive(true); } catch (Exception ignored) {}
@@ -57,24 +81,23 @@ final class Relay {
         s.setSoTimeout(timeoutMs);
         String resp = readLine(s.getInputStream());
         s.setSoTimeout(0);
-        if (resp != null && resp.startsWith("ERR busy")) {
-            try { s.close(); } catch (Exception ignored) {}
+        if (resp != null && resp.startsWith("ERR busy"))
             throw new RelayBusyException();                 // device online but in a session → "busy"
-        }
-        if (resp == null || !resp.startsWith("OK")) {
-            try { s.close(); } catch (Exception ignored) {}
-            throw new ConnectException("relay: host offline");
-        }
-        return s;
+        return resp == null || !resp.startsWith("OK") ? null : s;
     }
 
     /** Direct TCP, or relay by 9-digit id. */
     static Socket openSocket(String host, int port, int timeoutMs) throws Exception {
         if (RelayId.isId(host)) return join(RelayId.normalize(host), timeoutMs);
         Socket s = new Socket();
-        s.connect(new InetSocketAddress(host, port), timeoutMs);
-        s.setTcpNoDelay(true);
-        return s;
+        try {
+            s.connect(new InetSocketAddress(host, port), timeoutMs);
+            s.setTcpNoDelay(true);
+            return s;
+        } catch (Exception e) {
+            try { s.close(); } catch (Exception ignored) {}
+            throw e;
+        }
     }
 }
 

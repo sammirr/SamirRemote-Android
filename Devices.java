@@ -68,6 +68,7 @@ public final class Devices {
                     Device d = new Device();
                     d.name = Json.text(m.get("name"), "");
                     d.host = Json.text(m.get("host"), "");
+                    if (RelayId.isId(d.host)) d.host = RelayId.normalize(d.host);   // saved with spaces by an older version
                     d.port = (int) Json.num(m.get("port"), Proto.DEFAULT_PORT);
                     d.salt = Json.text(m.get("salt"), "");
                     d.key = Json.text(m.get("key"), "");
@@ -157,6 +158,7 @@ public final class Devices {
     public static Object[] parseAddress(String text) {
         String t = text.trim();
         int port = Proto.DEFAULT_PORT;
+        if (RelayId.isId(t)) return new Object[]{RelayId.normalize(t), port};      // "123 456 789" = "123456789"
         int colons = t.length() - t.replace(":", "").length();
         if (colons == 1) {
             int i = t.lastIndexOf(':');
@@ -168,6 +170,7 @@ public final class Devices {
             if (port <= 0 || port >= 65536) throw new IllegalArgumentException(L.t("Port səhvdir", "Invalid port"));
             t = t.substring(0, i).trim();
         }
+        if (RelayId.isId(t)) t = RelayId.normalize(t);
         if (t.isEmpty()) throw new IllegalArgumentException(L.t("Ünvan boşdur", "Address is empty"));
         return new Object[]{t, port};
     }

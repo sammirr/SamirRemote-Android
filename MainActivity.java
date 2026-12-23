@@ -649,7 +649,8 @@ public class MainActivity extends Activity {
     }
 
     private void copyAddress() {
-        List<String> ips = localIps();
+        String id = Relay.myId(this);                    // what the card shows (the local IP only if there is no ID)
+        List<String> ips = id.isEmpty() ? localIps() : java.util.Collections.singletonList(id);
         if (ips.isEmpty()) { toast(L.t("İnternet yoxdur", "No internet")); return; }
         android.content.ClipboardManager cm = (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
         cm.setPrimaryClip(android.content.ClipData.newPlainText("ip", ips.get(0)));
@@ -795,7 +796,7 @@ public class MainActivity extends Activity {
     }
 
     private void showQr() {
-        String ip = myAddr.getText().toString();
+        String ip = Relay.myId(this);
         if (ip.isEmpty() || ip.equals("—")) {
             toast(L.t("İnternet yoxdur", "No internet"));
             return;
@@ -815,7 +816,7 @@ public class MainActivity extends Activity {
         android.widget.ImageView iv = new android.widget.ImageView(this);
         iv.setImageBitmap(bmp);
         box.addView(iv);
-        TextView t = Ui.text(this, ip, 20, Ui.TEXT, true);
+        TextView t = Ui.text(this, RelayId.pretty(ip), 20, Ui.TEXT, true);
         t.setGravity(android.view.Gravity.CENTER);
         t.setPadding(0, Ui.dp(this, 10), 0, 0);
         box.addView(t);
@@ -1074,8 +1075,16 @@ public class MainActivity extends Activity {
             lp.bottomMargin = Ui.dp(this, 10);
             cards.addView(card, lp);
 
-            Runnable probe = () -> pool.execute(() -> {
-                String[] st = Proto.probe(d.host, d.port, 2500);
+            final java.util.concurrent.atomic.AtomicBoolean asking = new java.util.concurrent.atomic.AtomicBoolean();
+            Runnable probe = () -> {
+                if (!asking.compareAndSet(false, true)) return;     // the last check is still running — don't pile them up
+                pool.execute(() -> {
+                String[] st;
+                try {
+                    st = Proto.probe(d.host, d.port, 2500);
+                } finally {
+                    asking.set(false);
+                }
                 ui.post(() -> {
                     if (gen != generation) return;
                     switch (st[0]) {
@@ -1104,7 +1113,8 @@ public class MainActivity extends Activity {
                             waves.setRunning(false);
                     }
                 });
-            });
+                });
+            };
             probe.run();                       // probe now…
             cardProbes.add(probe);             // …and let the ticker re-probe it (no rebuild → no flicker)
         }

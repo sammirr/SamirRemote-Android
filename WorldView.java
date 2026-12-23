@@ -25,7 +25,8 @@ import java.util.List;
  *  made of dots behind the cards, light beams between cities, and a light with silk strands behind the title.
  *  Every colour comes from the accent colour of the theme. Drawn with the normal (GPU) canvas in a few batches. */
 final class WorldView extends View {
-    private static final long FRAME_MS = 33;                 // about 30 pictures per second
+    // battery: 25 pictures per second while the person uses the screen, 15 when nothing was touched for a while
+    private static final long FRAME_MS = 40, CALM_MS = 66, CALM_AFTER = 10000;
     private static final int LEVELS = 10;                    // dots are drawn in groups of equal brightness
     private static final int ARC = 30;
 
@@ -65,14 +66,15 @@ final class WorldView extends View {
     private double time = 2;
     private long last;
     private float cost;                                      // average drawing time, ms
-    private boolean shown;
     private final List<Glass> glass = new ArrayList<>();
     private float lightX;
     private int builtW, builtH;                              // size the globe was prepared for
 
     private final Runnable step = this::step;
+    private long touched = SystemClock.uptimeMillis(), saverAt;
     private boolean saver;
-    private long saverAt;
+    private int frame;                                       // slow things are recalculated in every second picture
+    private Shader rim;
 
     WorldView(Context c) {
         super(c);
@@ -108,12 +110,15 @@ final class WorldView extends View {
     void drop(Glass g) { glass.remove(g); }
 
     // ---------------------------------------------------------------- when to move
-    /** Nobody can see it, animations are off, power saving, or this phone is being controlled (a moving picture
-     *  would only fill the connection) → the picture stands still. */
-    private boolean still() {
-        if (!Fx.animOn(getContext()) || HostService.activeClient != null) return true;
-        long now = SystemClock.uptimeMillis();
-        if (saverAt == 0 || now - saverAt > 2000) {               // a system call — not for every picture
+    /** 15.4: it stands still only when animations are switched off in Settings (or nobody can see the screen). It
+     *  also moves in battery saver mode and while this phone is being controlled. */
+    private boolean still() { return !Fx.animOn(getContext()); }
+
+    /** Fewer pictures (it still moves): nobody touched the screen for a while, battery saver is on, or the screen is being
+     *  sent to someone (saves the connection). */
+    private boolean calm(long now) {
+        if (HostService.activeClient != null || now - touched > CALM_AFTER) return true;
+        if (saverAt == 0 || now - saverAt > 5000) {               // a system call — not for every picture
             saverAt = now;
             PowerManager pm = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
             saver = pm != null && pm.isPowerSaveMode();
@@ -121,22 +126,28 @@ final class WorldView extends View {
         return saver;
     }
 
+    /** The person touched the screen. */
+    void touch() { touched = SystemClock.uptimeMillis(); }
+
     /** Next picture: move the clock and the light, then draw. */
     private void step() {
         removeCallbacks(step);
-        if (!shown || !isAttachedToWindow()) return;
+        if (!isAttachedToWindow() || getWindowVisibility() != VISIBLE) {     // wake() starts it again
+            last = 0;
+            return;
+        }
         long now = SystemClock.uptimeMillis();
         if (still()) {
             last = 0;
-            postDelayed(step, 1500);                              // look again later (e.g. the session ended)
+            postDelayed(step, 1500);                              // look again later: the switch may be turned on
             return;
         }
         if (last != 0) time += Math.min(200, now - last) / 1000.0;
         last = now;
         moveLight();
         invalidate();
-        // slow phone → fewer pictures, so the screen itself stays smooth
-        postDelayed(step, Math.max(FRAME_MS, (long) (cost * 4)));
+        // slow phone → fewer pictures, so the screen itself stays smooth (but at least 14 per second)
+        postDelayed(step, Math.max(calm(now) ? CALM_MS : FRAME_MS, Math.min(70, (long) (cost * 2.5f))));
     }
 
     private void moveLight() {
@@ -144,24 +155,33 @@ final class WorldView extends View {
         if (u > 1) u = 2 - u;
         u = u * u * (3 - 2 * u) * 0.35 + u * 0.65;
         lightX = (float) (getWidth() * (0.07 + 0.86 * u));
-        for (int i = 0; i < glass.size(); i++) glass.get(i).lit(lightX);
+        if ((++frame & 1) == 0)
+            for (int i = 0; i < glass.size(); i++) glass.get(i).lit(lightX);
     }
 
     @Override
     protected void onWindowVisibilityChanged(int v) {
         super.onWindowVisibilityChanged(v);
-        shown = v == VISIBLE;
-        last = 0;
+        if (v == VISIBLE) wake();
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        wake();
+    }
+
+    /** Starts the movement (again). Called from every place where the screen can come back, and harmless when it already
+     *  moves: some phones don't report a visibility change after another window or the lock screen. */
+    void wake() {
+        touch();
         removeCallbacks(step);
-        if (shown) {
-            post(step);
-            invalidate();
-        }
+        post(step);
+        invalidate();
     }
 
     @Override
     protected void onDetachedFromWindow() {
-        shown = false;
         removeCallbacks(step);
         super.onDetachedFromWindow();
     }
@@ -242,6 +262,7 @@ final class WorldView extends View {
         super.onSizeChanged(w, h, ow, oh);
         if (w < 1 || h < 1) return;
         if (w == builtW && h <= builtH) return;                   // the keyboard opened: the globe stays where it was
+        rim = null;                                               // everything below depends on the size
         builtW = w;
         builtH = h;
         R = Math.max(20 * dp, Math.min(w * 0.46f, h * 0.36f));
@@ -299,8 +320,12 @@ final class WorldView extends View {
         if (getWidth() < 1 || getHeight() < 1 || silkShader == null) return;
         long t0 = System.nanoTime();
         if (lightX == 0) moveLight();
-        drawTitleLight(cv, getWidth());
-        drawGlobe(cv);
+        try {
+            drawTitleLight(cv, getWidth());
+            drawGlobe(cv);
+        } catch (RuntimeException e) {                            // a decoration must never close the app
+            android.util.Log.e("SamirBeam", "world", e);
+        }
         cost += ((System.nanoTime() - t0) / 1e6f - cost) * 0.1f;
     }
 
@@ -351,14 +376,18 @@ final class WorldView extends View {
         // the edge nearest to the light is brighter
         float dx = Math.max(-0.98f, Math.min(0.98f, (lightX - gx) / R)), ry = gy - R * (float) Math.sqrt(1 - dx * dx);
         ellipse(cv, spot, gx + dx * R, ry, 105 * dp, 75 * dp);
-        double ang = Math.atan2(ry - gy, dx * R);
-        int[] c = new int[25];
-        for (int i = 0; i <= 24; i++) {
-            double d = Math.abs(i / 24.0 * 2 * Math.PI - (ang + 2 * Math.PI) % (2 * Math.PI));
-            d = Math.min(d, 2 * Math.PI - d);
-            c[i] = alpha(side, 0.30f + 0.70f * (float) Math.exp(-d * d * 1.3));
+        boolean fresh = rim == null || (frame & 1) == 0;
+        if (fresh) {
+            double ang = Math.atan2(ry - gy, dx * R);
+            int[] c = new int[25];
+            for (int i = 0; i <= 24; i++) {
+                double d = Math.abs(i / 24.0 * 2 * Math.PI - (ang + 2 * Math.PI) % (2 * Math.PI));
+                d = Math.min(d, 2 * Math.PI - d);
+                c[i] = alpha(side, 0.30f + 0.70f * (float) Math.exp(-d * d * 1.3));
+            }
+            rim = new SweepGradient(gx, gy, c, null);
         }
-        line.setShader(new SweepGradient(gx, gy, c, null));
+        line.setShader(rim);
         for (int i = 0; i < 3; i++) {
             line.setStrokeWidth((i == 0 ? 6.5f : i == 1 ? 3.4f : 1.4f) * dp);
             line.setAlpha(i == 0 ? 45 : i == 1 ? 80 : 215);
@@ -368,12 +397,12 @@ final class WorldView extends View {
         line.setAlpha(255);
 
         // land dots in groups of equal brightness
-        java.util.Arrays.fill(levelN, 0);
+        if (fresh) java.util.Arrays.fill(levelN, 0);
         float lw = 85 * dp;
-        for (int i = 0; i < dots.length; i += 3) {
+        for (int i = 0; fresh && i < dots.length; i += 3) {
             proj(dots[i], dots[i + 1], dots[i + 2]);
             if (pz < 0.03f) continue;
-            float q = (px - lightX) / lw, l = (float) Math.exp(-q * q), a = Math.min(1, (0.20f + 0.34f * pz + 0.55f * l) * Math.min(1, pz * 5));
+            float q = (px - lightX) / lw, l = Math.abs(q) > 2.6f ? 0 : (float) Math.exp(-q * q), a = Math.min(1, (0.20f + 0.34f * pz + 0.55f * l) * Math.min(1, pz * 5));
             int b = Math.min(LEVELS - 1, (int) (a * LEVELS)), k = levelN[b];
             level[b][k] = px;
             level[b][k + 1] = py;

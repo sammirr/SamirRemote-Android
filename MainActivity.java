@@ -185,6 +185,18 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        if (world != null) world.touch();
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focus) {
+        super.onWindowFocusChanged(focus);
+        if (focus && world != null) world.wake();
+    }
+
     /** A theme or language change: apply it in place and fade — no jarring full-screen restart. */
     private void applyThemeChange() {
         L.load(this);
@@ -621,6 +633,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (world != null) world.wake();
         pool = Executors.newFixedThreadPool(4);
         // 10.1: not only at the first start — the app usually stays alive in the background (host service),
         // so check again whenever it is opened and the last check is 10+ minutes old

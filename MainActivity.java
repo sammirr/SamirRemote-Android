@@ -204,9 +204,10 @@ public class MainActivity extends Activity {
         mainScroll = buildMainView();            // rebuild the main screen with the new colours/language
         inSettings = true;
         View sv = buildSettingsView();           // fresh settings with the new colours
-        sv.setAlpha(0f);
+        boolean moving = Fx.animOn(this);
+        if (moving) sv.setAlpha(0f);
         setContentView(sv);
-        sv.animate().alpha(1f).setDuration(240).start();   // smooth cross-fade, not a white flash
+        if (moving) sv.animate().alpha(1f).setDuration(240).start();   // smooth cross-fade, not a white flash
         refreshSettings();
         refresh();                               // repopulate the (rebuilt) main screen behind
     }
@@ -214,6 +215,12 @@ public class MainActivity extends Activity {
     /** setContentView with a short slide + fade so navigation feels smooth. */
     private void slideSet(View v, boolean fromRight) {
         setContentView(v);
+        if (!Fx.animOn(this)) {                  // animations are off: show it at once
+            v.animate().cancel();
+            v.setTranslationX(0f);
+            v.setAlpha(1f);
+            return;
+        }
         float w = getResources().getDisplayMetrics().widthPixels * 0.12f;
         v.setTranslationX(fromRight ? w : -w);
         v.setAlpha(0f);
@@ -244,6 +251,7 @@ public class MainActivity extends Activity {
         root.addView(sectionLabel(L.t("GÖRÜNÜŞ", "APPEARANCE")));
         root.addView(themeModeCard());
         root.addView(accentCard());
+        root.addView(animationsRow());
         root.addView(settingsRow("🌐", L.t("Dil", "Language"), langVal = valueText(L.name(L.lang())), () -> {
             final String[] codes = {"az", "en", "tr", "ru"};
             int sel = 0;
@@ -281,7 +289,7 @@ public class MainActivity extends Activity {
                         refreshSettings();
                     });
         }));
-        root.addView(settingsRow("🔔", L.t("Səslər və effektlər", "Sounds & effects"),
+        root.addView(settingsRow("🔔", L.t("Telefonun adı və səslər", "Phone name & sounds"),
                 valueText(L.t("açılış, qoşuldu…", "start, connected…")), this::showSettings));
 
         // ===== SECURITY =====
@@ -385,7 +393,7 @@ public class MainActivity extends Activity {
         if (value != null) tb.addView(value);
         row.addView(tb, new LinearLayout.LayoutParams(0, -2, 1f));
         row.addView(Ui.text(this, "›", 15, Ui.MUTED, false));
-        row.setOnClickListener(v -> onClick.run());
+        if (onClick != null) row.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = Ui.dp(this, 6);
         row.setLayoutParams(lp);
@@ -481,10 +489,28 @@ public class MainActivity extends Activity {
             w.setDimAmount(0.55f);
         }
         d.show();
+        if (!Fx.animOn(this)) return;
         // slide-up on show
         box.setTranslationY(Ui.dp(this, 420));
         box.animate().translationY(0).setDuration(240)
                 .setInterpolator(new android.view.animation.DecelerateInterpolator());
+    }
+
+    /** 15.5: one switch for everything that moves — globe, lights, waves, transitions. It works at once. */
+    private View animationsRow() {
+        FrameLayout sw = makeToggle(Fx.animOn(this));
+        View row = settingsRow("✨", L.t("Animasiyalar", "Animations"),
+                valueText(L.t("Dünya, işıqlar və keçidlər. Telefon zəifdirsə söndür", "Globe, lights and transitions. Turn off on a slow phone")), null);
+        LinearLayout r = (LinearLayout) row;
+        r.removeViewAt(r.getChildCount() - 1);              // a switch instead of the arrow
+        r.addView(sw);
+        r.setOnClickListener(v -> {
+            boolean on = !Fx.animOn(this);
+            Fx.save(this, Fx.soundsOn(this), on, Fx.volume(this));
+            setToggle(sw, on);
+            if (world != null) world.setOn(on);
+        });
+        return row;
     }
 
     private View themeModeCard() {
@@ -1208,10 +1234,6 @@ public class MainActivity extends Activity {
         sounds.setText(L.t("Səslər — \"Nebula\" (açılış, qoşulur, qoşuldu, çıxış, qopdu)", "Sounds — \"Nebula\" (start, connecting, connected, leaving, lost)"));
         sounds.setTextColor(Ui.TEXT);
         sounds.setChecked(Fx.soundsOn(this));
-        android.widget.CheckBox anim = new android.widget.CheckBox(this);
-        anim.setText(L.t("Animasiyalar", "Animations"));
-        anim.setTextColor(Ui.TEXT);
-        anim.setChecked(Fx.animOn(this));
         TextView volLbl = Ui.text(this, "", 13, Ui.MUTED, false);
         android.widget.SeekBar vol = new android.widget.SeekBar(this);
         vol.setMax(100);
@@ -1224,14 +1246,13 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { }
             @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {
                 if (!sounds.isChecked()) return;
-                Fx.save(MainActivity.this, true, anim.isChecked(), sb.getProgress());   // test: play right away
+                Fx.save(MainActivity.this, true, Fx.animOn(MainActivity.this), sb.getProgress());   // test: play right away
                 Fx.play(MainActivity.this, Fx.CONNECTED);
             }
         });
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-1, -2);
         gap.topMargin = Ui.dp(this, 12);
         box.addView(sounds, gap);
-        box.addView(anim, new LinearLayout.LayoutParams(-1, -2));
         LinearLayout.LayoutParams gap2 = new LinearLayout.LayoutParams(-1, -2);
         gap2.topMargin = Ui.dp(this, 6);
         box.addView(volLbl, gap2);
@@ -1248,7 +1269,7 @@ public class MainActivity extends Activity {
                 .setView(sv)
                 .setPositiveButton(L.t("Yadda saxla", "Save"), (dlg, w) -> {
                     Devices.setClientName(this, e.getText().toString());
-                    Fx.save(this, sounds.isChecked(), anim.isChecked(), vol.getProgress());
+                    Fx.save(this, sounds.isChecked(), Fx.animOn(this), vol.getProgress());
                     toast(L.t("Yadda saxlandı", "Saved"));
                 })
                 .setNegativeButton(L.t("Ləğv et", "Cancel"), null)

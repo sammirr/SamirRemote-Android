@@ -52,9 +52,12 @@ public class SplashActivity extends Activity {
 
         setContentView(root);
         Fx.play(this, Fx.OPEN);                            // 6.3: opening sound
-        by.setAlpha(0f);
-        by.animate().alpha(1f).setStartDelay(2600).setDuration(500).start();
-        ui.postDelayed(this::go, Fx.animOn(this) ? SplashView.TOTAL_MS + 300 : 700);
+        boolean moving = Fx.animOn(this);
+        if (moving) {
+            by.setAlpha(0f);
+            by.animate().alpha(1f).setStartDelay(2600).setDuration(500).start();
+        }
+        ui.postDelayed(this::go, moving ? SplashView.TOTAL_MS + 300 : 700);
     }
 
     private android.graphics.drawable.GradientDrawable ringDrawable(int color, int widthDp) {
@@ -69,10 +72,11 @@ public class SplashActivity extends Activity {
         if (went) return;
         went = true;
         startActivity(new Intent(this, MainActivity.class));
+        int in = Fx.animOn(this) ? android.R.anim.fade_in : 0, out = in == 0 ? 0 : android.R.anim.fade_out;
         if (Build.VERSION.SDK_INT >= 34) {
-            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, android.R.anim.fade_in, android.R.anim.fade_out);
+            overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, in, out);
         } else {
-            overridePendingTransition(android.R.anim.fade_in, android.R.anim.fade_out);
+            overridePendingTransition(in, out);
         }
         finish();
     }

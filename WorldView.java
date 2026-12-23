@@ -75,9 +75,11 @@ final class WorldView extends View {
     private boolean saver;
     private int frame;                                       // slow things are recalculated in every second picture
     private Shader rim;
+    private boolean on = true;
 
     WorldView(Context c) {
         super(c);
+        on = Fx.animOn(c);
         dp = getResources().getDisplayMetrics().density;
         light = (Color.red(Ui.BG) + Color.green(Ui.BG) + Color.blue(Ui.BG)) / 3 > 128;
         main = Ui.ACCENT;
@@ -112,7 +114,14 @@ final class WorldView extends View {
     // ---------------------------------------------------------------- when to move
     /** 15.4: it stands still only when animations are switched off in Settings (or nobody can see the screen). It
      *  also moves in battery saver mode and while this phone is being controlled. */
-    private boolean still() { return !Fx.animOn(getContext()); }
+    private boolean still() { return !on; }
+
+    /** 15.5: the one switch (Settings → Appearance → Animations). Off = a plain background and solid cards. */
+    void setOn(boolean value) {
+        on = value;
+        for (int i = 0; i < glass.size(); i++) glass.get(i).look();
+        wake();
+    }
 
     /** Fewer pictures (it still moves): nobody touched the screen for a while, battery saver is on, or the screen is being
      *  sent to someone (saves the connection). */
@@ -137,9 +146,8 @@ final class WorldView extends View {
             return;
         }
         long now = SystemClock.uptimeMillis();
-        if (still()) {
+        if (still()) {                                            // setOn() starts it again
             last = 0;
-            postDelayed(step, 1500);                              // look again later: the switch may be turned on
             return;
         }
         if (last != 0) time += Math.min(200, now - last) / 1000.0;
@@ -317,7 +325,7 @@ final class WorldView extends View {
     @Override
     protected void onDraw(Canvas cv) {
         super.onDraw(cv);
-        if (getWidth() < 1 || getHeight() < 1 || silkShader == null) return;
+        if (!on || getWidth() < 1 || getHeight() < 1 || silkShader == null) return;
         long t0 = System.nanoTime();
         if (lightX == 0) moveLight();
         try {
@@ -505,11 +513,19 @@ final class WorldView extends View {
         private final RectF r = new RectF();
         private final float radius;
         private final int[] at = new int[2];
+        private final int color;
         private float x;
+
+        /** See-through over the globe, solid when there is nothing behind the card. */
+        void look() {
+            body.setColor(alpha(color, !on ? 1 : light ? 0.86f : 0.80f));
+            invalidateSelf();
+        }
 
         Glass(int color, float radius, int stroke) {
             this.radius = radius;
-            body.setColor(alpha(color, light ? 0.86f : 0.80f));
+            this.color = color;
+            look();
             edge.setStyle(Paint.Style.STROKE);
             shine.setStyle(Paint.Style.STROKE);
             int c = light ? main : mix(main, 0xFFFFFFFF, 0.35f);
@@ -543,6 +559,7 @@ final class WorldView extends View {
             r.inset(h, h);
             cv.drawRoundRect(r, radius, radius, body);
             cv.drawRoundRect(r, radius, radius, edge);
+            if (!on) return;
             m.setScale(150 * dp, 1);
             m.postTranslate(x, 0);
             beam.setLocalMatrix(m);

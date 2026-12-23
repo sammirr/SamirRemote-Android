@@ -13,7 +13,7 @@ import android.view.animation.DecelerateInterpolator;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
-/** Splash screen (5.8): SplashView animation. No sound. Tap to skip. */
+/** Splash screen (5.8): SplashView animation with the opening sound. Tap to skip. */
 public class SplashActivity extends Activity {
     private static final long SHOW_MS = 1500;
     private static boolean splashShown = false;   // play the intro once per process: skip while the app stays in recents; replay after it's removed (process killed)
@@ -41,7 +41,7 @@ public class SplashActivity extends Activity {
         root.setBackgroundColor(Ui.BG);
         root.setOnClickListener(v -> go());
 
-        // 5.8: opening animation (letters drop, light sweep, glowing beam, sparks) — silent
+        // 5.8: opening animation (letters drop, light sweep, glowing beam, sparks)
         SplashView anim = new SplashView(this, L.t("Uzaqdan idarə, bir toxunuşla", "Remote control, one tap away"));
         root.addView(anim, new LinearLayout.LayoutParams(-1, Ui.dp(this, 360)));
 
@@ -51,7 +51,7 @@ public class SplashActivity extends Activity {
         root.addView(by);
 
         setContentView(root);
-        Fx.play(this, Fx.OPEN);                            // 6.3: opening sound ("Cosmic gate family")
+        Fx.play(this, Fx.OPEN);                            // 6.3: opening sound
         by.setAlpha(0f);
         by.animate().alpha(1f).setStartDelay(2600).setDuration(500).start();
         ui.postDelayed(this::go, Fx.animOn(this) ? SplashView.TOTAL_MS + 300 : 700);

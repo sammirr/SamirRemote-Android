@@ -578,6 +578,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             waitBox.setBackground(null);
             waitText.setText(host + L.t(" — qoşulur…", " — connecting…"));
             beam.play(BeamView.CONNECTING, null);
+            Fx.play(this, Fx.TICK);                       // 15.1: connecting sound (first attempt only)
         } else if (beam.mode() != BeamView.LOST) {
             beam.play(BeamView.RETRY, null);
         }

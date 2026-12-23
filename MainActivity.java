@@ -45,13 +45,18 @@ public class MainActivity extends Activity {
         builtMode = Ui.themeMode; builtAccent = Ui.accentIndex; builtEn = L.isEn();
         pendingAutoStart = getIntent() != null && getIntent().getBooleanExtra("autostart", false);
         mainScroll = buildMainView();
-        setContentView(mainScroll);
+        setContentView(mainPage);
         if (reopenSettings) { reopenSettings = false; ui.post(this::openSettings); }
     }
 
     private ScrollView buildMainView() {
+        // 15.3: the globe stays still behind the page, the page scrolls over it; both are rebuilt when the theme changes
+        world = new WorldView(this);
+        glassCards.clear();
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Ui.BG);
+        mainPage = new FrameLayout(this);
+        mainPage.addView(world, new FrameLayout.LayoutParams(-1, -1));
+        mainPage.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
         scroll.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -65,6 +70,13 @@ public class MainActivity extends Activity {
         TextView title = Ui.text(this, "", 22, Ui.TEXT, true);
         title.setText(Ui.brand());
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        Runnable place = () -> {
+            if (title.getHeight() == 0) return;
+            world.setTitle(head.getTop() + title.getTop() + title.getHeight() / 2f - scroll.getScrollY(),
+                    p + title.getPaint().measureText("SamirBeam") + Ui.dp(this, 12));
+        };
+        title.addOnLayoutChangeListener((v, a, b, c, d, e, f, g, i) -> ui.post(place));
+        scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> place.run());
         TextView help = Ui.text(this, "  ?  ", 18, Ui.MUTED, true);
         help.setOnClickListener(v -> showHelp());
         head.addView(help);
@@ -74,12 +86,13 @@ public class MainActivity extends Activity {
         root.addView(head);
         TextView sub = Ui.text(this, L.t("Telefondan kompüteri və telefonu idarə et", "Control a computer or phone from your phone"), 11.5f, Ui.MUTED, false);
         sub.setPadding(0, 0, 0, Ui.dp(this, 12));
+        overGlobe(sub);
         root.addView(sub);
 
         // ---- THIS PHONE card
         LinearLayout me = new LinearLayout(this);
         me.setOrientation(LinearLayout.VERTICAL);
-        me.setBackground(Ui.card(this, Ui.PANEL, 14, Ui.ACCENT_LINE));
+        me.setBackground(world.glass(Ui.PANEL, 14, Ui.ACCENT_LINE));
         me.setPadding(p, Ui.dp(this, 12), p, Ui.dp(this, 12));
         wizardBtn = Ui.button(this, L.t("🧭 Quraşdırma sihirbazı", "🧭 Setup wizard"), Ui.ACCENT);
         wizardBtn.setOnClickListener(v -> startActivity(new Intent(this, SetupActivity.class)));
@@ -117,6 +130,7 @@ public class MainActivity extends Activity {
         crow.setOrientation(LinearLayout.HORIZONTAL);
         crow.setGravity(Gravity.CENTER_VERTICAL);
         address = Ui.input(this, L.t("Ünvan (məs. 192.168.1.20)", "Address (e.g. 192.168.1.20)"));
+        address.setBackground(world.glass(Ui.CARD, 10, Ui.BORDER));
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
         address.setOnEditorActionListener((v, id, ev) -> { connectTyped(); return true; });
@@ -143,6 +157,7 @@ public class MainActivity extends Activity {
 
         TextView devTitle = Ui.text(this, L.t("Cihazlarım", "My devices"), 15, Ui.TEXT, true);
         devTitle.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 6));
+        overGlobe(devTitle);
         root.addView(devTitle);
         cards = new LinearLayout(this);
         cards.setOrientation(LinearLayout.VERTICAL);
@@ -159,7 +174,7 @@ public class MainActivity extends Activity {
 
     void closeSettings() {
         inSettings = false;
-        slideSet(mainScroll, false);             // slide back to the left
+        slideSet(mainPage, false);             // slide back to the left
         refreshHost();
         refresh();
     }
@@ -338,7 +353,7 @@ public class MainActivity extends Activity {
     private TextView sectionLabel(String s) {
         TextView t = Ui.text(this, s, 10.5f, Ui.MUTED, true);
         t.setPadding(Ui.dp(this, 4), Ui.dp(this, 12), 0, Ui.dp(this, 5));
-        return t;
+        return overGlobe(t);
     }
 
     private TextView valueText(String s) { return Ui.text(this, s, 10, Ui.MUTED, false); }
@@ -531,10 +546,16 @@ public class MainActivity extends Activity {
     }
 
     // ---- main-screen compact widgets (match the concept video) ----
+    /** Text that stands directly on the globe: a soft halo in the background colour keeps it readable. */
+    private TextView overGlobe(TextView t) {
+        t.setShadowLayer(Ui.dp(this, 5), 0, 0, Ui.BG);
+        return t;
+    }
+
     private View chip(String s, Runnable onClick) {
         TextView t = Ui.text(this, s, 11, Ui.TEXT, true);
         t.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
-        t.setBackground(Ui.card(this, Ui.CARD, 8, Ui.BORDER));
+        t.setBackground(world.glass(Ui.CARD, 8, Ui.BORDER));
         t.setOnClickListener(v -> onClick.run());
         t.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
         return t;
@@ -574,7 +595,7 @@ public class MainActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(Ui.card(this, Ui.CARD, 12, Ui.BORDER));
+        row.setBackground(world.glass(Ui.CARD, 12, Ui.BORDER));
         row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
         LinearLayout tb = new LinearLayout(this);
         tb.setOrientation(LinearLayout.VERTICAL);
@@ -790,6 +811,9 @@ public class MainActivity extends Activity {
     private android.widget.Button wizardBtn;
     private TextView modeSub, soundSub, h264Sub, tlsSub, autoSub, trustSub, langVal, storageSub;
     private ScrollView mainScroll;
+    private FrameLayout mainPage;                   // 15.3: globe + mainScroll on top of it
+    private WorldView world;
+    private final List<WorldView.Glass> glassCards = new java.util.ArrayList<>();   // backgrounds of the device cards (rebuilt in refresh)
     private boolean inSettings;
     private int builtMode, builtAccent;
     private boolean builtEn;
@@ -968,11 +992,14 @@ public class MainActivity extends Activity {
         final int gen = ++generation;
         cardProbes.clear();
         cards.removeAllViews();
+        for (WorldView.Glass g : glassCards) world.drop(g);
+        glassCards.clear();
         List<Devices.Device> list = Devices.load(this);
         if (list.isEmpty()) {
             TextView t = Ui.text(this, L.t("Hələ cihaz yoxdur. Yuxarıda kompüterin və ya telefonun ünvanını yaz və \"Qoşul\" bas.",
                     "No devices yet. Enter the computer's or phone's address above and tap \"Connect\"."),
                     14, Ui.MUTED, false);
+            overGlobe(t);
             cards.addView(t);
             return;
         }
@@ -980,7 +1007,8 @@ public class MainActivity extends Activity {
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.HORIZONTAL);
             card.setGravity(Gravity.CENTER_VERTICAL);
-            final GradientDrawable cardBg = Ui.card(this, Ui.CARD, 14, Ui.BORDER);   // edge is recolored by status below
+            final WorldView.Glass cardBg = world.glass(Ui.CARD, 14, Ui.BORDER);   // edge is recolored by status below
+            glassCards.add(cardBg);
             card.setBackground(cardBg);
             int p = Ui.dp(this, 14);
             card.setPadding(p, p, p, p);
@@ -1043,6 +1071,7 @@ public class MainActivity extends Activity {
         }
         TextView hint = Ui.text(this, L.t("Karta uzun bas: adını dəyiş, şifrəni unut, sil.",
                 "Long-press a card: rename, forget password, delete."), 12, Ui.GRAY, false);
+        overGlobe(hint);
         cards.addView(hint);
     }
 

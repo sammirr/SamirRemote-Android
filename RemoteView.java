@@ -96,6 +96,45 @@ public class RemoteView extends View {
         return touchpad && !remotePhone;
     }
 
+    // ------------------------------------------------------------ 15.9: H.264 picture in a view below this one
+    /** Told (UI thread) where the picture belongs whenever something moved. */
+    interface Placer { void place(float x, float y, float w, float h); }
+
+    private volatile boolean video;                  // the picture is the one below; this view is transparent
+    private Placer placer;
+
+    void setPlacer(Placer p) {
+        placer = p;
+    }
+
+    /** Network thread: a video picture of this size is on the screen now. */
+    void showVideo(int w, int h) {
+        boolean sizeChanged, turned;
+        synchronized (lock) {
+            if (video && fw == w && fh == h) return;
+            sizeChanged = fw != w || fh != h;
+            turned = fw == 0 || fw * h != fh * w;
+            fw = w;
+            fh = h;
+            video = true;
+            if (screen != null) screen.recycle();
+            screen = null;
+        }
+        final boolean reset = turned, moved = sizeChanged;
+        post(() -> {
+            if (video) setBackgroundColor(Color.TRANSPARENT);
+            if (reset) resetView();
+            else if (moved) clamp();
+            invalidate();
+        });
+    }
+
+    @Override
+    public void invalidate() {
+        super.invalidate();
+        if (video && placer != null) placer.place(tx, ty, fw * sx(), fh * sy());
+    }
+
     void setHost(Host h) {
         host = h;
     }
@@ -119,7 +158,7 @@ public class RemoteView extends View {
         }
         boolean resized = false;
         synchronized (lock) {
-            if (screen == null || fw != w || fh != h) {
+            if (screen == null || fw != w || fh != h || screen.getWidth() != w || screen.getHeight() != h) {
                 Bitmap nb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
                 if (screen != null) {                 // stretch the old image so the screen doesn't go black
                     Canvas c = new Canvas(nb);
@@ -139,13 +178,19 @@ public class RemoteView extends View {
                 b.recycle();
             }
         }
+        if (video) {                                 // back from H.264 to JPEG: its first picture is always a whole one
+            video = false;
+            post(() -> {
+                if (!video) setBackgroundColor(Color.BLACK);
+            });
+        }
         if (resized) post(this::resetView);
         postInvalidate();
     }
 
     boolean hasImage() {
         synchronized (lock) {
-            return screen != null;
+            return screen != null || video;
         }
     }
 
@@ -196,17 +241,20 @@ public class RemoteView extends View {
     protected void onSizeChanged(int w, int h, int ow, int oh) {
         super.onSizeChanged(w, h, ow, oh);
         clamp();
+        if (video) post(this::invalidate);               // 15.9: the picture below must move too
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         synchronized (lock) {
-            if (screen == null) return;
-            canvas.save();
-            canvas.translate(tx, ty);
-            canvas.scale(sx(), sy());
-            canvas.drawBitmap(screen, 0, 0, paint);
-            canvas.restore();
+            if (screen == null && !video) return;
+            if (screen != null) {
+                canvas.save();
+                canvas.translate(tx, ty);
+                canvas.scale(sx(), sy());
+                canvas.drawBitmap(screen, 0, 0, paint);
+                canvas.restore();
+            }
             if (tpActive()) drawCursor(canvas, tx + curX * fw * sx(), ty + curY * fh * sy());
         }
     }

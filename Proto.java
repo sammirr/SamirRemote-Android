@@ -83,6 +83,8 @@ public final class Proto {
         void onResized(Map<String, Object> info);
         void onClipboard(String text);
         void onClosed();
+        /** 15.9: one H.264 access unit of a computer's screen (network thread). */
+        default void onVideo(int w, int h, boolean key, byte[] d, int off, int len) {}
         default void onAudio(byte[] pkt) {}
     }
 
@@ -258,6 +260,8 @@ public final class Proto {
             }
             s.setSoTimeout(timeoutMs);
             Map<String, Object> auth = Json.obj("mac", mac, "name", clientName, "v", PROTO_VERSION);
+            // 15.9: H.264 for a computer's screen; from another phone still JPEG, as before
+            if (canH264 && !remotePhone) auth.put("dec", java.util.Arrays.asList("jpeg", "h264"));
             if (hostTrust && !Trust.addToAuth(auth, hello, trust.me, trust.request) && trustOnly)
                 throw new ConnectError("trust_revoked", L.t("Cihaz açarı oxunmadı — şifrə ilə qoşul.", "The device key couldn't be read — connect with the password."));
             p.send('A', Json.bytes(auth));
@@ -286,6 +290,8 @@ public final class Proto {
     /** Computer status: {"online"|"busy"|"offline", name or reason, phone?"1":"", battery}. */
     /** 6.8: if the remote is a phone, texts say "phone" instead of "computer" (set by ViewerActivity). */
     public static volatile boolean remotePhone;
+    /** 15.9: this phone can show H.264 (set by ViewerActivity before connecting). */
+    public static volatile boolean canH264;
     /** 9.2: false = the remote's type isn't known yet (no hello received) → neutral "the other device" texts. */
     public static volatile boolean remoteKnown = true;
 
@@ -452,6 +458,20 @@ public final class Proto {
                             try {
                                 l.onFrame(fw, fh, patches);
                             } finally {                    // you may send the next frame
+                                sendQuiet('a', ByteBuffer.allocate(4).putInt(seq).array());
+                            }
+                            break;
+                        }
+                        case 'M': {                        // 15.9: seq, key, width, height, H.264
+                            rxBytes += m.data.length;
+                            ByteBuffer b = ByteBuffer.wrap(m.data);
+                            int seq = b.getInt();
+                            boolean key = b.get() != 0;
+                            int vw = b.getShort() & 0xffff;
+                            int vh = b.getShort() & 0xffff;
+                            try {
+                                l.onVideo(vw, vh, key, m.data, 9, m.data.length - 9);
+                            } finally {
                                 sendQuiet('a', ByteBuffer.allocate(4).putInt(seq).array());
                             }
                             break;

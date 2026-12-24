@@ -58,6 +58,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private boolean userClosed;
 
     private RemoteView view;
+    private VideoPlayer player;                      // 15.9
+    private volatile int videoErrors;
     private TextView status, waitText, qualityDot;
     private int autoRetries;
     private View waitBox, keysRow, phoneRow;
@@ -100,6 +102,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         view = new RemoteView(this);
         view.setHost(this);
         view.setRemotePhone(lastInfoPhone);              // 6.8
+        android.view.TextureView tex = new android.view.TextureView(this);       // 15.9: H.264 pictures, below the touch view
+        player = new VideoPlayer(tex, this::askWholePicture);
+        stage.addView(tex, new FrameLayout.LayoutParams(-1, -1));
+        view.setPlacer(player::place);
         stage.addView(view, new FrameLayout.LayoutParams(-1, -1));
 
         LinearLayout statusBar = new LinearLayout(this);
@@ -628,6 +634,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             Devices.Device known = Devices.get(this, host, port);
             topts.first = topts.me != null && known != null && known.trusted;
             try {
+                Proto.canH264 = VideoPlayer.usable(this);
+                videoErrors = 0;
+                player.reset();
                 Proto p = Proto.connect(host, port, (salt, name) -> {
                     final boolean ph = Proto.remotePhone;      // 6.8: hello arrived — correct icon in the beam
                     ui.post(() -> {
@@ -743,6 +752,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private Proto.Listener listenerFor(Proto p) {
         return new Proto.Listener() {
             @Override public void onFrame(int fw, int fh, List<Proto.Patch> patches) { ViewerActivity.this.onFrame(fw, fh, patches); }
+            @Override public void onVideo(int w, int h, boolean key, byte[] d, int off, int len) {
+                if (proto == p) ViewerActivity.this.onVideo(w, h, key, d, off, len);
+            }
             @Override public void onStats(Map<String, Object> st) { ViewerActivity.this.onStats(st); }
             @Override public void onResized(Map<String, Object> info) { ViewerActivity.this.onResized(info); }
             @Override public void onClipboard(String text) { ViewerActivity.this.onClipboard(text); }
@@ -1060,6 +1072,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     @Override
     public void onFrame(int fw, int fh, List<Proto.Patch> patches) {
         view.applyFrame(fw, fh, patches);
+        turnWith(fw, fh);
+    }
+
+    private void turnWith(int fw, int fh) {
         if (full && fw > 0 && fh > 0 && (frameLand == null || frameLand != fw > fh)) {   // turn with the remote phone
             boolean land = fw > fh;
             frameLand = land;
@@ -1072,7 +1088,48 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     @Override
+    public void onVideo(int w, int h, boolean key, byte[] d, int off, int len) {
+        if (videoErrors >= 3) return;                    // already given up: JPEG is on its way
+        try {
+            if (player.feed(w, h, key, d, off, len)) videoShown(w, h);
+        } catch (java.io.IOException e) {
+            videoFailed(e);
+        }
+    }
+
+    private void videoShown(int w, int h) {
+        view.showVideo(w, h);
+        turnWith(w, h);
+    }
+
+    /** Twice: start again with a new key frame. The third time: this phone's decoder is no good → JPEG, also next time. */
+    private void videoFailed(Exception e) {
+        android.util.Log.w("SamirBeam", "H.264: " + e.getMessage());
+        if (++videoErrors < 3) {
+            askWholePicture();
+            return;
+        }
+        VideoPlayer.markBroken(this);
+        sendEvent(Json.obj("t", "video", "ok", false, "why", String.valueOf(e.getMessage())));
+    }
+
+    /** The size message makes the computer send a whole picture (a key frame). */
+    private void askWholePicture() {
+        if (proto == null) return;
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int longSide = Math.max(dm.widthPixels, dm.heightPixels);
+        sendEvent(Json.obj("t", "cfg", "view", Arrays.asList(longSide, longSide)));
+    }
+
+    @Override
     public void onStats(Map<String, Object> s) {
+        if ("h264".equals(s.get("codec")) && videoErrors < 3) {
+            try {
+                if (player.check()) videoShown(player.width(), player.height());
+            } catch (java.io.IOException e) {
+                videoFailed(e);
+            }
+        }
         long fps = Math.round(s.get("fps") instanceof Number ? ((Number) s.get("fps")).doubleValue() : 0);
         long kb = Json.num(s.get("kbps"), 0);
         Object rtt = s.get("rtt");
@@ -1084,6 +1141,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (rtt instanceof Number) t.append(L.t(" · gecikmə ", " · latency ")).append(((Number) rtt).longValue()).append(" ms");
         if (lvl instanceof Number) t.append(L.t(" · keyfiyyət ", " · quality ")).append(((Number) lvl).longValue())
                 .append("/").append(Json.num(s.get("lvls"), 5));
+        if ("h264".equals(s.get("codec"))) t.append(" · H.264");
         if (Json.bool(s.get("overlay_hidden")))          // 6.4: the remote phone's panel is hidden from sharing
             t.append(L.t("  ·  ⚠ Qarşı telefonun yuxarı paneli görünmür (orada Əlçatımlılığı söndürüb yenidən aç)",
                     "  ·  ⚠ The other phone's top panel isn't visible (turn its Accessibility off and on again)"));
@@ -1435,6 +1493,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     @Override
     protected void onDestroy() {
         finishing = true;
+        final VideoPlayer vp = player;
+        new Thread(vp::reset).start();
         Proto p = proto;
         proto = null;
         if (p != null) new Thread(p::close).start();

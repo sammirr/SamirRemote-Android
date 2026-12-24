@@ -20,7 +20,7 @@ final class GuideSearch {
     enum Move { WAIT, DOWN, UP, TYPE, CLEAR, GIVE_UP }
 
     static final int MAX_PAGES = 80;
-    static final long LOAD_MS = 3000, FILTER_MS = 2500;
+    static final long LOAD_MS = 3000, SPIN_MS = 12000, FILTER_MS = 2500;
 
     private String window, header = "";
     private final Set<String> seen = new HashSet<>();
@@ -62,8 +62,9 @@ final class GuideSearch {
     }
 
     /** The row wasn't on the screen: what to do next. */
-    Move next(Collection<String> rows, boolean hasList, boolean canUp, boolean canDown, boolean hasBox, long now) {
+    Move next(Collection<String> rows, boolean hasList, boolean canUp, boolean canDown, boolean hasBox, boolean loading, long now) {
         if (gaveUp) return Move.WAIT;
+        long load = loading ? SPIN_MS : LOAD_MS;        // app lists take seconds on slow phones
         if (hasBox && !typed) {
             typed = true;
             typedAt = now;
@@ -78,7 +79,7 @@ final class GuideSearch {
             since = now;
             return hasBox ? Move.CLEAR : Move.WAIT;
         }
-        if (!hasList) return now - since < LOAD_MS ? Move.WAIT : giveUp();
+        if (!hasList) return now - since < load ? Move.WAIT : giveUp();
         if (!looked) {
             looked = true;
             startedLow = canUp;
@@ -87,7 +88,7 @@ final class GuideSearch {
         if (before != null) stuck = cur.equals(before) ? stuck + 1 : 0;
         if (pages >= MAX_PAGES) return giveUp();
         if (!up && (!canDown || stuck >= 2)) {       // the end: go up only if we didn't start at the top
-            if (!startedLow) return now - since < LOAD_MS ? Move.WAIT : giveUp();
+            if (!startedLow) return now - since < load ? Move.WAIT : giveUp();
             up = true;
             stuck = 0;
         } else if (up && (!canUp || stuck >= 2)) {
@@ -103,6 +104,11 @@ final class GuideSearch {
     private Move giveUp() {
         gaveUp = true;
         return Move.GIVE_UP;
+    }
+
+    /** Our word is in the page's search box now. */
+    boolean filtering() {
+        return typed && !cleared;
     }
 
     boolean gaveUp() {

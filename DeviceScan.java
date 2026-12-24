@@ -53,7 +53,7 @@ final class DeviceScan {
         String pkg = c.getPackageName();
         Uri me = Uri.parse("package:" + pkg);
 
-        accDetails = Build.VERSION.SDK_INT >= 33 && opens(c, new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS"));
+        accDetails = Build.VERSION.SDK_INT >= 33 && s.family != PhoneSkin.Family.XIAOMI && opens(c, new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS"));
         // Android Go (little memory) can never grant this → don't ask for it, or the wizard is never finished
         android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
         boolean go = Build.VERSION.SDK_INT >= 29 && am != null && am.isLowRamDevice();
@@ -127,7 +127,10 @@ final class DeviceScan {
                         && (ai.permission == null || c.checkSelfPermission(ai.permission) == PackageManager.PERMISSION_GRANTED);
             }
             ResolveInfo ri = pm.resolveActivity(i, PackageManager.MATCH_DEFAULT_ONLY);
-            return ri != null && ri.activityInfo != null && ri.activityInfo.exported;
+            // the page can exist and still be closed to us: Android keeps "one accessibility service" for its own apps
+            return ri != null && ri.activityInfo != null && ri.activityInfo.exported && ri.activityInfo.enabled
+                    && (ri.activityInfo.permission == null
+                        || c.checkSelfPermission(ri.activityInfo.permission) == PackageManager.PERMISSION_GRANTED);
         } catch (Throwable t) {
             return false;
         }

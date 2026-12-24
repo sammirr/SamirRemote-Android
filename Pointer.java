@@ -47,6 +47,8 @@ final class Pointer {
     static final String SOLE_SWITCH = "*switch";
     /** Marker: SamirBeam's own App info is opened → its name there is a title, never a row to tap. */
     static final String OWN_PAGE = "!own";
+    /** Marker: the page was opened FOR SamirBeam (package in the intent) → "@" words count at once, its name is a header. */
+    static final String MINE = "!mine";
 
     private static Pointer cur;
     /** Set by the wizard's "⚡ Do everything": the next pointer also TAPS the framed switch / button. */
@@ -60,6 +62,8 @@ final class Pointer {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final List<String> keys;      // lower-case, priority order (step words first, "samirbeam" last)
     private final boolean[] scoped;       // "@word": valid only on SamirBeam's own page (its name is on screen)
+    private final boolean[] later;        // "?word": an answer ("Always allow") — counts only after the real row was found; other rows show the same words
+    private boolean led;                  // the real row was framed
     private final String hint;
     private final Done done;
     private final String doneKey;         // wizard "✓ Done" pref to set automatically, or null
@@ -77,6 +81,14 @@ final class Pointer {
     private Boolean firstChecked;         // the framed switch's state when first seen (null = no switch)
     private String firstFor = "";
     private boolean finishing, typedFirst;
+    private boolean mine;                 // MINE marker
+    private boolean appSeen;              // SamirBeam's name was on this page (it may have scrolled away since)
+    private boolean swipe;                // no usable scroll action here → a finger moves the list
+    private final java.util.Set<String> deadLists = new java.util.HashSet<>(), skip = new java.util.HashSet<>();
+    private List<String> beforeScroll;
+    private String tapFor = "";           // the row being tapped and how often
+    private int tapTry;
+    private long lockedSince;
     private String typeFirst;
     private long pageSince;
 
@@ -84,7 +96,12 @@ final class Pointer {
         this.svc = s;
         this.app = app.getApplicationContext() != null ? app.getApplicationContext() : app;
         this.scoped = new boolean[keys.size()];
+        this.later = new boolean[keys.size()];
         for (int i = 0; i < keys.size(); i++) {
+            if (keys.get(i).startsWith("?")) {
+                later[i] = true;
+                keys.set(i, keys.get(i).substring(1));
+            }
             if (keys.get(i).startsWith("@")) {
                 scoped[i] = true;
                 keys.set(i, keys.get(i).substring(1));
@@ -121,12 +138,15 @@ final class Pointer {
         for (String w : words) {
             if (w == null) continue;
             String x = norm(w.trim());
-            if (x.replace("@", "").length() >= 3 && !k.contains(x)) k.add(x);
+            String bare = x.replace("@", "").replace("?", "");
+            if (bare.length() >= (cjk(bare) ? 2 : 3) && !k.contains(x)) k.add(x);     // 允许, 허용 = whole words
         }
+        boolean mine = k.remove(MINE);
         if (!k.remove(OWN_PAGE) && !k.contains("samirbeam")) k.add("samirbeam");
         if (k.isEmpty()) return false;
         cur = new Pointer(s, c, k, hint, done, doneKey);
         cur.typeFirst = typeFirst;
+        cur.mine = mine;
         cur.autoTap = autoNext;
         autoNext = false;
         if (cur.autoTap) cur.autoUntil = SystemClock.uptimeMillis() + AUTO_STEP_MS;   // auto: don't hang on one step
@@ -155,6 +175,11 @@ final class Pointer {
                 return;
             }
             if (autoTap && autoUntil > 0 && SystemClock.uptimeMillis() > autoUntil) {
+                logPage("time is over");
+                if (away) {                      // the person went to another app or the screen is locked → don't pull them back
+                    stop();
+                    return;
+                }
                 giveUp = true;                   // back to the wizard WITHOUT marking the step done
                 finish(L.t("Bu addımı avtomatik edə bilmədim — sihirbaza qayıdıram", "Couldn't do this step automatically — back to the wizard"));
                 return;
@@ -174,68 +199,61 @@ final class Pointer {
             return;
         }
         AccessibilityNodeInfo root = settingsRoot();
+        away = root == null;
         if (root == null) {                      // back in SamirBeam (or nothing readable)
             hide();
             return;
         }
-        int sh = svc.getResources().getDisplayMetrics().heightPixels;
-        int topLimit = (int) (sh * 0.10);
+        android.util.DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+        int sh = dm.heightPixels;
+        int topLimit = Math.min((int) (sh * 0.10), (int) (64 * dm.density));   // status bar + half a toolbar
         String win = root.getPackageName() + "|" + root.getWindowId();
         long now = SystemClock.uptimeMillis();
         if (now < movedAt + SETTLE_MS) {         // the list is still moving → positions are not final
             showSearching();
             return;
         }
-        AccessibilityNodeInfo bestNode = null;
-        Rect best = null;
-        int bestRank = Integer.MAX_VALUE;
-        AccessibilityNodeInfo scroller = null;
-        Rect scrollerRect = null;
-        int scrollerArea = 0;
-
         ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
         q.add(root);
-        int seen = 0;
-        Rect r = new Rect();
-        List<Object[]> cands = new ArrayList<>();
-        boolean appOnScreen = false, ownInfo = false;
-        AccessibilityNodeInfo searchBox = null, soleSwitch = null;
-        int switches = 0;
+        int seen = 0, scrollerArea = 0, controls = 0, switches = 0;
+        AccessibilityNodeInfo scroller = null, searchBox = null, soleSwitch = null, box = null, okButton = null, okLocked = null;
+        Rect scrollerRect = null, r = new Rect();
+        List<AccessibilityNodeInfo> hits = new ArrayList<>();
+        boolean nameNow = false, ownPage = mine, spinner = false;
         int headBottom = (int) (sh * 0.16);
         StringBuilder head = new StringBuilder();
         List<String> rows = new ArrayList<>();
         while (!q.isEmpty() && seen++ < MAX_NODES) {
             AccessibilityNodeInfo n = q.poll();
-            if (n == null || !n.isVisibleToUser()) continue;
+            if (!n.isVisibleToUser()) continue;
             n.getBoundsInScreen(r);
-            CharSequence txt = n.getText();
-            if (txt != null && txt.length() > 0 && !n.isEditable()) {
-                if (r.bottom <= headBottom) head.append(txt).append('|');
-                else rows.add(txt.toString());
-            }
+            boolean edit = n.isEditable();
+            String t = str(n.getText()), d = str(n.getContentDescription()), cls = str(n.getClassName()), id = str(n.getViewIdResourceName());
+            if (!edit && !(t + d).isEmpty()) {
+                if (r.bottom <= headBottom) head.append(t).append('|');
+                else rows.add(t.isEmpty() ? d : t);           // some lists have descriptions only
+                String nt = norm(t + " " + d);
+                if (nt.contains("samirbeam")) nameNow = true;
+                if (nt.contains(svc.getPackageName()) || id.contains("entity_header")) ownPage = true;
+                if (r.top >= topLimit) hits.add(n);
+            } else if (!edit && !id.isEmpty() && r.top >= topLimit) hits.add(n);   // "#id" keys
+            if (cls.contains("ProgressBar") && !n.isCheckable()) spinner = true;
+            if (r.top >= topLimit && (n.isClickable() || n.isCheckable())) controls++;
             if (n.isCheckable() && r.top >= topLimit) {
                 switches++;
                 soleSwitch = n;
+                if (cls.contains("CheckBox") && !n.isChecked()) box = n;
             }
-            if (n.isScrollable() && !sideways(n) && r.width() * r.height() > scrollerArea) {
+            if (cls.endsWith("Button") && !n.isCheckable() && !t.isEmpty()) {
+                if (!n.isEnabled()) okLocked = n;
+                else if (norm(t).matches("(ok|ок|tamam|oldu|accept|принять|kabul et|qəbul et|确定|確定)( .*)?")) okButton = n;
+            }
+            if (n.isScrollable() && !sideways(n) && !deadLists.contains(place(n, r)) && r.width() * r.height() > scrollerArea) {
                 scroller = n;
                 scrollerRect = new Rect(r);
                 scrollerArea = r.width() * r.height();
             }
-            if (searchBox == null && n.isEditable() && r.top < sh * 0.45) searchBox = n;
-            int rank = n.isEditable() ? Integer.MAX_VALUE : rank(n);   // never frame the search box itself
-            if (textHas(n, "samirbeam")) appOnScreen = true;
-            if (textHas(n, svc.getPackageName())) ownInfo = true;      // "az.samir.remote" = our App info page
-            if (rank < Integer.MAX_VALUE && r.top >= topLimit) {
-                AccessibilityNodeInfo tap = tappable(n);
-                if (tap != null) {
-                    Rect tr = new Rect();
-                    tap.getBoundsInScreen(tr);
-                    if (tr.top >= topLimit && tr.height() > 0 && tr.width() > 0) {
-                        cands.add(new Object[]{rank, tr, tap});
-                    }
-                }
-            }
+            if (searchBox == null && edit && r.top < sh * 0.45) searchBox = n;
             for (int i = 0; i < n.getChildCount(); i++) {
                 AccessibilityNodeInfo ch = n.getChild(i);
                 if (ch != null) q.add(ch);
@@ -247,7 +265,18 @@ final class Pointer {
             centeredFor = "";
             stableTicks = 0;
             lastSeen.setEmpty();
+            appSeen = swipe = false;
+            deadLists.clear();
+            skip.clear();
+            beforeScroll = null;
+            tapFor = "";
+            lockedSince = 0;
         }
+        page = win;
+        pageRows = rows;
+        if (firstWin == null) firstWin = win;
+        pageOwn = ownPage && (!mine || win.equals(firstWin));   // the person can walk on to a list of all apps → its names stay out of the report
+        appSeen |= nameNow;                      // the header with the name scrolls away → remember it
 
         // Settings search: type the word first, then frame the result
         if (typeFirst != null && !typedFirst) {
@@ -261,36 +290,68 @@ final class Pointer {
             typedFirst = true;
         }
 
-        // "@" words (generic, like "battery saver") count only on SamirBeam's own page — on a phone-wide
-        // page they could be a different switch (e.g. vivo's "Super Battery Saver")
-        for (Object[] cnd : cands) {
-            int rk = (Integer) cnd[0];
-            if (rk >= bestRank || (scoped[rk] && !appOnScreen)) continue;
-            if (ownInfo && keys.get(rk).equals("samirbeam")) continue;
-            bestRank = rk;
-            best = (Rect) cnd[1];
-            bestNode = (AccessibilityNodeInfo) cnd[2];
+        // A warning that a person must read (Xiaomi "Danger": tick the box, wait 10 s, OK) → show the way, never tap it
+        if (box != null && (okLocked != null || okButton != null) && scroller == null || okLocked != null && hits.size() < 14 && countdown(okLocked)) {
+            AccessibilityNodeInfo go = box != null ? box : okLocked;
+            Rect f = new Rect();
+            go.getBoundsInScreen(f);
+            showBoth(f);
+            warned = true;
+            progress();
+            movedAt = 0;
+            return;
+        }
+        if (warned && okButton != null && scroller == null) {
+            Rect f = new Rect();
+            okButton.getBoundsInScreen(f);
+            showBoth(f);
+            return;
+        }
+
+        Row bestRow = null;
+        int bestRank = Integer.MAX_VALUE, bestScore = Integer.MAX_VALUE;
+        for (AccessibilityNodeInfo n : hits) {
+            int[] m = match(n, ownPage);
+            if (m == null || later[m[0]] && !led || m[0] * 10 + m[1] >= bestScore || (scoped[m[0]] && !appSeen && !mine)) continue;
+            boolean name = keys.get(m[0]).equals("samirbeam");
+            n.getBoundsInScreen(r);
+            boolean inList = scrollerRect == null || scrollerRect.contains(r.centerX(), r.centerY());   // not the page title
+            Row w = rowOf(n, sh, dm.density, inList && ((name && m[1] == 0) || controls == 0));
+            if (w == null || w.rect.top < topLimit || w.rect.height() <= 0 || w.rect.width() <= 0) continue;
+            if (name && ownPage && w.sw == null) continue;                   // header / title, not a row
+            if (done != null && w.sw != null && w.sw.isChecked()) continue;   // already on and still not done → another row is meant
+            if (w.node.isSelected() && w.sw == null) continue;               // that choice is already made
+            if (skip.contains(sign(w, m[0]))) continue;                      // tapped, nothing happened
+            bestScore = m[0] * 10 + m[1];
+            bestRank = m[0];
+            bestRow = w;
         }
 
         // no words matched, but this is SamirBeam's own page with exactly one switch, still off → that's it
         int sole = keys.indexOf(SOLE_SWITCH);
-        if (sole >= 0 && appOnScreen && switches == 1 && !soleSwitch.isChecked()
-                && (best == null || keys.get(bestRank).equals("samirbeam"))) {
-            AccessibilityNodeInfo tap = tappable(soleSwitch);
-            if (tap != null) {
-                best = new Rect();
-                tap.getBoundsInScreen(best);
-                bestNode = tap;
+        if (sole >= 0 && (appSeen || mine) && searchBox == null && switches == 1 && !soleSwitch.isChecked()
+                && (bestRow == null || keys.get(bestRank).equals("samirbeam"))) {
+            Row w = rowOf(soleSwitch, sh, dm.density, true);
+            if (w != null && !skip.contains(sign(w, sole))) {
+                bestRow = w;
                 bestRank = sole;
             }
         }
 
-        if (best == null) {
+        if (bestRow == null) {
             stableTicks = 0;
+            if (rows.equals(beforeScroll) && scroller != null && !swipe) {   // it said it scrolls, nothing moved → the next list
+                scroller.getBoundsInScreen(r);
+                deadLists.add(place(scroller, r));
+                beforeScroll = null;
+                if (deadLists.size() < 3) return;
+            }
+            if (scroller == null && rows.size() >= 6 && now - pageSince > 1200) swipe = true;
             boolean up = can(scroller, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
             boolean down = can(scroller, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
-            if (!up) down = down || scroller != null;   // some lists don't report it: notice the end by itself
-            switch (search.next(rows, scroller != null, up, down, searchBox != null && !appOnScreen && typeFirst == null, now)) {
+            if (!up) down = down || scroller != null || swipe;   // some lists don't report it: notice the end by itself
+            boolean typeHere = searchBox != null && typeFirst == null && (!appSeen || search.filtering());
+            switch (search.next(rows, scroller != null || swipe, up, down, typeHere, spinner || rows.size() < 2, now)) {
                 case TYPE:
                     typeInto(searchBox, "SamirBeam");
                     progress();
@@ -300,21 +361,18 @@ final class Pointer {
                     progress();
                     break;
                 case DOWN:
-                    scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
+                    beforeScroll = rows;
+                    if (scroller == null) swipeUp(root);
+                    else scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
                     progress();
+                    if (scroller == null) movedAt += 640;
                     break;
                 case UP:
-                    scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
+                    if (scroller != null) scroller.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD);
                     progress();
                     break;
                 case GIVE_UP:                    // say so once and leave the list alone
-                    if (autoTap) {               // ⚡: not here → straight back, the wizard shows it as "do it yourself"
-                        giveUp = true;
-                        finish(L.t("Bu addımı avtomatik edə bilmədim — sihirbaza qayıdıram", "Couldn't do this step automatically — back to the wizard"));
-                        return;
-                    }
-                    showMessage(L.t("Bu səhifədə lazım olan yeri tapa bilmədim. Kartdakı 📍 yolla get və ya siyahıda SamirBeam-ı özün tap.",
-                            "I couldn't find the right place on this page. Follow the 📍 path on the card or find SamirBeam yourself."));
+                    notHere();
                     return;
                 default:
                     break;
@@ -323,6 +381,7 @@ final class Pointer {
             return;
         }
         search.found();
+        Rect best = bestRow.rect;
 
         String id = bestRank + "|" + keys.get(Math.min(bestRank, keys.size() - 1));
         // 1) a row sitting at the very top/bottom of the list is hard to see → drag it to the middle once
@@ -346,24 +405,39 @@ final class Pointer {
             stableTicks = 0;
         }
         if (stableTicks < 1) return;
+        if (bestRank < later.length && !later[bestRank] && !scoped[bestRank]) led = true;
+
+        // greyed out (Android 15 locks some switches for apps installed from a file): tapping is useless
+        if (!bestRow.node.isEnabled() || bestRow.sw != null && !bestRow.sw.isEnabled()) {
+            show(best);
+            if (lockedSince == 0) lockedSince = now;
+            if (now - lockedSince > 3000) locked();
+            return;
+        }
+        lockedSince = 0;
         show(best);
 
         // ⚡ auto mode: tap it (a switch only if it is OFF — never turns anything off; never a "No" button)
         if (autoTap && !finishing) {
             long t = SystemClock.uptimeMillis();
-            if (t - lastTap > 2200 && taps < 6) {
-                AccessibilityNodeInfo sw = switchIn(bestNode);
-                if (sw == null || !sw.isChecked()) {
-                    lastTap = t;
-                    taps++;
-                    search.tapped();
-                    tap(sw != null ? sw : bestNode, best);
-                    movedAt = t;                 // the page reacts — look again after it settles
-                    stableTicks = 0;
+            if (t - lastTap > (sign(bestRow, bestRank).equals(tapFor) ? 4000 : 1200) && taps < 14 && (bestRow.sw == null || !bestRow.sw.isChecked())) {
+                String g = sign(bestRow, bestRank);
+                tapTry = g.equals(tapFor) ? tapTry + 1 : 0;
+                tapFor = g;
+                if (tapTry >= 3) {                       // click, finger on the switch, finger on the row: nothing helped
+                    skip.add(g);
                     return;
                 }
+                lastTap = t;
+                taps++;
+                search.tapped();
+                tap(bestRow, tapTry);
+                movedAt = t;                             // the page reacts — look again after it settles
+                stableTicks = 0;
+                return;
             }
         }
+        AccessibilityNodeInfo bestNode = bestRow.sw != null ? bestRow.sw : bestRow.node;
 
         // 3) finished? (the framed switch went on)
         if (done == null) {
@@ -378,6 +452,229 @@ final class Pointer {
                     finish(L.t("✓ Artıq açıqdır! Sihirbaza qayıdıram…", "✓ Already on! Back to the wizard…"));
             }
         }
+    }
+
+    private boolean warned, away;
+    private String page = "", firstWin;
+    private List<String> pageRows = new ArrayList<>();
+    private boolean pageOwn;
+
+    /** For the report: which page it was. Its texts only when it is SamirBeam's own page (a list would name other apps). */
+    private void logPage(String what) {
+        StringBuilder b = new StringBuilder("pointer: ").append(what).append(" on ").append(page).append(", rows ").append(pageRows.size());
+        if (pageOwn) for (int i = 0; i < Math.min(25, pageRows.size()); i++)
+            b.append(" | ").append(pageRows.get(i).length() > 60 ? pageRows.get(i).substring(0, 60) : pageRows.get(i));
+        WizLog.add(app, b.toString());
+    }
+
+
+    /** Not on this page: ⚡ goes straight back (the wizard shows it as "do it yourself"), by hand it says so once. */
+    private void notHere() {
+        logPage("row not found");
+        if (autoTap) {
+            giveUp = true;
+            finish(L.t("Bu addımı avtomatik edə bilmədim — sihirbaza qayıdıram", "Couldn't do this step automatically — back to the wizard"));
+            return;
+        }
+        showMessage(L.t("Bu səhifədə lazım olan yeri tapa bilmədim. Kartdakı 📍 yolla get və ya siyahıda SamirBeam-ı özün tap.",
+                "I couldn't find the right place on this page. Follow the 📍 path on the card or find SamirBeam yourself."));
+    }
+
+    /** The switch is there but Android keeps it greyed out. */
+    private void locked() {
+        logPage("switch is locked");
+        giveUp = true;
+        finish(L.t("Bu açar kilidlidir (Android “Məhdudlaşdırılmış ayar”). Sihirbaza qayıdıram", "This switch is locked (Android “Restricted setting”). Back to the wizard"));
+    }
+
+    /** Frame without waiting for two looks (warning windows don't move). */
+    private void showBoth(Rect f) {
+        if (f.equals(lastSeen)) show(f);
+        else lastSeen.set(f);
+    }
+
+    private static boolean countdown(AccessibilityNodeInfo b) {
+        return str(b.getText()).matches(".*\\d.*");
+    }
+
+    /** The pointer itself went back to the wizard (not the person with "Back"). */
+    static volatile boolean returned;
+
+    /**
+     * Back to the wizard. Xiaomi and vivo silently ignore an app that opens its window from the background (until the
+     * "Allow window" step is done) → then "Back" is pressed while a settings page is on the screen, a few times at most.
+     */
+    static void goHome(Context app) {
+        SetupActivity.bringBack(app);
+        final Handler h = new Handler(Looper.getMainLooper());
+        h.postDelayed(new Runnable() {
+            int n;
+
+            @Override
+            public void run() {
+                RemoteInputService s = RemoteInputService.instance;
+                if (s == null || SetupActivity.shown || n++ >= 6 || active()) return;
+                AccessibilityNodeInfo r = s.getRootInActiveWindow();
+                if (r == null || !systemPage(String.valueOf(r.getPackageName()))) return;
+                s.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK);
+                h.postDelayed(this, 700);
+            }
+        }, 1300);
+    }
+
+    private static String str(CharSequence c) {
+        return c == null ? "" : c.toString();
+    }
+
+    private static boolean cjk(String s) {
+        return !s.isEmpty() && s.charAt(0) >= 0x2E80;
+    }
+
+    private static String place(AccessibilityNodeInfo n, Rect r) {
+        return n.getClassName() + "|" + r.left + "|" + r.width() + "|" + r.bottom;
+    }
+
+    /** What the person sees as one row: where to draw, what to tap, and its switch (or null). */
+    private static final class Row {
+        final Rect rect = new Rect();
+        AccessibilityNodeInfo node, sw;
+        String label = "";
+    }
+
+    private String sign(Row w, int rank) {
+        return rank + "|" + w.label;
+    }
+
+    /**
+     * {index of the first matching key, 0 equal / 1 starts with / 2 contains}, or null.
+     * The app's own name must stand ALONE ("My SamirBeam Notes" is another app); only on SamirBeam's own page
+     * a longer text with the name counts ("All SamirBeam notifications", in any language).
+     */
+    private int[] match(AccessibilityNodeInfo n, boolean ownPage) {
+        String vid = n.getViewIdResourceName();              // system buttons: same id in every language
+        if (vid != null) {
+            for (int i = 0; i < keys.size(); i++) {
+                String k = keys.get(i);
+                if (k.startsWith("#") && vid.toLowerCase(Locale.ROOT).endsWith(k.substring(1))) return new int[]{i, 0};
+            }
+        }
+        String t = norm(str(n.getText())).trim(), d = norm(str(n.getContentDescription())).trim();
+        String s = t.isEmpty() ? d : t;
+        if (s.isEmpty() || s.length() > 160) return null;    // long paragraphs = help text, not a row
+        boolean no = false;
+        for (String x : NEGATIVE) no |= s.contains(x);       // never point at "Don't allow"
+        for (String x : PhoneSkin.denyWords(app)) no |= s.contains(x);   // …in the phone's language
+        for (int i = 0; i < keys.size(); i++) {
+            String k = keys.get(i);
+            if (k.equals("samirbeam")) {
+                boolean alone = s.equals(k) || s.startsWith(k) && ",\n،、;|".indexOf(s.charAt(k.length())) >= 0;
+                if (alone && !ownPage) return new int[]{i, 0};
+                if (!alone && ownPage && s.contains(k)) return new int[]{i, 2};
+                continue;
+            }
+            if (no) continue;
+            if (s.equals(k)) return new int[]{i, 0};
+            if (cjk(k) && k.length() < 3) continue;          // 允许 is also inside 不允许 → only the whole text
+            if (s.startsWith(k)) return new int[]{i, 1};
+            if (s.contains(k)) return new int[]{i, 2};
+        }
+        return null;
+    }
+
+    /**
+     * The row a text belongs to: the clickable parent, the parent that also holds the one switch (vivo: only the
+     * switch reacts, the text opens details), or — loose — the bare text (Compose / HyperOS rows that react only
+     * to a finger). Never a whole list or a group with several buttons.
+     */
+    private Row rowOf(AccessibilityNodeInfo n, int sh, float density, boolean loose) {
+        int maxH = (int) Math.max(sh * 0.22, 120 * density);
+        Row w = new Row();
+        Rect r = new Rect(), clickRect = new Rect();
+        AccessibilityNodeInfo click = null, x = n, plain = n;
+        Rect side = new Rect(), sr = new Rect();              // the part of x that holds our text; the switch
+        for (int i = 0; i < 12 && x != null; i++, x = x.getParent()) {
+            x.getBoundsInScreen(r);
+            if (r.height() > maxH || x.isScrollable()) break;
+            if (click != null && r.height() > clickRect.height() * 1.6f) break;
+            List<AccessibilityNodeInfo> c = new ArrayList<>(), k = new ArrayList<>();
+            controls(x, c, k);
+            if (k.size() > 1 || k.isEmpty() && c.size() > 1) break;      // several rows / buttons
+            if (k.size() == 1 && !k.get(0).equals(x) && i > 0) {      // the switch must stand BESIDE the text, not under it
+                k.get(0).getBoundsInScreen(sr);
+                if (Math.min(side.bottom, sr.bottom) - Math.max(side.top, sr.top) < sr.height() / 4) break;
+            }
+            side.set(r);
+            if (k.size() == 1) {                              // text and switch together: that is the row
+                w.sw = k.get(0);
+                w.node = x.isClickable() ? x : click != null || w.sw.isClickable() ? w.sw : c.size() == 1 ? c.get(0) : x;
+                w.rect.set(r);
+                w.label = label(x);
+                return w;
+            }
+            if (click == null && (x.isClickable() || x.isLongClickable())) {
+                click = x;
+                clickRect.set(r);
+            } else if (click == null && c.size() == 1) {      // a text beside its only button
+                click = c.get(0);
+                clickRect.set(r);
+            }
+            if (click == null) plain = x;
+        }
+        if (click != null) {
+            w.node = click;
+            w.rect.set(clickRect);
+        } else if (loose) {
+            w.node = plain;
+            plain.getBoundsInScreen(w.rect);
+        } else return null;
+        w.label = label(n);
+        return w;
+    }
+
+    private static String label(AccessibilityNodeInfo x) {
+        StringBuilder b = new StringBuilder();
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(x);
+        for (int i = 0; !q.isEmpty() && i < 40 && b.length() < 60; i++) {
+            AccessibilityNodeInfo n = q.poll();
+            b.append(str(n.getText())).append(str(n.getContentDescription()));
+            for (int j = 0; j < n.getChildCount(); j++) if (n.getChild(j) != null) q.add(n.getChild(j));
+        }
+        return b.toString();
+    }
+
+    /** All clickable (c) and checkable (k) nodes inside x, x itself included; a clickable row around its switch counts once. */
+    private static void controls(AccessibilityNodeInfo x, List<AccessibilityNodeInfo> c, List<AccessibilityNodeInfo> k) {
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(x);
+        for (int i = 0; !q.isEmpty() && i < 60; i++) {
+            AccessibilityNodeInfo n = q.poll();
+            if (!n.isVisibleToUser()) continue;
+            if (n.isCheckable()) k.add(n);
+            if (n.isClickable()) c.add(n);
+            if (n.isClickable() && n.isCheckable()) {        // vivo: the row says "I am a switch" too, only the inner one works
+                AccessibilityNodeInfo in = innerSwitch(n);
+                if (in != null) k.set(k.size() - 1, in);
+                continue;
+            }
+            for (int j = 0; j < n.getChildCount(); j++) {
+                AccessibilityNodeInfo ch = n.getChild(j);
+                if (ch != null) q.add(ch);
+            }
+        }
+        if (c.size() == 2 && c.get(0).equals(x)) c.remove(1);     // row + its own switch
+    }
+
+    private static AccessibilityNodeInfo innerSwitch(AccessibilityNodeInfo row) {
+        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
+        q.add(row);
+        AccessibilityNodeInfo last = null;
+        for (int i = 0; !q.isEmpty() && i < 40; i++) {
+            AccessibilityNodeInfo n = q.poll();
+            if (n.isCheckable() && !n.equals(row)) last = n;
+            for (int j = 0; j < n.getChildCount(); j++) if (n.getChild(j) != null) q.add(n.getChild(j));
+        }
+        return last;
     }
 
     private boolean safeCheck() {
@@ -452,42 +749,34 @@ final class Pointer {
         }
     }
 
-    private static AccessibilityNodeInfo switchIn(AccessibilityNodeInfo row) {
-        if (row == null) return null;
-        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
-        q.add(row);
-        int seen = 0;
-        while (!q.isEmpty() && seen++ < 40) {
-            AccessibilityNodeInfo n = q.poll();
-            if (n == null) continue;
-            if (n.isCheckable()) return n;
-            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
-        }
-        return null;
-    }
-
-    /** Click via accessibility; if the screen ignores that, a real finger tap in the middle of it. */
-    private void tap(AccessibilityNodeInfo n, Rect fallback) {
-        boolean ok = false;
+    /**
+     * 1st try: accessibility click on the row's own clickable node; 2nd: a real finger on the switch (OriginOS answers
+     * "ok" to the click but ignores it); 3rd: a finger in the middle of the row. Never climbs out of the row.
+     */
+    private void tap(Row w, int attempt) {
         try {
-            AccessibilityNodeInfo x = n;
-            for (int i = 0; i < 4 && x != null && !ok; i++) {
-                if (x.isClickable()) ok = x.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-                x = x.getParent();
+            if (attempt == 0) {
+                if (w.sw != null && w.sw.isClickable() && w.sw.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
+                if (w.node.isClickable() && w.node.performAction(AccessibilityNodeInfo.ACTION_CLICK)) return;
             }
-        } catch (Throwable ignored) {
-        }
-        if (ok || Build.VERSION.SDK_INT < 24) return;
-        try {
-            Rect r = new Rect();
-            n.getBoundsInScreen(r);
-            if (r.width() <= 0) r = fallback;
+            Rect r = new Rect(w.rect);
+            if (w.sw != null && attempt < 2) w.sw.getBoundsInScreen(r);
+            if (r.width() <= 2 || r.height() <= 2) r = w.rect;
             Path p = new Path();
             p.moveTo(r.centerX(), r.centerY());
             svc.dispatchGesture(new GestureDescription.Builder()
                     .addStroke(new GestureDescription.StrokeDescription(p, 0, 60)).build(), null, null);
         } catch (Throwable ignored) {
         }
+    }
+
+    /** One slow finger swipe in the middle of the page, for lists that offer no scroll action. */
+    private void swipeUp(AccessibilityNodeInfo root) {
+        Rect r = new Rect();
+        root.getBoundsInScreen(r);
+        r.top += (int) (r.height() * 0.22);
+        r.bottom -= (int) (r.height() * 0.10);
+        drag(r, (int) (r.height() * 0.42));
     }
 
     /** State of the switch / checkbox / radio inside the framed row; null if the row has none. */
@@ -500,7 +789,7 @@ final class Pointer {
             AccessibilityNodeInfo n = q.poll();
             if (n == null) continue;
             if (n.isCheckable()) return n.isChecked();
-            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
+            for (int i = 0; i < n.getChildCount(); i++) if (n.getChild(i) != null) q.add(n.getChild(i));
         }
         return null;
     }
@@ -518,41 +807,13 @@ final class Pointer {
         }
         if (ensureFrame()) frame.setDone(note != null ? note : L.t("✓ Hazırdır! Sihirbaza qayıdıram…", "✓ Done! Back to the wizard…"));
         ui.postDelayed(() -> {
-            try {
-                Intent i = new Intent(app, SetupActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
-                        | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                app.startActivity(i);
-            } catch (Throwable ignored) {
-            }
+            returned = true;
+            goHome(app);
             synchronized (Pointer.class) {
                 if (cur == Pointer.this) stop();
                 else hide();
             }
         }, 1300);
-    }
-
-    private static boolean textHas(AccessibilityNodeInfo n, String w) {
-        CharSequence t = n.getText();
-        return t != null && norm(t.toString()).contains(w);
-    }
-
-    /** Index of the first key contained in the node's text, or MAX if none. */
-    private int rank(AccessibilityNodeInfo n) {
-        CharSequence t = n.getText();
-        CharSequence d = n.getContentDescription();
-        String vid = n.getViewIdResourceName();              // system buttons: same id in every language
-        if (vid != null) {
-            for (int i = 0; i < keys.size(); i++) {
-                String k = keys.get(i);
-                if (k.startsWith("#") && vid.toLowerCase(Locale.ROOT).endsWith(k.substring(1))) return i;
-            }
-        }
-        String s = norm((t == null ? "" : t) + " " + (d == null ? "" : d));
-        if (s.trim().isEmpty() || s.length() > 160) return Integer.MAX_VALUE;   // long paragraphs = help text, not a row
-        for (String no : NEGATIVE) if (s.contains(no)) return Integer.MAX_VALUE; // never point at "Don't allow"
-        for (String no : PhoneSkin.denyWords(app)) if (s.contains(no)) return Integer.MAX_VALUE;   // …in the phone's language
-        for (int i = 0; i < keys.size(); i++) if (s.contains(keys.get(i))) return i;
-        return Integer.MAX_VALUE;
     }
 
     /** Buttons that say NO in several languages — the pointer must never frame these. */
@@ -564,54 +825,41 @@ final class Pointer {
 
     /** Lower-case that also works for Azerbaijani/Turkish "İ" (Java's lower-case adds a combining dot). */
     static String norm(String s) {
-        return s.toLowerCase(Locale.ROOT).replace("\u0307", "").replace('ı', 'i');
-    }
-
-    /** The row the user would tap: the node itself or its nearest clickable / checkable parent. */
-    private AccessibilityNodeInfo tappable(AccessibilityNodeInfo n) {
-        AccessibilityNodeInfo x = n;
-        for (int i = 0; i < 5 && x != null; i++) {
-            if (x.isClickable() || x.isCheckable() || x.isLongClickable()) return x;
-            x = x.getParent();
+        StringBuilder b = new StringBuilder(s.length());
+        String x = s.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < x.length(); i++) {
+            char c = x.charAt(i);
+            if (c == 'ı') b.append('i');
+            else if (c == 'ё') b.append('е');
+            else if (c == '\u00a0' || c == '\u202f') b.append(' ');       // Russian, German… texts use hard spaces
+            else if (c == '\u0307' || c == '\u00ad' || c == '\ufeff' || c >= '\u200b' && c <= '\u200f'
+                    || c >= '\u202a' && c <= '\u202e' || c >= '\u2066' && c <= '\u2069') continue;   // direction marks (Arabic)
+            else b.append(c);
         }
-        // Some lists (vivo Autostart…) make only the SWITCH clickable, not the row: take the smallest
-        // parent that holds both the text and a switch/button, as long as it is row-sized.
-        int maxH = (int) (svc.getResources().getDisplayMetrics().heightPixels * 0.22);
-        Rect r = new Rect();
-        x = n.getParent();
-        for (int i = 0; i < 4 && x != null; i++) {
-            x.getBoundsInScreen(r);
-            if (r.height() > maxH) break;
-            if (hasControl(x)) return x;
-            x = x.getParent();
-        }
-        return null;
-    }
-
-    private static boolean hasControl(AccessibilityNodeInfo row) {
-        ArrayDeque<AccessibilityNodeInfo> q = new ArrayDeque<>();
-        q.add(row);
-        int seen = 0;
-        while (!q.isEmpty() && seen++ < 40) {
-            AccessibilityNodeInfo n = q.poll();
-            if (n == null) continue;
-            if (n.isCheckable() || n.isClickable()) return true;
-            for (int i = 0; i < n.getChildCount(); i++) q.add(n.getChild(i));
-        }
-        return false;
+        return b.toString();
     }
 
     /** Root of the top app window if it is a system page; null in SamirBeam and in every other app. */
     private AccessibilityNodeInfo settingsRoot() {
         List<AccessibilityWindowInfo> ws = svc.getWindows();
         if (ws != null) {
+            android.util.DisplayMetrics dm = svc.getResources().getDisplayMetrics();
+            AccessibilityNodeInfo first = null;
+            Rect b = new Rect();
             for (AccessibilityWindowInfo w : ws) {        // ordered top to bottom
                 if (w.getType() != AccessibilityWindowInfo.TYPE_APPLICATION) continue;
                 AccessibilityNodeInfo root = w.getRoot();
                 if (root == null) continue;
-                return systemPage(String.valueOf(root.getPackageName())) ? root : null;
-
+                w.getBoundsInScreen(b);
+                boolean small = (long) b.width() * b.height() * 4 < (long) dm.widthPixels * dm.heightPixels;
+                if (!systemPage(String.valueOf(root.getPackageName()))) {
+                    if (small) continue;                  // a floating video / chat bubble doesn't cover the page
+                    return first;
+                }
+                if (w.isActive() || w.isFocused()) return root;   // tablets: menu and page are two windows
+                if (first == null) first = root;
             }
+            if (first != null) return first;
         }
         AccessibilityNodeInfo r = svc.getRootInActiveWindow();
         return r != null && systemPage(String.valueOf(r.getPackageName())) ? r : null;
@@ -624,9 +872,12 @@ final class Pointer {
     private static boolean systemPage(String pkg) {
         for (String s : new String[]{"settings", "permission", "packageinstaller", "security", "safecenter",
                 "systemmanager", "powerkeeper", "powersaving", "com.iqoo.secure", "com.vivo.abe", "com.oppo.safe",
-                "com.meizu.safe", "oplus.battery", "android.lool", "phonemaster", "mobilemanager", "heartyservice"})
+                "com.meizu.safe", "oplus.battery", "android.lool", "phonemaster", "mobilemanager", "heartyservice",
+                "notificationmanager", "com.vivo.systemuiplugin", "oppoguardelf"})
             if (pkg.contains(s)) return true;
-        return false;
+        // a brand we don't know: the page the wizard itself has just opened
+        Intent o = PhoneSkin.opened;
+        return o != null && o.getComponent() != null && pkg.equals(o.getComponent().getPackageName());
     }
 
     // ------------------------------------------------------------ drawing

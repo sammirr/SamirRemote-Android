@@ -25,10 +25,9 @@ final class PhoneSkin {
 
     /** State of Android 13+'s "restricted settings" lock for this app. */
     enum Restrict {
-        NONE,          // Android < 13 or the app is not restricted → the toggle simply works
-        NEED_TRIGGER,  // locked; the ⋮ item appears only after the "Restricted setting" dialog was seen once
-        MENU_READY,    // dialog was seen → "Allow restricted settings" is available in App info now
-        UNKNOWN        // couldn't read it (some skins) → show every step
+        NONE,          // Android < 13, or installed from a store: the switch simply works
+        LOCKED,        // installed from a file: Android 13+ greys the switch out until "Allow restricted settings"
+        UNKNOWN        // Android 15+ decides by itself
     }
 
     final Family family;
@@ -175,7 +174,11 @@ final class PhoneSkin {
         // (Go). Without the brand's own security app its hidden switches don't exist → standard Android steps
         if (f == Family.XIAOMI && !installed(c, "com.miui.securitycenter")
                 || f == Family.VIVO && !installed(c, "com.vivo.permissionmanager") && !installed(c, "com.iqoo.secure")
-                || f == Family.MEIZU && !installed(c, "com.meizu.safe")) {
+                || f == Family.MEIZU && !installed(c, "com.meizu.safe")
+                || f == Family.ASUS && !installed(c, "com.asus.mobilemanager")
+                || f == Family.LENOVO && !installed(c, "com.lenovo.security")
+                || f == Family.ZTE && !installed(c, "com.zte.heartyservice")
+                || f == Family.TRANSSION && !installed(c, "com.transsion.phonemaster")) {
             f = Family.OTHER;
             if (hyper.isEmpty() && miui.isEmpty()) skin = "";
         }
@@ -221,77 +224,76 @@ final class PhoneSkin {
     }
 
     // ------------------------------------------------------------ restricted settings
-    /** Reads the app-op Android uses for "restricted settings" (works for our own uid without any permission). */
+    /**
+     * Is SamirBeam's switch probably locked ("Restricted setting")? Android doesn't let an app read the real state, so this
+     * is a forecast from how the app was installed: from a file → locked, from a store → not. Android 15+ also decides by
+     * the installer → unknown. The wizard then asks the person what they saw.
+     */
     static Restrict restrict(Context c) {
         if (Build.VERSION.SDK_INT < 33) return Restrict.NONE;
+        int src = packageSource(c);
+        if (src == 2) return Restrict.NONE;                      // PACKAGE_SOURCE_STORE
+        if (src == 3 || src == 4) return Restrict.LOCKED;        // LOCAL_FILE, DOWNLOADED_FILE
+        return Build.VERSION.SDK_INT < 35 && src >= 0 ? Restrict.NONE : Restrict.UNKNOWN;
+    }
+
+    /** PackageInstaller.PACKAGE_SOURCE_…, -1 = can't be read. */
+    static int packageSource(Context c) {
+        if (Build.VERSION.SDK_INT < 33) return -1;
         try {
-            AppOpsManager ao = (AppOpsManager) c.getSystemService(Context.APP_OPS_SERVICE);
-            int mode = ao.unsafeCheckOpNoThrow("android:access_restricted_settings",
-                    Process.myUid(), c.getPackageName());
-            if (mode == AppOpsManager.MODE_ALLOWED) return Restrict.NONE;
-            if (mode == AppOpsManager.MODE_IGNORED) return Restrict.MENU_READY;
-            if (mode == AppOpsManager.MODE_ERRORED) return Restrict.NEED_TRIGGER;
-        } catch (Throwable ignored) {
+            return c.getPackageManager().getInstallSourceInfo(c.getPackageName()).getPackageSource();
+        } catch (Throwable t) {
+            return -1;
         }
-        return Restrict.UNKNOWN;
     }
 
     // ------------------------------------------------------------ texts (AZ/EN)
+    /** "Accessibility" as this phone's own Settings app calls it. */
+    static String accessibilityName(Context c) {
+        String v = sysLabel(c, "accessibility_settings");
+        return v.isEmpty() ? L.t("Əlçatımlılıq", "Accessibility") : v;
+    }
+
     /** Where the SamirBeam switch lives in Accessibility on this phone. */
-    String accessibilityPath() {
+    String accessibilityPath(Context c) {
+        String a = accessibilityName(c), way;
         switch (family) {
-            case XIAOMI:
-                return L.t("Ayarlar → Əlavə ayarlar → Əlçatanlıq → “Yüklənmiş tətbiqlər” → SamirBeam",
-                        "Settings → Additional settings → Accessibility → “Downloaded apps” → SamirBeam");
-            case SAMSUNG:
-                return L.t("Ayarlar → Əlçatanlıq → Quraşdırılmış tətbiqlər → SamirBeam",
-                        "Settings → Accessibility → Installed apps → SamirBeam");
+            case XIAOMI:        // newer HyperOS has it on the first page, older under "Additional settings"; 4 tabs, ours is under "General"
+                String more = sysLabel(c, "other_advanced_settings");
+                way = "(" + (more.isEmpty() ? L.t("Əlavə ayarlar", "Additional settings") : more) + " →) " + a;
+                break;
             case VIVO:
-                return L.t("Ayarlar → Qısayollar və əlçatanlıq → Əlçatanlıq → “Yüklənmiş xidmətlər” → SamirBeam",
-                        "Settings → Shortcuts & accessibility → Accessibility → “Downloaded services” → SamirBeam");
-            case OPPO:
-                return L.t("Ayarlar → Əlçatanlıq (və ya Əlavə ayarlar → Əlçatanlıq) → “Yüklənmiş tətbiqlər” → SamirBeam",
-                        "Settings → Accessibility (or Additional settings → Accessibility) → “Downloaded apps” → SamirBeam");
+                way = L.t("Qısayollar və əlçatımlılıq", "Shortcuts & accessibility") + " → " + a;
+                break;
             case HUAWEI:
             case HONOR:
-                return L.t("Ayarlar → Əlçatanlıq funksiyaları → Əlçatanlıq → SamirBeam",
-                        "Settings → Accessibility features → Accessibility → SamirBeam");
+                way = L.t("Əlçatımlılıq funksiyaları", "Accessibility features") + " → " + a;
+                break;
             default:
-                return L.t("Ayarlar → Əlçatanlıq → “Yüklənmiş / Quraşdırılmış tətbiqlər” → SamirBeam",
-                        "Settings → Accessibility → “Downloaded / Installed apps” → SamirBeam");
+                way = a;
+                break;
         }
+        return L.t("Ayarlar", "Settings") + " → " + way + " → " + accessibilitySectionLive(c) + " → SamirBeam";
     }
 
     /** Short section name shown in the floating pointer above Settings. */
     String accessibilitySection() {
         switch (family) {
-            case XIAOMI:
-            case OPPO:
-                return L.t("“Yüklənmiş tətbiqlər”", "“Downloaded apps”");
             case SAMSUNG:
                 return L.t("“Quraşdırılmış tətbiqlər”", "“Installed apps”");
+            case HUAWEI:
+                return L.t("“Quraşdırılmış xidmətlər”", "“Installed services”");
             case VIVO:
-                return L.t("“Yüklənmiş xidmətlər”", "“Downloaded services”");
+            case HONOR:
+                return L.t("“Endirilmiş xidmətlər”", "“Downloaded services”");
             default:
-                return L.t("“Yüklənmiş tətbiqlər”", "“Downloaded apps”");
+                return L.t("“Endirilmiş tətbiqlər”", "“Downloaded apps”");
         }
     }
 
     /** Where "Allow restricted settings" sits on App info for this phone. */
     String restrictedWhere() {
-        switch (family) {
-            case XIAOMI:
-                return L.t("SamirBeam səhifəsini ƏN AŞAĞIYA sürüşdür → “Məhdud ayarlara icazə ver” "
-                                + "(bəzi versiyalarda sağ yuxarıda ⋮ içindədir)",
-                        "scroll the SamirBeam page to the VERY BOTTOM → “Allow restricted settings” "
-                                + "(on some versions it is under ⋮ top-right)");
-            case SAMSUNG:
-                return L.t("sağ yuxarıda ⋮ → “Məhdud ayarlara icazə ver” (One UI 6-da bəzən səhifənin aşağısında)",
-                        "⋮ top-right → “Allow restricted settings” (on One UI 6 sometimes at the bottom of the page)");
-            default:
-                return L.t("sağ yuxarıda ⋮ → “Məhdud ayarlara icazə ver” (yoxdursa, səhifənin aşağısına bax)",
-                        "⋮ top-right → “Allow restricted settings” (if it isn't there, look at the bottom of the page)");
-        }
+        return L.t("sağ yuxarıda ⋮, yaxud səhifənin ƏN AŞAĞISI", "⋮ at the top right, or the very BOTTOM of the page");
     }
 
     /** null if this brand has no separate autostart switch. */
@@ -308,8 +310,8 @@ final class PhoneSkin {
                         "Settings → Apps → App management → SamirBeam → “Allow auto launch” → ON");
             case HUAWEI:
             case HONOR:
-                return L.t("Ayarlar → Batareya → Tətbiq başlatma → SamirBeam → “Əl ilə idarə et” → 3 açarın hamısı AÇIQ",
-                        "Settings → Battery → App launch → SamirBeam → “Manage manually” → all 3 switches ON");
+                return L.t("Ayarlar → Batareya (və ya Tətbiqlər) → Tətbiq başlatma → SamirBeam: açarı SÖNDÜR (“Avtomatik idarə”) → açılan pəncərədə 3 açarın hamısı AÇIQ",
+                        "Settings → Battery (or Apps) → App launch → SamirBeam: turn the switch OFF (“Manage automatically”) → in the window turn all 3 switches ON");
             case TRANSSION:
                 return L.t("Phone Master → Tətbiq idarəsi → Avtomatik başlatma → SamirBeam → AÇ",
                         "Phone Master → App management → Auto-start → SamirBeam → ON");
@@ -334,10 +336,8 @@ final class PhoneSkin {
     String popupPath() {
         switch (family) {
             case XIAOMI:
-                return L.t("SamirBeam → Digər icazələr → “Arxa fonda işləyərkən açılan pəncərələr” və "
-                                + "“Kilid ekranında göstər” → İcazə ver",
-                        "SamirBeam → Other permissions → “Display pop-up windows while running in the background” "
-                                + "and “Show on Lock screen” → Allow");
+                return L.t("SamirBeam → Digər icazələr → “{0}” → Həmişə icazə ver. Eyni yerdə: “Kilid ekranında göstər”",
+                        "SamirBeam → Other permissions → “{0}” → Always allow. In the same place: “Show on Lock screen”");
             case VIVO:
                 return L.t("i Manager → Tətbiq idarəsi → İcazələr → SamirBeam → “Arxa fonda açılan pəncərələr” "
                                 + "və “Kilid ekranında göstər” → İcazə ver",
@@ -462,13 +462,16 @@ final class PhoneSkin {
 
     /** "“Downloaded apps”" — the phone's own name of the section when it can be read, ours otherwise. */
     String accessibilitySectionLive(Context c) {
-        String live = sysLabel(c, "user_installed_services_category_title", "downloaded_services_category_title");
+        // Samsung has its own page; the Android text in its Settings app is a leftover nobody sees
+        String live = family == Family.SAMSUNG ? "" : sysLabel(c, "user_installed_services_category_title", "downloaded_services_category_title");
         return live.isEmpty() ? accessibilitySection() : "“" + live + "”";
     }
 
     /** The phone's own words for "Allow restricted settings" (empty if it can't be read). */
     static String allowRestrictedLive(Context c) {
-        return sysLabel(c, "app_restricted_settings_lockscreen_title", "allow_restricted_settings");
+        String mi = label(c, new String[]{"com.miui.securitycenter"}, "app_manager_restricted_settings_title");      // Xiaomi's own App info page
+        String v = mi.isEmpty() ? sysLabel(c, "app_restricted_settings_lockscreen_title", "allow_restricted_settings") : mi;
+        return v.isEmpty() ? L.t("Məhdudlaşdırılmış ayarlara icazə verin", "Allow restricted settings") : v;
     }
 
     /** Words the live pointer looks for on each brand screen, most specific first (several languages). */
@@ -480,12 +483,28 @@ final class PhoneSkin {
     }
 
     List<String> popupWords(Context c) {
-        // all "@": they're only meaningful on SamirBeam's own permission page
+        // "@" = only meaningful on SamirBeam's own permission page
+        if (family == Family.XIAOMI) {
+            // NOT "display pop-up windows": that row is another permission (over other apps) on the same page
+            return words(Pointer.MINE, xiaomiPopupName(c), "open new windows while", "while running in the background", "arxa planda işləyərkən", "arxa fonda işləyərkən",
+                    "arxaplanda işləyərkən", "arka planda çalışırken", "запущено в фоновом", "новых окон в фоне", "后台弹出界面",
+                    "?#permission_always", "?" + label(c, MI_SEC, "permission_action_always"), "?always allow", "?həmişə icazə ver",
+                    "?разрешать всегда", "?всегда разрешать", "?her zaman izin ver", "?始终允许",
+                    "?" + label(c, MI_SEC, "permission_action_accept"), "?accept", "?qəbul et", "?kabul et", "?разрешить",
+                    // HyperOS shows first only the way to these switches
+                    "@" + label(c, MI_SEC, "activity_title_other_permission_manager"),
+                    "@other permissions", "@digər icazələr", "@другие разрешения", "@diğer izinler", "@其他权限");
+        }
         return words("@background pop", "@pop-up", "@popup", "@arxa fonda işləyərkən", "@açılan pəncərə",
-                "@всплывающ", "@açılır pencere", "@show on lock", "@display on lock", "@kilid ekran",
-                "@экране блокировки", "@kilit ekran",
-                // the choice window that some phones open for it (Xiaomi: "Always allow")
-                "always allow", "həmişə icazə ver", "разрешать всегда", "всегда разрешать", "her zaman izin ver");
+                "@всплывающ", "@açılır pencere", "@后台弹出",
+                "always allow", "həmişə icazə ver", "разрешать всегда", "всегда разрешать", "her zaman izin ver", "始终允许", "允许");
+    }
+
+    private static final String[] MI_SEC = {"com.miui.securitycenter"};
+
+    /** The switch that lets our "Allow" window open, as this Xiaomi phone calls it. */
+    static String xiaomiPopupName(Context c) {
+        return label(c, new String[]{"com.lbe.security.miui", "com.miui.securitycenter"}, "HIPS_Perm_background_start_activity");
     }
 
     /**
@@ -546,7 +565,7 @@ final class PhoneSkin {
     }
 
     static List<String> notificationWords(Context c) {
-        return words(sysLabel(c, "notifications_enabled", "app_notifications_switch_label", "allow_notifications"),
+        return words(sysLabel(c, "app_notifications_switch_label", "allow_notifications"),
                 "allow notifications", "show notifications", "all samirbeam notifications", "bildirişlərə icazə",
                 "bildirişləri göstər", "разрешить уведомления", "показывать уведомления", "bildirimlere izin");
     }
@@ -562,7 +581,7 @@ final class PhoneSkin {
             for (String x : new String[]{label(c, PERM_APPS, "grant_dialog_button_deny"),
                     label(c, PERM_APPS, "grant_dialog_button_no_upgrade"), androidLabel("deny"), androidLabel("cancel")}) {
                 String v = Pointer.norm(x.trim());
-                if (v.length() >= 4 && !l.contains(v)) l.add(v);
+                if (v.length() >= 2 && !l.contains(v)) l.add(v);
             }
             deny = l;
             denyFor = loc;
@@ -583,8 +602,9 @@ final class PhoneSkin {
 
     /** "Pop on screen" switches of a notification channel page. */
     static List<String> popWords(Context c) {
-        return words(sysLabel(c, "notification_importance_high_title", "notification_importance_high",
+        return words("#id/alert", sysLabel(c, "notification_importance_high_title", "notification_importance_high",
                         "notification_importance_high_label"),
+                label(c, SETTINGS_APPS, "allow_float_title"), "floating", "sürüşən bildiriş", "kayan bildirim",
                 "pop on screen", "pop-up", "popup", "banner", "floating notification", "show on screen",
                 "heads-up", "ekranda göstər", "açılan bildiriş", "всплывающ", "баннер", "açılır", "ekranda göster",
                 "allow notifications", "show notifications");
@@ -631,15 +651,18 @@ final class PhoneSkin {
                 l.add(cmp("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"));
                 break;
             case OPPO:
+                l.add(cmp("com.oplus.battery", "com.oplus.startupapp.view.StartupAppListActivity"));
                 l.add(cmp("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"));
                 l.add(cmp("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"));
                 l.add(cmp("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"));
                 break;
             case HUAWEI:
+                l.add(cmp("com.huawei.systemmanager", "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity"));
                 l.add(cmp("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"));
                 l.add(cmp("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity"));
                 break;
             case HONOR:
+                l.add(cmp("com.hihonor.systemmanager", "com.hihonor.systemmanager.appcontrol.activity.StartupAppControlActivity"));
                 l.add(cmp("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity"));
                 l.add(cmp("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity"));
                 break;
@@ -701,6 +724,10 @@ final class PhoneSkin {
             a.putExtra("package_name", c.getPackageName());
             a.putExtra("package_label", "SamirBeam");
             l.add(a);
+            Intent b = cmp("com.miui.securitycenter", "com.miui.powercenter.legacypowerrank.PowerDetailActivity");      // newer HyperOS
+            b.putExtra("package_name", c.getPackageName()).putExtra("iconPackage", c.getPackageName())
+                    .putExtra("uid", Process.myUid()).putExtra("showMenus", false);
+            l.add(b);
         } else if (family == Family.VIVO) {
             l.add(cmp("com.vivo.abe", "com.vivo.applicationbehaviorengine.ui.ExcessivePowerManagerActivity"));
             l.add(cmp("com.iqoo.powersaving", "com.iqoo.powersaving.PowerSavingManagerActivity"));
@@ -734,12 +761,22 @@ final class PhoneSkin {
                 // no resolveActivity() pre-check: with Android 11+ package visibility it returns null for
                 // other brands' screens even when they exist — an explicit start simply throws if missing
                 c.startActivity(i);
+                opened = i;
+                WizLog.add(c, "open " + name(i));
                 return true;
-            } catch (Throwable ignored) {
+            } catch (Throwable e) {
                 // SecurityException (not exported on this build) / ActivityNotFound → try the next one
+                WizLog.add(c, "can't open " + name(i) + ": " + e.getClass().getSimpleName());
             }
         }
         return false;
+    }
+
+    /** The page startFirst() really opened (not always the first of the list → the texts must fit this one). */
+    static volatile Intent opened;
+
+    private static String name(Intent i) {
+        return i.getComponent() != null ? i.getComponent().flattenToShortString() : String.valueOf(i.getAction());
     }
 
     private static Intent cmp(String pkg, String cls) {

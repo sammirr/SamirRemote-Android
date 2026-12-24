@@ -156,7 +156,7 @@ public class OverlayGuide extends Service {
         line1.setText(title != null ? title
                 : L.t("👇  Siyahıda “SamirBeam”-u tap", "👇  Find “SamirBeam” in the list"));
         line2.setText(body != null ? body
-                : L.t("sonra açarı aç. “Məhdud ayar” çıxsa — OK bas və proqrama qayıt, sihirbaz növbəti addımı göstərəcək.",
+                : L.t("sonra açarı aç. “Məhdudlaşdırılmış ayar” çıxsa — OK bas və proqrama qayıt, sihirbaz növbəti addımı göstərəcək.",
                 "then turn the switch on. If “Restricted setting” appears — tap OK and go back to the app, "
                         + "the wizard will show the next step."));
     }
@@ -221,7 +221,7 @@ public class OverlayGuide extends Service {
         @Override
         public void run() {
             ticks++;
-            if (watchAcc && RemoteInputService.isEnabled(OverlayGuide.this)) {
+            if (watchAcc && RemoteInputService.instance != null) {
                 if (line1 != null) {
                     line1.setText(L.t("✓ İdarə icazəsi açıldı!", "✓ Control permission enabled!"));
                     line1.setTextColor(Ui.GREEN);

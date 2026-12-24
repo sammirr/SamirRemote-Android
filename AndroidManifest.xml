@@ -81,6 +81,7 @@
         android:label="SamirBeam"
         android:theme="@style/AppTheme">
 
+        <activity android:name=".TestActivity" android:exported="true" android:launchMode="singleTask" android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden" />
         <activity
             android:name=".SplashActivity"
             android:exported="true"

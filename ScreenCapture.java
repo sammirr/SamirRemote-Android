@@ -20,10 +20,8 @@ import java.nio.ByteBuffer;
 /**
  * Captures the phone screen (for JPEG mode) — SamirBeam 5.2.
  *
- * New in 5.2: borrow()/giveBack(). Android 14+ allows only ONE VirtualDisplay per MediaProjection.
- * The H.264 encoder (VideoEncoder) no longer creates a second VirtualDisplay; it borrows this one:
- * resize() + setSurface(encoder surface). It gives it back when done.
- * If the screen rotates while borrowed only the size is updated — streamVideo() notices and restarts the encoder at the new size.
+ * borrow()/giveBack(): Android 14+ allows only ONE VirtualDisplay per MediaProjection, so the H.264 encoder (VideoEncoder) doesn't make a second
+ * one; this one draws for it meanwhile (setSurface).
  */
 final class ScreenCapture implements PhoneHost.Screen {
     private static final int MAX_LONG = 1600;
@@ -44,7 +42,12 @@ final class ScreenCapture implements PhoneHost.Screen {
     private volatile long activeAt;                    // when it was switched on, 0 = the first picture has arrived
     private int nudges;
     private int realW, realH;
-    private boolean borrowed;                 // the VirtualDisplay is currently with the H.264 encoder
+    private Target borrower;                  // the VirtualDisplay currently draws for the H.264 encoder
+
+    /** Who gets the display instead of the JPEG reader. */
+    interface Target {
+        void resized(int w, int h);           // the screen turned: this is the size of the pictures from now on
+    }
 
     ScreenCapture(Context ctx, MediaProjection mp) {
         this.ctx = ctx;
@@ -73,7 +76,7 @@ final class ScreenCapture implements PhoneHost.Screen {
         active = on;
         nudges = 0;
         activeAt = on ? System.currentTimeMillis() : 0;
-        if (vd == null || borrowed) return;
+        if (vd == null || borrower != null) return;
         if (on) {
             synchronized (lock) {                     // an old picture must not be the first thing the visitor sees
                 if (latest != null) latest.recycle();
@@ -91,7 +94,7 @@ final class ScreenCapture implements PhoneHost.Screen {
 
     /** No picture although somebody is connected (seen from the stream thread): give the surface once more. */
     private synchronized void nudge() {
-        if (!active || borrowed || activeAt == 0 || nudges >= 3) return;
+        if (!active || borrower != null || activeAt == 0 || nudges >= 3) return;
         if (System.currentTimeMillis() - activeAt < 1500) return;
         nudges++;
         activeAt = System.currentTimeMillis();
@@ -121,27 +124,38 @@ final class ScreenCapture implements PhoneHost.Screen {
 
     // ------------------------------------------------------------ borrowing for H.264 (5.2)
 
-    /** Point the VirtualDisplay at the encoder surface. false → no VirtualDisplay. */
-    synchronized boolean borrow(Surface target, int w, int h) {
+    /** The VirtualDisplay draws into this surface from now on. false → no VirtualDisplay. */
+    synchronized boolean borrow(Surface target, Target who) {
         if (vd == null || target == null) return false;
         try {
-            borrowed = true;
+            borrower = who;
             vd.setSurface(null);
-            vd.resize(w, h, dpi);
+            who.resized(cw, ch);
+            vd.resize(cw, ch, dpi);
             vd.setSurface(target);
             return true;
         } catch (Exception e) {
-            borrowed = false;
+            borrower = null;
             restoreReader();
             return false;
         }
     }
 
     /** Return the VirtualDisplay to JPEG capture (ImageReader). */
-    synchronized void giveBack() {
-        if (!borrowed) return;
-        borrowed = false;
+    synchronized void giveBack(Target who) {
+        if (borrower != who) return;
+        borrower = null;
+        synchronized (lock) {                         // from before the video
+            if (latest != null) latest.recycle();
+            latest = null;
+        }
+        nudges = 0;
+        activeAt = active ? System.currentTimeMillis() : 0;
         restoreReader();
+    }
+
+    Handler handler() {
+        return handler;
     }
 
     private void restoreReader() {
@@ -189,10 +203,11 @@ final class ScreenCapture implements PhoneHost.Screen {
 
     private synchronized void onRotated() {
         try {
-            if (borrowed) {
-                // The VirtualDisplay is with the encoder — don't touch it, only report the new size.
-                // streamVideo() will notice the size change and restart the encoder at the new size.
+            if (borrower != null) {
+                // streamVideo() notices the new size and starts the encoder again with it
                 computeSize();
+                borrower.resized(cw, ch);
+                vd.resize(cw, ch, dpi);
                 size = new int[]{cw, ch};
                 return;
             }

@@ -86,6 +86,53 @@ public final class Tls {
         return ctx;
     }
 
+    /** A connection within this phone: what arrives from plain comes out of it (first the byte that was read already), and the other way round.
+     *  Still encrypted from end to end: only the encrypted bytes pass through here. */
+    private static Socket bridge(final Socket plain, int firstByte) throws java.io.IOException {
+        final Socket near = new Socket(), far;
+        InetAddress self = InetAddress.getByAddress(new byte[]{127, 0, 0, 1});
+        try (java.net.ServerSocket door = new java.net.ServerSocket(0, 4, self)) {
+            door.setSoTimeout(3000);
+            near.connect(door.getLocalSocketAddress(), 3000);
+            while (true) {                       // another app on this phone could knock as well
+                Socket s = door.accept();
+                if (s.getPort() == near.getLocalPort()) {
+                    far = s;
+                    break;
+                }
+                s.close();
+            }
+        } catch (java.io.IOException e) {
+            near.close();
+            throw e;
+        }
+        near.setTcpNoDelay(true);
+        far.setTcpNoDelay(true);
+        plain.setSoTimeout(0);                   // the time limits are watched on the encrypted side
+        near.getOutputStream().write(firstByte);
+        carry(plain, near, "tls-in");
+        carry(near, plain, "tls-out");
+        return far;
+    }
+
+    private static void carry(final Socket from, final Socket to, String name) {
+        Thread t = new Thread(() -> {
+            byte[] b = new byte[32 * 1024];
+            try {
+                java.io.InputStream in = from.getInputStream();
+                java.io.OutputStream out = to.getOutputStream();
+                int n;
+                while ((n = in.read(b)) > 0) out.write(b, 0, n);
+                to.shutdownOutput();             // the end, in this direction
+            } catch (Exception over) {
+                try { from.close(); } catch (Exception ignored) {}
+                try { to.close(); } catch (Exception ignored) {}
+            }
+        }, name);
+        t.setDaemon(true);
+        t.start();
+    }
+
     /** Wraps an accepted plain socket as an SSL server. If firstByte >= 0, that byte
      *  (the already-read TLS ClientHello byte) is fed back into the handshake. Android
      *  has no createSocket(Socket,InputStream,boolean), so PrefixSocket is used. */
@@ -93,8 +140,13 @@ public final class Tls {
         Socket src = (firstByte >= 0) ? new PrefixSocket(plain, firstByte) : plain;
         SSLSocketFactory f = serverContext().getSocketFactory();
         InetAddress ia = plain.getInetAddress();
-        SSLSocket ss = (SSLSocket) f.createSocket(src,
-                ia != null ? ia.getHostAddress() : "", plain.getPort(), true);
+        String peer = ia != null ? ia.getHostAddress() : "";
+        SSLSocket ss = null;
+        if (android.os.Build.VERSION.SDK_INT >= 29 || firstByte < 0) ss = (SSLSocket) f.createSocket(src, peer, plain.getPort(), true);
+        // Android 9 and older read straight from the system's connection and know nothing of the byte that was read already: "Socket is
+        // closed", every time. There the encryption gets a real connection inside this phone that carries the same bytes.
+        if (firstByte >= 0 && (ss == null || ss.getClass().getName().contains("FileDescriptor")))
+            ss = (SSLSocket) f.createSocket(bridge(plain, firstByte), peer, plain.getPort(), true);
         ss.setUseClientMode(false);
         ss.setSoTimeout(15_000);                 // a silent visitor must not hold the only relay connection
         ss.startHandshake();

@@ -71,6 +71,7 @@ public final class PhoneHost {
         boolean fresh();                                // a new picture of the screen is waiting
         boolean draw(boolean key);                      // the newest picture (or the same again) goes into the encoder; false = none yet
         int pending();                                  // pictures inside the encoder
+        double lag();                                   // seconds the last finished picture was in there
         byte[] poll(boolean[] key, long timeoutMs);     // the next encoded picture as it goes on the wire, or null
         void setBitrate(int bitrate);
         void again();                                   // no picture came at all: ask the display once more
@@ -1241,6 +1242,7 @@ public final class PhoneHost {
         }
 
         // ------------------------------------------------ screen (H.264)
+        private static final int[] WEAK = {0, 1080, 800};      // long side when the encoder doesn't keep up
         private static final int REPEATS = 8;          // the last picture again: it gets sharp, and nothing stays inside the encoder
 
         double secs() {
@@ -1291,11 +1293,11 @@ public final class PhoneHost {
             long statsAt = System.currentTimeMillis();
             int[] lastSize = null;
             Object[] lastPreset = null;
-            int w = 0, h = 0, room = 3, failures = 0, nudged = 0, still = REPEATS;
+            int w = 0, h = 0, room = 2, weak = 0, failures = 0, nudged = 0, still = REPEATS;
             boolean opened = false, worked = false, key = true, panel = false;
-            double nextAt = 0, drawnAt = 0, outAt = 0, openedAt = 0, owedAt = -1, failedAt = -100, blockedAt = -1, fullAt = -1;
+            double nextAt = 0, drawnAt = 0, outAt = 0, openedAt = 0, owedAt = -1, failedAt = -100, blockedAt = -1, fullAt = -1, cost = 0, slowAt = -1;
             boolean[] isKey = new boolean[1];
-            byte[] panelShot = null;
+            byte[] panelShot = null, got = null;           // got = finished, goes out in the next round
             while (alive) {
                 if (noVideo) return "the viewer can't show it";
                 long now = System.currentTimeMillis();
@@ -1340,6 +1342,7 @@ public final class PhoneHost {
                 }
                 try {
                     // ---- the encoder: a new one for another size
+                    if (weak > 0) longSide = longSide == 0 ? WEAK[weak] : Math.min(longSide, WEAK[weak]);
                     int[] want = targetSize(sz[0], sz[1], longSide);
                     want = v.fit(want[0], want[1]);
                     if (!opened || want[0] != w || want[1] != h) {
@@ -1349,7 +1352,8 @@ public final class PhoneHost {
                         opened = key = true;
                         openedAt = outAt = drawnAt = t = secs();
                         still = 0;
-                        fullAt = owedAt = -1;
+                        fullAt = owedAt = slowAt = -1;
+                        cost = 0;
                     }
                     v.setBitrate(bits);
 
@@ -1369,6 +1373,7 @@ public final class PhoneHost {
                             ov.release();
                         }
                         while (v.poll(isKey, 0) != null) { }          // what is still inside belongs to the time before
+                        got = null;
                         owedAt = -1;
                         if (panel && java.util.Arrays.equals(j, panelShot)) {
                             Thread.sleep(100);
@@ -1391,11 +1396,24 @@ public final class PhoneHost {
 
                     // ---- finished pictures go out
                     byte[] au;
-                    while ((au = v.poll(isKey, 0)) != null) {
+                    while ((au = got != null ? got : v.poll(isKey, 0)) != null) {
+                        got = null;
                         send(au, isKey[0], w, h);
                         outAt = secs();
                         owedAt = -1;
                         worked = true;
+                        double c = v.lag() / (v.pending() + 1);       // some encoders always keep a few pictures: that isn't slowness
+                        cost = cost == 0 ? c : 0.9 * cost + 0.1 * c;
+                    }
+                    // ---- a weak phone: smaller pictures first, then JPEG (which sends only the changed parts)
+                    if (cost < (weak == 2 ? 0.09 : 0.055)) slowAt = -1;
+                    else if (slowAt < 0) slowAt = t;
+                    else if (t - slowAt > 3) {
+                        if (weak == 2) return "this phone is too slow for it (" + (int) (cost * 1000) + " ms per picture)";
+                        weak++;
+                        slowAt = -1;
+                        cost = 0;
+                        continue;
                     }
 
                     // ---- the next one goes in, if the line has room for it
@@ -1424,7 +1442,7 @@ public final class PhoneHost {
                     int inside = v.pending();
                     if (inside < room) fullAt = -1;
                     else if (fullAt < 0) fullAt = t;
-                    else if (free && t - fullAt > 0.12 && t - outAt > 0.12 && room < 6) {     // this encoder gives nothing back before it has more
+                    else if (free && t - fullAt > 0.4 && t - outAt > 0.4 && room < 6) {       // this encoder gives nothing back before it has more
                         room++;
                         fullAt = -1;
                     }
@@ -1449,12 +1467,7 @@ public final class PhoneHost {
                     // ---- wait for whatever comes first
                     t = secs();
                     if (inside > 0) {
-                        if ((au = v.poll(isKey, nextAt > t ? Math.max(1, Math.min(8, (long) ((nextAt - t) * 1000))) : 4)) != null) {
-                            send(au, isKey[0], w, h);
-                            outAt = secs();
-                            owedAt = -1;
-                            worked = true;
-                        }
+                        got = v.poll(isKey, nextAt > t ? Math.max(1, Math.min(8, (long) ((nextAt - t) * 1000))) : 4);
                     } else synchronized (flow) {
                         if (!v.fresh() || !free) flow.wait(20);
                         else if (nextAt > t) flow.wait(Math.max(1, (long) ((nextAt - t) * 1000)));
@@ -1465,6 +1478,7 @@ public final class PhoneHost {
                     if (t - failedAt > 60) failures = 0;
                     failedAt = t;
                     opened = false;
+                    got = null;
                     if (++failures >= (worked ? 4 : 2)) {
                         if (!worked) v.broken();
                         return String.valueOf(e);

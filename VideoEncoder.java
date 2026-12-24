@@ -340,6 +340,13 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
         return inside.size();
     }
 
+    private double lag;
+
+    @Override
+    public double lag() {
+        return lag;
+    }
+
     @Override
     public byte[] poll(boolean[] key, long timeoutMs) {
         long until = System.nanoTime() + timeoutMs * 1_000_000;
@@ -361,6 +368,7 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
             boolean header = (bi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
             if (!header) lastEnc = (System.nanoTime() / 1000 - bi.presentationTimeUs) / 1000.0;
             if (!header) while (!inside.isEmpty() && inside.peek() <= bi.presentationTimeUs) inside.poll();
+            if (!header) lag = Math.max(0, System.nanoTime() / 1000 - bi.presentationTimeUs) / 1e6;
             byte[] out = d == null ? null : wire.prepare(d, key);    // the header alone gives null
             if (out != null) return out;
         }

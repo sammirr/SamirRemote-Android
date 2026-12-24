@@ -60,8 +60,15 @@ final class PhoneInput implements PhoneHost.Input {
     };
 
     // wheel
-    private int scrollAcc;
+    private static final int SCROLL_STEPS = 4;           // wheel steps in one swipe (about half the screen)
+    private static final int SCROLL_MS = 220;
+    private int scrollAcc;                               // steps that are still to be done
+    private boolean scrollBusy;                          // a swipe is planned or going on
     private final Runnable flushScroll = this::doScroll;
+    private final Runnable scrollDone = () -> {
+        scrollBusy = false;
+        if (scrollAcc != 0) doScroll();
+    };
 
     private final Set<String> mods = new HashSet<>();
 
@@ -264,6 +271,7 @@ final class PhoneInput implements PhoneHost.Input {
     // ------------------------------------------------------------ mouse
     @Override
     public void pointer(String type, String button, double nx, double ny) {
+        final int asked = overtaken;
         h.post(() -> {
             Point s = screen();
             float x = clamp((float) (nx * (s.x - 1)), 0, s.x - 1);
@@ -273,7 +281,7 @@ final class PhoneInput implements PhoneHost.Input {
             boolean left = button == null || "left".equals(button);
             switch (type) {
                 case "down":
-                    if (!left) break;
+                    if (!left || asked != overtaken) break;     // older than the "Home" that overtook it
                     if (!screenOn()) wakeOneShot();             // wake the screen when an off screen is touched
                     if (keepPaused) resumeKeep();               // 5.4: touch — keep the screen on again
                     leftDown = true;
@@ -345,7 +353,7 @@ final class PhoneInput implements PhoneHost.Input {
                         int e = edge;
                         edge = 0;
                         if (edgeSwipe(e, x, y, s)) break;
-                        tapAt(startX, startY, Math.max(80, Math.min(SystemClock.uptimeMillis() - downTime, 3000)));
+                        tapAt(startX, startY, Math.max(80, Math.min(SystemClock.uptimeMillis() - downTime, 3000)), asked);
                         break;
                     }
                     if (live()) {
@@ -362,14 +370,14 @@ final class PhoneInput implements PhoneHost.Input {
                         } else {
                             // quick tap — one complete, reliable gesture (no race)
                             long dur = held >= 400 ? Math.min(held, 3000) : Math.max(80, held);
-                            tapAt(startX, startY, dur);
+                            tapAt(startX, startY, dur, asked);
                         }
                     } else {
                         long dur = SystemClock.uptimeMillis() - downTime;
                         Path p = oldPath;
                         if (!moved) {
                             dur = dur >= 450 ? Math.min(dur, 3000) : 80;
-                            tapAt(startX, startY, dur);
+                            tapAt(startX, startY, dur, asked);
                         } else {
                             p.lineTo(x, y);
                             dur = Math.max(120, Math.min(dur, 3000));
@@ -406,17 +414,27 @@ final class PhoneInput implements PhoneHost.Input {
 
     @Override
     public void scroll(int dy) {
+        if (dy == 0) return;
         h.post(() -> {
-            scrollAcc += dy;
-            h.removeCallbacks(flushScroll);
-            h.postDelayed(flushScroll, 90);
+            // Fast turning used to do nothing at all until it stopped, and then most of the steps were lost. Now it moves at once; what comes
+            // during a swipe waits for the next one — at most two of them, so that it doesn't go on scrolling long after.
+            if (dy > 0 != scrollAcc > 0) scrollAcc = 0;   // the other way: what is left of the old one no longer counts
+            scrollAcc = Math.max(-2 * SCROLL_STEPS, Math.min(2 * SCROLL_STEPS, scrollAcc + dy));
+            if (scrollBusy || scrollAcc == 0) return;
+            scrollBusy = true;
+            h.postDelayed(flushScroll, 30);
         });
     }
 
     private void doScroll() {
-        int n = scrollAcc;
-        scrollAcc = 0;
-        if (n == 0 || leftDown) return;
+        int n = Math.max(-SCROLL_STEPS, Math.min(SCROLL_STEPS, scrollAcc));
+        if (n == 0 || leftDown) {
+            scrollAcc = 0;
+            scrollBusy = false;
+            return;
+        }
+        scrollAcc -= n;
+        scrollBusy = true;
         Point s = screen();
         float cx = hoverX >= 0 ? hoverX : s.x / 2f;
         float cy = hoverY >= 0 ? hoverY : s.y / 2f;
@@ -427,7 +445,8 @@ final class PhoneInput implements PhoneHost.Input {
         Path p = new Path();
         p.moveTo(clamp(cx, 5, s.x - 5), y0);
         p.lineTo(clamp(cx, 5, s.x - 5), y1);
-        gesture(p, 220);
+        gesture(p, SCROLL_MS);
+        h.postDelayed(scrollDone, SCROLL_MS + 20);     // a new swipe would cut this one off
     }
 
     private static float clamp(float v, float a, float b) {
@@ -470,15 +489,21 @@ final class PhoneInput implements PhoneHost.Input {
         return false;
     }
 
-    /** Short tap: in a protected window click the button directly (ACTION_CLICK), otherwise a normal touch. */
-    private void tapAt(float x, float y, long dur) {
-        if (dur < 400 && nodeClick(x, y)) return;
+    /** Goes up when a phone button had to overtake a tap that was still waiting: that tap is out of date then. */
+    private volatile int overtaken;
+
+    /** Short tap: in a protected window click the button directly (ACTION_CLICK), otherwise a normal touch.
+     *  Finding out which window it is asks the app in front and waits for it, up to 5 s when that app hangs. The input after it waits as
+     *  well, so that everything stays in order; only the phone's own buttons may overtake it (see phoneAction). */
+    private void tapAt(float x, float y, long dur, int before) {
+        if (dur < 400 && nodeClick(x, y, before)) return;
+        if (overtaken != before) return;                   // "Home" was pressed meanwhile: another screen is there now
         Path p = new Path();
         p.moveTo(x, y);
         gesture(p, dur);
     }
 
-    private boolean nodeClick(float x, float y) {
+    private boolean nodeClick(float x, float y, int before) {
         RemoteInputService s = svc();
         if (s == null) return false;
         try {
@@ -497,6 +522,7 @@ final class PhoneInput implements PhoneHost.Input {
             AccessibilityNodeInfo n = hit;
             while (n != null && !n.isClickable()) n = n.getParent();     // nearest clickable parent
             if (n == null || !n.isEnabled()) return false;
+            if (overtaken != before) return true;
             return n.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         } catch (Exception e) {
             return false;
@@ -538,43 +564,54 @@ final class PhoneInput implements PhoneHost.Input {
     }
 
     // ------------------------------------------------------------ phone buttons
+    /** In its turn like everything else; but when a tap waits for an app that hangs, "Home" and "Back" must still work. */
     @Override
     public void phoneAction(String a) {
+        java.util.concurrent.atomic.AtomicBoolean once = new java.util.concurrent.atomic.AtomicBoolean();
         h.post(() -> {
-            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
-            switch (a) {
-                case "back": global(AccessibilityService.GLOBAL_ACTION_BACK); break;
-                case "home": global(AccessibilityService.GLOBAL_ACTION_HOME); break;
-                case "recents": global(AccessibilityService.GLOBAL_ACTION_RECENTS); break;
-                case "notifications": global(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS); break;
-                case "quick_settings": global(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS); break;
-                case "power": global(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG); break;
-                case "wake":                                    // wake the screen and keep it on
-                    wakeOneShot();
-                    if (sessionKeep) resumeKeep();
-                    else acquireKeepOn();
-                    break;
-                case "lock":
-                    pauseKeep();                                // 5.4: also stop keeping it on during the connection
-                    releaseKeepOn();                            // release keep-on, then lock
-                    if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
-                    break;
-                case "screenshot":
-                    if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT);
-                    break;
-                case "vol_up":
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
-                    break;
-                case "vol_down":
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
-                    break;
-                case "mute":
-                    am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
-                    break;
-                default:
-                    break;
-            }
+            if (once.compareAndSet(false, true)) press(a);
         });
+        main.postDelayed(() -> {
+            if (!once.compareAndSet(false, true)) return;
+            if (!a.startsWith("vol_") && !"mute".equals(a)) overtaken++;
+            press(a);
+        }, 500);
+    }
+
+    private void press(String a) {
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        switch (a) {
+            case "back": global(AccessibilityService.GLOBAL_ACTION_BACK); break;
+            case "home": global(AccessibilityService.GLOBAL_ACTION_HOME); break;
+            case "recents": global(AccessibilityService.GLOBAL_ACTION_RECENTS); break;
+            case "notifications": global(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS); break;
+            case "quick_settings": global(AccessibilityService.GLOBAL_ACTION_QUICK_SETTINGS); break;
+            case "power": global(AccessibilityService.GLOBAL_ACTION_POWER_DIALOG); break;
+            case "wake":                                    // wake the screen and keep it on
+                wakeOneShot();
+                if (sessionKeep) resumeKeep();
+                else acquireKeepOn();
+                break;
+            case "lock":
+                pauseKeep();                                // 5.4: also stop keeping it on during the connection
+                releaseKeepOn();                            // release keep-on, then lock
+                if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_LOCK_SCREEN);
+                break;
+            case "screenshot":
+                if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT);
+                break;
+            case "vol_up":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                break;
+            case "vol_down":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                break;
+            case "mute":
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_TOGGLE_MUTE, AudioManager.FLAG_SHOW_UI);
+                break;
+            default:
+                break;
+        }
     }
 
     // ------------------------------------------------------------ keyboard

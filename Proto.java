@@ -106,6 +106,7 @@ public final class Proto {
 
     // ------------------------------------------------------------ state
     private final Socket sock;
+    private Socket raw;                                // the plain connection under the encryption
     private final DataInputStream in;
     private final OutputStream out;
     private final Object sendLock = new Object();
@@ -120,12 +121,21 @@ public final class Proto {
         out = s.getOutputStream();
     }
 
+    /** System.nanoTime() of the last sign of life. */
+    volatile long lastRx = System.nanoTime();
+
+    Socket socket() {
+        return raw != null ? raw : sock;
+    }
+
     private Msg recv() throws IOException {
         int kind = in.readUnsignedByte();
+        lastRx = System.nanoTime();
         int len = in.readInt();
         if (len < 0 || len > MAX_MSG) throw new IOException("message too large");
         byte[] d = new byte[len];
         in.readFully(d);
+        lastRx = System.nanoTime();
         return new Msg((char) kind, d);
     }
 
@@ -183,6 +193,12 @@ public final class Proto {
 
     public void close() {
         alive = false;
+        Socket r = raw;                                // first: on a dead line the encrypted one waits long to say goodbye
+        if (r != null) {
+            try { r.shutdownInput(); } catch (Exception ignored) {}
+            try { r.shutdownOutput(); } catch (Exception ignored) {}
+            try { r.close(); } catch (Exception ignored) {}
+        }
         try { sock.shutdownInput(); } catch (Exception ignored) {}
         try { sock.shutdownOutput(); } catch (Exception ignored) {}
         try { sock.close(); } catch (Exception ignored) {}
@@ -208,6 +224,7 @@ public final class Proto {
             throw new ConnectError("busy", L.t("Bu cihaz hazırda başqa bağlantıdadır.", "This device is busy with another connection."));
         }
         if (trust != null) trust.opened(s);
+        Socket plain = s;
         if (useTls) {
             for (int attempt = 0; attempt < 2; attempt++) {  // TLS twice — a transient error shouldn't drop us to plain text
                 try {
@@ -219,13 +236,14 @@ public final class Proto {
                 } catch (Exception tlsEx) {
                     try { s.close(); } catch (Exception ignore) {}
                     if (attempt == 1 && RelayId.isId(host)) throw tlsEx;   // through the server only encrypted, never plain text
-                    s = Relay.openSocket(host, port, timeoutMs);   // again (last resort: plain text — old/unencrypted host)
+                    s = plain = Relay.openSocket(host, port, timeoutMs);   // again (last resort: plain text — old/unencrypted host)
                     if (trust != null) trust.opened(s);
                 }
             }
         }
         s.setSoTimeout(timeoutMs);
         Proto p = new Proto(s);
+        p.raw = plain;
         try {
             Msg m = p.recv();
             if (m.kind == 'X') {                       // immediate rejection (e.g. TLS-only)
@@ -501,10 +519,14 @@ public final class Proto {
                 } catch (RuntimeException badMsg) {
                     // 7.1: one bad message (decode error, unexpected field type) must NOT drop the whole connection
                     if (++badMsgs > 50) throw badMsg;
+                } catch (OutOfMemoryError big) {         // no room for this one: that used to close the whole app
+                    if (++badMsgs > 50) throw new IOException("out of memory");
                 }
             }
         } catch (Exception e) {
             if (closeReason == null) closeReason = shortReason(e);   // 5.5: why it dropped — shown on screen
+        } catch (OutOfMemoryError big) {                 // in the middle of a message: connect again
+            if (closeReason == null) closeReason = "OutOfMemoryError";
         }
         alive = false;
         close();

@@ -60,6 +60,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private RemoteView view;
     private VideoPlayer player;                      // 15.9
     private volatile int videoErrors;
+    private volatile boolean videoWorked;            // the decoder has shown pictures in this connection
+    private long videoErrorAt;                       // network thread
     private TextView status, waitText, qualityDot;
     private int autoRetries;
     private View waitBox, keysRow, phoneRow;
@@ -89,6 +91,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         Proto.remoteKnown = typeKnown;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         buildUi();
+        net = NetWatch.start(this, this::networkChanged);
         connect(true);
     }
 
@@ -636,6 +639,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             try {
                 Proto.canH264 = VideoPlayer.usable(this);
                 videoErrors = 0;
+                videoWorked = false;
                 player.reset();
                 Proto p = Proto.connect(host, port, (salt, name) -> {
                     final boolean ph = Proto.remotePhone;      // 6.8: hello arrived — correct icon in the beam
@@ -829,6 +833,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private void onConnected(Proto p) {
         boolean reconnect = autoRetries > 0;
         autoRetries = 0;
+        netChanged = false;
+        if (!away && proto == p) wifi.acquire();
         Fx.play(this, Fx.CONNECTED);                      // 5.6
         lastInfoPhone = Json.bool(p.info.get("phone"));
         typeKnown = true;
@@ -1071,9 +1077,21 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     // ------------------------------------------------------------ Proto.Listener (network thread)
     @Override
     public void onFrame(int fw, int fh, List<Proto.Patch> patches) {
-        view.applyFrame(fw, fh, patches);
+        boolean whole;
+        try {
+            whole = view.applyFrame(fw, fh, patches);
+        } catch (OutOfMemoryError big) {                 // no room for this one picture: that used to close the whole app
+            whole = false;
+        }
         turnWith(fw, fh);
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (!whole && now - wholeAskedAt > 10_000) {     // only changed parts are sent: the hole would stay until that spot changes
+            wholeAskedAt = now;
+            askWholePicture();
+        }
     }
+
+    private long wholeAskedAt = -10_000;
 
     private void turnWith(int fw, int fh) {
         if (full && fw > 0 && fh > 0 && (frameLand == null || frameLand != fw > fh)) {   // turn with the remote phone
@@ -1098,18 +1116,22 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     private void videoShown(int w, int h) {
+        videoWorked = true;
+        if (videoErrors > 0 && android.os.SystemClock.elapsedRealtime() - videoErrorAt > 60_000) videoErrors = 0;     // long over
         view.showVideo(w, h);
         turnWith(w, h);
     }
 
-    /** Twice: start again with a new key frame. The third time: this phone's decoder is no good → JPEG, also next time. */
+    /** Twice within a minute: start again with a new key frame. The third time: JPEG for this connection. If the decoder never gave a
+     *  single picture, it is no good on this phone → JPEG also next time. */
     private void videoFailed(Exception e) {
         android.util.Log.w("SamirBeam", "H.264: " + e.getMessage());
+        videoErrorAt = android.os.SystemClock.elapsedRealtime();
         if (++videoErrors < 3) {
             askWholePicture();
             return;
         }
-        VideoPlayer.markBroken(this);
+        if (!videoWorked) VideoPlayer.markBroken(this);
         sendEvent(Json.obj("t", "video", "ok", false, "why", String.valueOf(e.getMessage())));
     }
 
@@ -1210,6 +1232,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     @Override
     public void onClosed() {
         proto = null;
+        wifi.release();
         if (finishing || userClosed) return;
         if (lastKicked) {                                 // 5.6: the remote disconnected on purpose — no auto-reconnect
             lastKicked = false;
@@ -1237,6 +1260,15 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private void retryOrGiveUp(boolean justLost) {
         ui.post(() -> {
             if (isFinishing() || userClosed || proto != null) return;
+            if (away) {                                  // nobody is looking: it goes on when the user is back
+                lostAway = true;
+                return;
+            }
+            boolean known = netChanged || android.os.SystemClock.elapsedRealtime() - backAt < 5000;
+            if (justLost && autoRetries == 0 && known) {
+                quietly();
+                return;
+            }
             if (autoRetries < MAX_AUTO_RETRY) {
                 boolean first = autoRetries == 0;
                 autoRetries++;
@@ -1254,9 +1286,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 setLostText(L.t("Bağlantı qırıldı — avtomatik yenidən qoşulur… (", "Connection lost — reconnecting automatically… (") + autoRetries + "/" + MAX_AUTO_RETRY + ")"
                         + (why != null && !lastReasonNetwork ? "\n" + why : ""));   // 6.2: the network reason is in the ⚠ line
                 diagnose(false);
-                ui.postDelayed(() -> {
-                    if (!isFinishing() && !userClosed) connect(true);
-                }, Math.min(5000L, 1200L * autoRetries));
+                ui.postDelayed(retry, netChanged ? 200 : Math.min(5000L, 1200L * autoRetries));
+                netChanged = false;
                 return;
             }
             Fx.play(this, Fx.LOST);
@@ -1269,6 +1300,85 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 autoRetries = 0;
                 connect(true);
             });
+        });
+    }
+
+    // ------------------------------------------------------------ back from another app, another network
+    // Android closes the connections of an app that is out of sight for a while, and those of a network that is gone. The reason is known
+    // then: connect again at once, without the red screen and without waiting.
+    private NetWatch net;
+    private final WifiHold wifi = new WifiHold(this, true);
+    private volatile boolean away, netChanged;           // this screen isn't visible; the phone has another network
+    private boolean lostAway;                            // the connection ended meanwhile
+    private long awayAt, backAt = -10_000;
+    private final Runnable retry = () -> {
+        if (isFinishing() || userClosed) return;
+        if (away) lostAway = true;
+        else connect(true);
+    };
+
+    /** UI thread. */
+    private void quietly() {
+        if (isFinishing() || userClosed || proto != null) return;
+        netChanged = false;
+        ui.removeCallbacks(retry);
+        autoRetries = 1;
+        qualityDot.setTextColor(Ui.ORANGE);
+        waitBox.animate().cancel();
+        if (linkAnim != null) linkAnim.cancel();
+        waitBox.setAlpha(1f);
+        waitBox.setBackground(null);
+        waitText.setText(host + L.t(" — qoşulur…", " — connecting…"));
+        if (beam.mode() == BeamView.LOST) beam.play(BeamView.RETRY, null);
+        connect(true);
+    }
+
+    @Override
+    protected void onStop() {
+        super.onStop();
+        away = true;
+        awayAt = android.os.SystemClock.elapsedRealtime();
+        wifi.release();
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        if (!away) return;
+        away = false;
+        backAt = android.os.SystemClock.elapsedRealtime();
+        final Proto p = proto;
+        if (p != null) {
+            wifi.acquire();
+            if (backAt - awayAt < 8000) return;
+            final long since = System.nanoTime();
+            ui.postDelayed(() -> {                       // the other side sends something every second
+                if (proto == p && p.lastRx - since < 0) new Thread(p::close).start();
+            }, 2500);
+        } else if (lostAway) {
+            lostAway = false;
+            quietly();
+        }
+    }
+
+    /** From a system thread: this phone went over to another network. */
+    private void networkChanged() {
+        ui.post(() -> {
+            if (isFinishing() || userClosed) return;
+            Proto p = proto;
+            if (p != null) {
+                // on the same Wi-Fi as the other device it goes on as long as that Wi-Fi is there
+                if (!RelayId.isId(host) && PhoneHost.stillHere(p.socket())) return;
+                netChanged = true;
+                new Thread(p::close).start();
+            } else if (autoRetries > 0 && !away) {
+                netChanged = true;
+                Proto.TrustOpts d = dialing;
+                if (!connecting) {
+                    ui.removeCallbacks(retry);
+                    retry.run();
+                } else if (d != null) new Thread(d::cancel).start();       // it is calling over the old network
+            }
         });
     }
 
@@ -1493,6 +1603,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     @Override
     protected void onDestroy() {
         finishing = true;
+        if (net != null) net.stop();
+        wifi.release();
+        ui.removeCallbacks(retry);
         final VideoPlayer vp = player;
         new Thread(vp::reset).start();
         Proto p = proto;

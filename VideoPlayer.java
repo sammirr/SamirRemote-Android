@@ -19,7 +19,7 @@ import java.nio.ByteBuffer;
  * RemoteView: RemoteView goes on handling touches, zoom and the cursor, and tells us where the picture belongs.
  *
  * Everything can go wrong with decoders of cheap phones → every problem is an exception for the caller, who asks for a new
- * key frame and, the third time, for JPEG. That is remembered for a week.
+ * key frame and, the third time, for JPEG. If not one picture came out, that is remembered for a week.
  */
 final class VideoPlayer implements TextureView.SurfaceTextureListener {
     private static final long BROKEN_FOR = 7L * 24 * 3600 * 1000;
@@ -44,13 +44,14 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
     }
 
     static boolean usable(Context c) {
-        long t = prefs(c).getLong("dec_broken_at", 0);
+        // "…2": up to 16.2 the mark was also set by a good decoder that failed three times in hours; those old marks no longer count
+        long t = prefs(c).getLong("dec_broken_at2", 0);
         long ago = System.currentTimeMillis() - t;
         return t == 0 || ago < 0 || ago > BROKEN_FOR;
     }
 
     static void markBroken(Context c) {
-        prefs(c).edit().putLong("dec_broken_at", System.currentTimeMillis()).apply();
+        prefs(c).edit().putLong("dec_broken_at2", System.currentTimeMillis()).apply();
     }
 
     // ------------------------------------------------------------ pictures (network thread)

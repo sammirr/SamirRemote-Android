@@ -49,13 +49,38 @@ public class RemoteInputService extends AccessibilityService {
     /** Is a system window covering most of the screen open (panel, control center, lock screen)? */
     private volatile long ovCheckedAt;
     private volatile boolean ovOpen;
+    private final java.util.concurrent.atomic.AtomicBoolean ovChecking = new java.util.concurrent.atomic.AtomicBoolean();
+    private final java.util.concurrent.ThreadPoolExecutor ovThread = new java.util.concurrent.ThreadPoolExecutor(1, 1, 5,
+            java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
+        Thread t = new Thread(r, "overlay-check");
+        t.setDaemon(true);
+        return t;
+    });
 
+    {
+        ovThread.allowCoreThreadTimeOut(true);
+    }
+
+    /** The last known answer, asked again every 250 ms on its own thread: looking at the windows asks the app in front and waits for it, up
+     *  to 5 s when that app is starting or hangs — the live picture must not stand still meanwhile. One question at a time. */
     boolean systemOverlayOpen() {
         long now = android.os.SystemClock.uptimeMillis();
-        if (now - ovCheckedAt < 250) return ovOpen;          // asked often — 250 ms cache
-        ovCheckedAt = now;
-        ovOpen = checkOverlay();
-        if (!ovOpen) shot = null;                            // panel closed — drop the old screenshot
+        if (now - ovCheckedAt >= 250 && ovChecking.compareAndSet(false, true)) {
+            ovCheckedAt = now;
+            try {
+                ovThread.execute(() -> {
+                    try {
+                        boolean open = checkOverlay();
+                        if (!open) shot = null;              // panel closed — drop the old screenshot
+                        ovOpen = open;
+                    } finally {
+                        ovChecking.set(false);
+                    }
+                });
+            } catch (RuntimeException e) {
+                ovChecking.set(false);
+            }
+        }
         return ovOpen;
     }
 
@@ -109,7 +134,7 @@ public class RemoteInputService extends AccessibilityService {
                                 shotAt = android.os.SystemClock.uptimeMillis();
                                 shotError = 0;
                             }
-                        } catch (Exception e) {
+                        } catch (Exception | OutOfMemoryError e) {
                             shotError = 99;
                         } finally {
                             shotBusy = false;

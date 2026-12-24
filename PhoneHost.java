@@ -143,8 +143,7 @@ public final class PhoneHost {
     private static final int[][] AUTO_LEVELS = {
             {960, 45, 12}, {1280, 55, 15}, {1600, 62, 20}, {0, 70, 25}, {0, 80, 30}};
     private static final int AUTO_START = 2;
-    private static final double A_SLOW = 0.40, A_VERY_SLOW = 0.70, A_FAST = 0.15;
-    private static final int A_UP_AFTER = 20;
+    private static final int MAX_RELAY_VISITORS = 8;      // through the relay at the same time, the running session included
 
     private final Screen screen;
     private final Input input;
@@ -156,6 +155,8 @@ public final class PhoneHost {
     private final String relayId;              // this device's 9-digit relay id ("" disables relay)
     private ServerSocket server;
     private volatile Socket relayConn;          // the relay connection currently waiting for a joiner
+    private boolean relayRenew;                 // register again without the usual pause (under open)
+    private final Set<Socket> open = new HashSet<>();        // every connection that is being handled (under open)
     private volatile boolean running;
     private volatile Session session;
     private final Object sessionLock = new Object();
@@ -202,18 +203,80 @@ public final class PhoneHost {
             if (server != null) server.close();
         } catch (IOException ignored) {
         }
-        try { Socket rc = relayConn; if (rc != null) rc.close(); } catch (IOException ignored) { }   // wake the relay thread
-        relayConn = null;
+        closeRelay();                              // wake the relay thread
         kick(false);                               // 6.1: sharing stopped (e.g. lock) — let the PC reconnect by itself
+        List<Socket> rest;
+        synchronized (open) { rest = new ArrayList<>(open); }
+        for (Socket s : rest) hangUp(s);           // visitors that are still logging in
     }
+
+    private void closeRelay() {
+        Socket rc = relayConn;
+        relayConn = null;
+        if (rc != null) hangUp(rc);
+    }
+
+    /** Closes the plain connection at once: also one that a thread is reading from, or whose line is dead. */
+    private static void hangUp(Socket s) {
+        try { s.shutdownInput(); } catch (Exception ignored) {}
+        try { s.shutdownOutput(); } catch (Exception ignored) {}
+        try { s.close(); } catch (Exception ignored) {}
+    }
+
+    /** The waiting registration may have died without a sign (this phone's own line changed or went silent): register again at once,
+     *  otherwise nobody can reach this phone by its ID for minutes. */
+    private void renewRelay() {
+        synchronized (open) {
+            relayRenew = true;
+            closeRelay();
+        }
+    }
+
+    /** This phone has another network now (Wi-Fi ↔ mobile data): what went over the old one is dead or soon will be. A device on the same
+     *  Wi-Fi goes on undisturbed as long as that Wi-Fi is there. */
+    void networkChanged() {
+        Session s = session;
+        if (s != null && (Relay.HOST.equals(s.ip) || !stillHere(s.ch.raw))) new Thread(s::close, "phonehost-net").start();
+        renewRelay();
+    }
+
+    /** Does this phone still have the address the connection was made from? */
+    static boolean stillHere(Socket s) {
+        try {
+            java.net.NetworkInterface n = java.net.NetworkInterface.getByInetAddress(s.getLocalAddress());
+            return n != null && n.isUp();
+        } catch (Exception e) {
+            return true;                           // unknown: the usual time limits decide
+        }
+    }
+
+    private void relayPause(long ms) throws InterruptedException {
+        synchronized (open) {
+            if (relayRenew) {
+                relayRenew = false;
+                return;
+            }
+        }
+        if (running) Thread.sleep(ms);
+    }
+
+    private final java.util.concurrent.atomic.AtomicInteger relayVisitors = new java.util.concurrent.atomic.AtomicInteger();
+    private final java.util.concurrent.atomic.AtomicBoolean relayAsking = new java.util.concurrent.atomic.AtomicBoolean();
 
     // ------------------------------------------------------------ relay registration (internet, no port-forward)
     // Registers this device's 9-digit id on the relay server and waits. When a joiner pairs, the relay
-    // socket carries the joiner's handshake, so it is handled exactly like an accepted local connection.
+    // socket carries the joiner's handshake, so it is handled exactly like an accepted local connection, on its own thread.
+    // Meanwhile this phone registers again: a device whose line broke (Wi-Fi → mobile data) can come back at once and replaces its own
+    // dead session (evictStale); everybody else is told "busy" by handleConn. There is never more than one registration waiting.
     private void relayLoop() {
         while (running) {
             Socket conn = null;
+            boolean waiting = false;
             try {
+                if (relayVisitors.get() >= MAX_RELAY_VISITORS || visitors.get() >= 32) {     // until one leaves the relay says "busy" by itself
+                    Thread.sleep(250);
+                    continue;
+                }
                 conn = new Socket();
                 relayConn = conn;
                 if (!running) { conn.close(); return; }      // sharing was stopped a moment ago
@@ -224,6 +287,7 @@ public final class PhoneHost {
                 conn.setSoTimeout(10_000);
                 String resp = Relay.readLine(conn.getInputStream());
                 if (resp == null || !resp.startsWith("OK")) {
+                    relayConn = null;
                     conn.close(); conn = null;
                     if (running) Thread.sleep(4000);
                     continue;
@@ -232,6 +296,8 @@ public final class PhoneHost {
                 // drop a connection that is quiet for long, and then this phone could no longer be reached by its ID
                 // although sharing was on. Registering again every few minutes always gives a live connection.
                 conn.setSoTimeout(RELAY_RENEW_MS);
+                synchronized (open) { relayRenew = false; }      // this registration is new
+                waiting = true;
                 int b0;
                 try {
                     b0 = conn.getInputStream().read();
@@ -243,16 +309,35 @@ public final class PhoneHost {
                 relayConn = null;
                 if (b0 < 0) {
                     conn.close(); conn = null;
-                    if (running) Thread.sleep(1000);
+                    relayPause(1000);
                     continue;
                 }
-                handleConn(conn, b0);                       // run the session (owns and closes the socket)
+                final Socket visitor = conn;
+                Thread t = new Thread(() -> {
+                    try {
+                        handleConn(visitor, b0);                 // runs the session (owns and closes the socket)
+                    } finally {
+                        visitors.decrementAndGet();
+                        relayVisitors.decrementAndGet();
+                    }
+                }, "phonehost-relay-conn");
+                t.setDaemon(true);
+                visitors.incrementAndGet();
+                relayVisitors.incrementAndGet();
+                try {
+                    t.start();
+                } catch (Throwable e) {
+                    visitors.decrementAndGet();
+                    relayVisitors.decrementAndGet();
+                    throw e;
+                }
                 conn = null;
             } catch (Throwable e) {
                 relayConn = null;
                 try { if (conn != null) conn.close(); } catch (Exception ignored) {}
                 conn = null;
-                if (running) { try { Thread.sleep(4000); } catch (InterruptedException ie) { break; } }
+                // it broke while waiting: the relay itself was fine a moment ago
+                try { relayPause(waiting ? 1000 : 4000); } catch (InterruptedException ie) { break; }
             }
         }
     }
@@ -323,7 +408,8 @@ public final class PhoneHost {
         boolean sameDev = newDevId != null && newDevId.equals(cur.devId);
         // Two devices that both have an id are told apart by it, also behind one address (same home, same VPN).
         boolean sameAddr = (newDevId == null || cur.devId == null) && newIp != null && newIp.equals(cur.ip) && !newIp.equals(Relay.HOST);
-        boolean dead = idle > 12000;
+        // …and through the relay not even then: only the same signed device may take a session over there.
+        boolean dead = idle > 12000 && !Relay.HOST.equals(newIp);
         if (!sameDev && !sameAddr && !dead) return;            // a different, still-alive client — leave it (stays "busy")
         cur.close();                                           // close the socket → the blocked read returns
         for (int i = 0; i < 60 && session != null; i++) {
@@ -365,11 +451,12 @@ public final class PhoneHost {
         final Object lock = new Object();
         volatile int maxMsg = 64 * 1024;            // before the login nobody needs more
         char kindRead;
+        Socket raw;                                 // the plain connection under the encryption
 
         Chan(Socket s) throws IOException { this(s, null); }
 
         Chan(Socket s, java.io.InputStream src) throws IOException {
-            sock = s;
+            sock = raw = s;
             s.setTcpNoDelay(true);
             try { s.setKeepAlive(true); } catch (Exception ignored) {}
             in = new DataInputStream(new BufferedInputStream(src != null ? src : s.getInputStream(), 64 * 1024));
@@ -382,16 +469,20 @@ public final class PhoneHost {
             hdr[0] = (byte) kind;
             ByteBuffer.wrap(hdr, 1, 4).putInt(data.length);
             synchronized (lock) {
-                if (data.length < 65536) {
-                    byte[] all = new byte[5 + data.length];
-                    System.arraycopy(hdr, 0, all, 0, 5);
-                    System.arraycopy(data, 0, all, 5, data.length);
-                    out.write(all);
-                } else {
-                    out.write(hdr);
-                    out.write(data);
+                try {
+                    if (data.length < 65536) {
+                        byte[] all = new byte[5 + data.length];
+                        System.arraycopy(hdr, 0, all, 0, 5);
+                        System.arraycopy(data, 0, all, 5, data.length);
+                        out.write(all);
+                    } else {
+                        out.write(hdr);
+                        out.write(data);
+                    }
+                    out.flush();
+                } catch (OutOfMemoryError e) {          // half a message may be out: this connection can't go on
+                    throw new IOException("out of memory");
                 }
-                out.flush();
             }
         }
 
@@ -426,8 +517,10 @@ public final class PhoneHost {
             }
         }
 
+        /** First the plain connection: closing the encrypted one says goodbye to the other side, and on a dead line that takes long. */
         void close() {
-            try { sock.close(); } catch (IOException ignored) {}
+            hangUp(raw);
+            try { sock.close(); } catch (Exception ignored) {}
         }
     }
 
@@ -457,6 +550,21 @@ public final class PhoneHost {
 
     // Handles a connection whose first byte (b0) is already read: an accepted socket or a relay-paired socket.
     private void handleConn(Socket sock, int b0) {
+        synchronized (open) {
+            if (running) open.add(sock);
+            else {
+                try { sock.close(); } catch (IOException ignored) {}
+                return;
+            }
+        }
+        try {
+            serve(sock, b0);
+        } finally {
+            synchronized (open) { open.remove(sock); }
+        }
+    }
+
+    private void serve(Socket sock, int b0) {
         String ip = sock.getInetAddress() != null ? sock.getInetAddress().getHostAddress() : "?";
         Chan ch = null;
         try {
@@ -468,6 +576,7 @@ public final class PhoneHost {
                 javax.net.ssl.SSLSocket ss = Tls.wrapServer(sock, b0);
                 ss.setSoTimeout(120_000);
                 ch = new Chan(ss);
+                ch.raw = sock;
             } else if (cb.tlsRequired()) {
                 try {
                     Chan tmp = (b0 >= 0)
@@ -580,9 +689,21 @@ public final class PhoneHost {
             boolean trustNow = false;
             final boolean viaTrust = trust.trusted;              // came in as an already trusted device
             if (!pw && !(trust.trusted && cb.trustSkipAsk())) {
-                ch.send('Q', Json.bytes(Collections.emptyMap()));
+                // strangers know nothing but the ID: through the relay only one of them at a time may put a question on the screen
+                boolean relayed = Relay.HOST.equals(ip);
+                if (relayed && !relayAsking.compareAndSet(false, true)) {
+                    ch.sendJson('X', Json.obj("code", "busy", "msg", L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")));
+                    return;
+                }
                 boolean[] trustOut = {false};
-                if (!ask(ch, client, ip, trust.valid && !trust.trusted, trustOut)) {
+                boolean allowed;
+                try {
+                    ch.send('Q', Json.bytes(Collections.emptyMap()));
+                    allowed = ask(ch, client, ip, trust.valid && !trust.trusted, trustOut);
+                } finally {
+                    if (relayed) relayAsking.set(false);
+                }
+                if (!allowed) {
                     cb.log(L.t("Rədd edildi: ", "Rejected: ") + client + " (" + ip + ")");
                     ch.sendJson('X', Json.obj("code", "rejected", "msg", L.t("Telefonda qoşulma rədd edildi.", "The connection was declined on the phone.")));
                     return;
@@ -693,12 +814,9 @@ public final class PhoneHost {
         volatile long lastAckAt;                    // last time ANY message arrived from the client (liveness)
         String devId;                               // the controller's device id (stable across transports)
         final Object flow = new Object();
-        final List<long[]> sentTimes = new ArrayList<>();   // {seq, time}
+        final List<long[]> sentTimes = new ArrayList<>();   // {seq, time, file bytes sent before, size}
         volatile long rttMs = -1;
-        volatile boolean newRtt;         // measured since effectivePreset() last looked
-        volatile double emaRtt = -1;     // for "auto" adaptation (seconds)
-        int autoGood = 0;
-        int autoLevel = AUTO_START;
+        final PhoneFlow line = new PhoneFlow(AUTO_LEVELS.length, AUTO_START);   // how much may be on the way, automatic quality (under flow)
         int frames;
         long bytes;
         // fayllar
@@ -752,6 +870,8 @@ public final class PhoneHost {
                         if (++badMsgs <= 5) cb.log("Message error (" + ch.kindRead + "): " + badMsg);
                     }
                 }
+            } catch (java.net.SocketTimeoutException silent) {          // nothing for 20 s: maybe it was this phone's own line
+                if (Relay.HOST.equals(ip)) renewRelay();
             } catch (Exception ignored) {
             } finally {
                 alive = false;
@@ -812,9 +932,7 @@ public final class PhoneHost {
                                     fileWin = Math.max(128 * 1024, Math.min(8 << 20, (fileWin + perSec * 2 / 5) / 2));
                                 }
                                 fileAcked = sentTimes.get(i)[2]; fileAckAt = now;
-                                newRtt = true;
-                                double r = rttMs / 1000.0;
-                                emaRtt = (emaRtt < 0) ? r : 0.7 * emaRtt + 0.3 * r;
+                                line.onAck(now, s, (int) sentTimes.get(i)[3], rttMs, seq, "auto".equals(preset[0]));
                                 sentTimes.subList(0, i + 1).clear();
                                 break;
                             }
@@ -943,7 +1061,7 @@ public final class PhoneHost {
             long lastVersion = -1, lastStats = 0, statStart = System.currentTimeMillis(), lastFull = 0;
             int[] lastSize = null;
             int[] prev = null;
-            int prevW = 0, prevH = 0;
+            int prevW = 0, prevH = 0, fpsNow = AUTO_LEVELS[AUTO_START][2];
             try {
                 while (alive) {
                     try {
@@ -965,10 +1083,14 @@ public final class PhoneHost {
                             }
                             ch.sendJson('S', st);
                         }
-                        synchronized (flow) {                  // no more than 2 frames in flight
-                            if (inflight >= 2) {
-                                if (now - lastAckAt > 4000) inflight = 0;
-                                else {
+                        synchronized (flow) {
+                            long onWay = 0;
+                            for (long[] f : sentTimes) onWay += f[3];
+                            if (!line.canSend(now, inflight, onWay, fpsNow, "auto".equals(preset[0]))) {
+                                if (now - lastAckAt > 4000) {
+                                    inflight = 0;
+                                    sentTimes.clear();
+                                } else {
                                     flow.wait(50);
                                     continue;
                                 }
@@ -986,14 +1108,17 @@ public final class PhoneHost {
                         lastSize = sz;
                         long ver = screen.version();
                         Object[] pr = effectivePreset();
-                        int fpsCap = (Integer) pr[3];
+                        int fpsCap = fpsNow = (Integer) pr[3];
                         int[] t = targetSize(sz[0], sz[1], (Integer) pr[1]);
                         Img ov = PhoneHost.this.cb.overlayFrame(t[0], t[1]);    // 6.4: the panel is open — its screenshot
                         if (ov == null && ver == lastVersion && !force) {
                             Thread.sleep(15);
                             continue;
                         }
-                        boolean full = force || now - lastFull > 10_000;
+                        // Nothing gets lost on the way, so a whole picture now and then is only a safety net. It used to come every 10 s,
+                        // on a slow line as a regular pause.
+                        boolean full = force;
+                        if (!full && now - lastFull > 60_000) synchronized (flow) { full = line.canRefresh(inflight); }
                         force = false;
                         lastVersion = ver;
                         long t0 = System.currentTimeMillis();
@@ -1035,8 +1160,9 @@ public final class PhoneHost {
                             synchronized (flow) {
                                 inflight++;
                                 if (inflight == 1) lastAckAt = System.currentTimeMillis();
-                                sentTimes.add(new long[]{seq, System.currentTimeMillis(), fileSent});
+                                sentTimes.add(new long[]{seq, System.currentTimeMillis(), fileSent, b.capacity()});
                                 if (sentTimes.size() > 20) sentTimes.remove(0);
+                                line.onSent(b.capacity(), full || prev == null || prevW != t[0] || prevH != t[1]);
                             }
                             ch.send('F', b.array());
                             frames++;
@@ -1057,6 +1183,13 @@ public final class PhoneHost {
                         if (++frameErrors > 40) throw frameErr;   // keeps failing — give up
                         force = true;
                         Thread.sleep(100);
+                    } catch (OutOfMemoryError big) {
+                        // no room for this one picture: that used to close the whole app (and sharing with it)
+                        prev = null;
+                        if (++frameErrors > 40) throw new IOException("out of memory");
+                        synchronized (flow) { line.smaller(seq); }
+                        force = true;
+                        Thread.sleep(300);
                     }
                 }
             } catch (Exception e) {
@@ -1064,27 +1197,12 @@ public final class PhoneHost {
             }
         }
 
-        /** If "auto" is selected, adjusts the level by RTT and returns the effective preset;
-         *  otherwise the fixed preset chosen by the user. */
+        /** If "auto" is selected, the level PhoneFlow found; otherwise the fixed preset chosen by the user. */
         Object[] effectivePreset() {
             Object[] pr = preset;
             if (!"auto".equals(pr[0])) return pr;
-            double e = emaRtt;
-            if (e >= 0 && newRtt) {              // once per answer, not once per loop — otherwise the quality jumped up and down
-                newRtt = false;
-                if (e > A_VERY_SLOW && autoLevel > 0) {           // sharp spike — step down right away
-                    autoLevel--; emaRtt = -1; autoGood = 0;
-                } else if (e > A_SLOW && autoLevel > 0) {
-                    autoLevel--; emaRtt = -1; autoGood = 0;
-                } else if (e < A_FAST) {
-                    if (++autoGood >= A_UP_AFTER && autoLevel < AUTO_LEVELS.length - 1) {
-                        autoLevel++; emaRtt = -1; autoGood = 0;
-                    }
-                } else {
-                    autoGood = 0;
-                }
-            }
-            int[] L = AUTO_LEVELS[autoLevel];
+            int[] L;
+            synchronized (flow) { L = AUTO_LEVELS[line.level]; }
             return new Object[]{"auto", L[0], L[1], L[2]};
         }
 
@@ -1237,7 +1355,7 @@ public final class PhoneHost {
                                 synchronized (flow) {
                                     inflight++;
                                     if (inflight == 1) lastAckAt = System.currentTimeMillis();
-                                    sentTimes.add(new long[]{seq, System.currentTimeMillis(), fileSent});
+                                    sentTimes.add(new long[]{seq, System.currentTimeMillis(), fileSent, fb.capacity()});
                                     if (sentTimes.size() > 20) sentTimes.remove(0);
                                 }
                                 ch.send('F', fb.array());
@@ -1277,7 +1395,7 @@ public final class PhoneHost {
                         synchronized (flow) {
                             inflight++;
                             if (inflight == 1) lastAckAt = System.currentTimeMillis();
-                            sentTimes.add(new long[]{seq, System.currentTimeMillis(), fileSent});
+                            sentTimes.add(new long[]{seq, System.currentTimeMillis(), fileSent, bb.capacity()});
                             if (sentTimes.size() > 20) sentTimes.remove(0);
                         }
                         ch.send('M', bb.array());

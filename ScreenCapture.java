@@ -229,6 +229,7 @@ final class ScreenCapture implements PhoneHost.Screen {
             synchronized (lock) {
                 if (latest == null || latest.getWidth() != bw || latest.getHeight() != ih) {
                     if (latest != null) latest.recycle();
+                    latest = null;
                     latest = Bitmap.createBitmap(bw, ih, Bitmap.Config.ARGB_8888);
                 }
                 buf.rewind();
@@ -237,7 +238,7 @@ final class ScreenCapture implements PhoneHost.Screen {
             }
             version++;
             activeAt = 0;
-        } catch (Exception ignored) {
+        } catch (Exception | OutOfMemoryError ignored) {      // no memory: this one picture is left out, not the whole app
         } finally {
             if (img != null) {
                 try {

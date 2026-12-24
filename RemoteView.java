@@ -113,7 +113,7 @@ public class RemoteView extends View {
         synchronized (lock) {
             if (video && fw == w && fh == h) return;
             sizeChanged = fw != w || fh != h;
-            turned = fw == 0 || fw * h != fh * w;
+            turned = !sameShape(fw, fh, w, h);
             fw = w;
             fh = h;
             video = true;
@@ -150,13 +150,21 @@ public class RemoteView extends View {
         host.mouse("down", "left", nx(downX), ny(downY));
     }
 
+    /** Another quality only: the sizes are rounded, so the proportions differ by a hair. The zoom must stay then. */
+    private static boolean sameShape(int w1, int h1, int w2, int h2) {
+        long a = (long) w1 * h2, b = (long) h1 * w2;
+        return a > 0 && b > 0 && Math.abs(a - b) * 50 <= Math.max(a, b);      // 2 %
+    }
+
     // ------------------------------------------------------------ frames (network thread)
-    void applyFrame(int w, int h, List<Proto.Patch> patches) {
+    /** false = a part of the picture couldn't be read. */
+    boolean applyFrame(int w, int h, List<Proto.Patch> patches) {
+        boolean whole = true;
         List<Bitmap> decoded = new ArrayList<>(patches.size());
         for (Proto.Patch p : patches) {
             decoded.add(BitmapFactory.decodeByteArray(p.data, p.off, p.len));
         }
-        boolean resized = false;
+        boolean resized = false, moved = false;
         synchronized (lock) {
             if (screen == null || fw != w || fh != h || screen.getWidth() != w || screen.getHeight() != h) {
                 Bitmap nb = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
@@ -166,14 +174,18 @@ public class RemoteView extends View {
                     screen.recycle();
                 }
                 screen = nb;
-                resized = fw == 0 || (fw * h != fh * w);  // aspect ratio changed — reset the view
+                resized = !sameShape(fw, fh, w, h);       // aspect ratio changed — reset the view
+                moved = !resized;
                 fw = w;
                 fh = h;
             }
             Canvas c = new Canvas(screen);
             for (int i = 0; i < decoded.size(); i++) {
                 Bitmap b = decoded.get(i);
-                if (b == null) continue;
+                if (b == null) {
+                    whole = false;
+                    continue;
+                }
                 c.drawBitmap(b, patches.get(i).x, patches.get(i).y, null);
                 b.recycle();
             }
@@ -185,7 +197,9 @@ public class RemoteView extends View {
             });
         }
         if (resized) post(this::resetView);
+        else if (moved) post(this::clamp);
         postInvalidate();
+        return whole;
     }
 
     boolean hasImage() {

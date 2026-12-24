@@ -50,6 +50,8 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     private ScreenCapture capture;
     private PhoneInput input;
     private PhoneHost host;
+    private NetWatch net;                            // Wi-Fi ↔ mobile data
+    private WifiHold wifi;                           // held while somebody is connected
     private AudioCapture audio;
     private MediaProjection projection;
     private ClipboardManager.OnPrimaryClipChangedListener clipListener;
@@ -133,12 +135,15 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                     main.post(() -> stopSelf());
                 }
             });
+            wifi = new WifiHold(this, false);
             input = new PhoneInput(this);
             host = new PhoneHost(capture, input, this, HostPrefs.storage(this), () -> HostPrefs.auth(this),
                     deviceName(this), Proto.DEFAULT_PORT, Relay.myId(this));
             input.setClipboardSink(t -> sendText(t, true));
             input.setRemoteClipHook(() -> lastSentClip = null);       // the other side has a new text → an older one of ours may go again
             host.start();
+            final PhoneHost started = host;
+            net = NetWatch.start(this, started::networkChanged);
             if (AudioCapture.supported()) audio = new AudioCapture(mp, pkt -> {
                 PhoneHost hh = host;
                 if (hh != null) hh.sendAudio(pkt);
@@ -176,7 +181,9 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             }
         }
         clipSender.shutdown();
+        if (net != null) net.stop();
         if (host != null) host.stop();
+        if (wifi != null) wifi.release();
         if (capture != null) capture.stop();
         if (input != null) {
             input.sessionAwake(false);                  // when the service stops, always restore the screen to normal
@@ -417,6 +424,8 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         if (cap != null) cap.setActive(true);
         PhoneInput in = input;
         if (in != null) in.sessionAwake(true);          // 5.4: don't let the screen turn off once connected
+        WifiHold w = wifi;
+        if (w != null) w.acquire();
         Fx.play(this, Fx.INCOMING);                     // 5.6: someone connected to this phone — sound
         main.post(() -> updateRun(name));
     }
@@ -429,6 +438,8 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         if (cap != null) cap.setActive(false);          // nobody watches → the pictures aren't copied (battery)
         PhoneInput in = input;
         if (in != null) in.sessionAwake(false);         // 5.4: disconnected — return to the normal screen timeout
+        WifiHold w = wifi;
+        if (w != null) w.release();
         audioActive = false;
         main.post(this::applyLocalMute);                // 6.4: restore the phone's sound
         Fx.play(this, Fx.BYE);                          // 5.6

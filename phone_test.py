@@ -2,7 +2,7 @@ import sys,time,struct,json,subprocess,os,io,base64,threading,traceback
 import rc
 T0=time.time()
 def P(*a): print('RATE',f'{time.time()-T0:.1f}',*[str(x).encode('ascii','replace').decode() for x in a],flush=True)
-def sh(c): return subprocess.run('adb shell '+c,shell=True,capture_output=True,text=True).stdout.strip()
+def sh(c): return subprocess.run('adb shell "'+c+'"',shell=True,capture_output=True,text=True).stdout.strip()
 def img(tag,im):
     b=io.BytesIO(); im=im.convert('RGB'); im.thumbnail((700,700)); im.save(b,'JPEG',quality=80); s=base64.b64encode(b.getvalue()).decode()
     for k in range(0,len(s),3000): print(f'\nIMG|{tag}|{s[k:k+3000]}|')
@@ -38,6 +38,10 @@ def corners(im): w,h=im.size; q=min(w,h)//8; return [im.getpixel(p) for p in((q,
 def compare(v,tag):
     time.sleep(1.5); a=v.last(); b=shot().resize(a.size); pa,pb=a.tobytes(),b.tobytes(); d=sum(abs(x-y) for x,y in zip(pa[::7],pb[::7]))/len(pa[::7]); P(tag,'size',a.size,'difference to the real screen (0-255)',round(d,2),'corners',corners(a),'real',corners(b)); img(tag,a)
 def act(**k): sh('am start -n az.samir.remote/.TestActivity '+' '.join(f'--ez {a} {str(b).lower()}' for a,b in k.items())); time.sleep(.6)
+for q in range(40):
+    try: rc.Ch(True).close(); P('reachable after',q); break
+    except Exception as e: time.sleep(2)
+time.sleep(3)
 try:
     v=V(); v.span(3,'start'); P('first picture after',round((v.M or v.F)[0][0]-v.t0,2),'s'); v.span(8,'moving')
     act(moving=False); compare(v,'still'); v.span(4,'still screen')
@@ -46,12 +50,12 @@ try:
     v.E(t='cfg',preset='auto'); m=v.span(1,'whole picture asked for')
     act(moving=True); v.E(t='cfg',view=[480,1000]); v.span(4,'small window'); v.E(t='cfg',view=[1600,1600])
     v.E(t='cfg',preset='low'); v.span(4,'low'); v.E(t='cfg',preset='auto'); v.span(3,'auto')
-    sh('wm user-rotation lock 1'); v.span(5,'turned'); act(moving=False); compare(v,'turned'); act(moving=True); sh('wm user-rotation lock 0'); v.span(5,'turned back'); act(moving=False); compare(v,'back'); act(moving=True)
+    sh('wm user-rotation lock 1; settings put system user_rotation 1'); v.span(5,'turned'); act(moving=False); compare(v,'turned'); act(moving=True); sh('wm user-rotation lock 0; settings put system user_rotation 0'); v.span(5,'turned back'); act(moving=False); compare(v,'back'); act(moving=True)
     v.E(t='video',ok=False); v.span(5,'viewer refuses H.264'); f=v.F[-1]; j=f[2]; img('jpeg',Image.open(io.BytesIO(j[18:18+struct.unpack('>I',j[14:18])[0]])) if j else None)
     v.ch.close(); time.sleep(2)
     for i in range(3): v=V(); v.span(4,f'connection {i+2}'); v.ch.close(); time.sleep(.3 if i else 1)
     time.sleep(1.5); v=V(dec=('jpeg',)); v.span(4,'older viewer, JPEG only'); v.ch.close(); time.sleep(2)
     v=V(); v.span(3,'again H.264'); sh('input keyevent HOME'); v.span(3,'home screen'); compare(v,'home'); v.ch.close(); time.sleep(1.5)
-    P('threads',sh("ps -T -p $(pidof az.samir.remote) | wc -l"),'mem',sh("dumpsys meminfo az.samir.remote | grep 'TOTAL PSS'"))
+    P('threads',sh('ps -T -p \\$(pidof az.samir.remote) | wc -l'),'mem',sh('dumpsys meminfo az.samir.remote | grep TOTAL'))
     P('app log',sh('dumpsys activity services az.samir.remote | grep -c ServiceRecord'))
 except Exception: P('FAILED',traceback.format_exc()[-1500:])

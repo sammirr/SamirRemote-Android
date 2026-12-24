@@ -1083,7 +1083,7 @@ public final class PhoneHost {
 
         // ------------------------------------------------ screen (changed regions only)
         void stream() {
-            long lastVersion = -1, lastStats = 0, statStart = System.currentTimeMillis(), lastFull = 0;
+            long lastVersion = -1, lastStats = System.currentTimeMillis(), statStart = lastStats, lastFull = 0;
             int[] lastSize = null;
             int[] prev = null;
             int prevW = 0, prevH = 0, fpsNow = AUTO_LEVELS[AUTO_START][2];
@@ -1269,6 +1269,8 @@ public final class PhoneHost {
                     rate = null;
                     codec = "jpeg";
                 }
+                frames = 0;
+                bytes = 0;
                 force = true;
             }
             stream();

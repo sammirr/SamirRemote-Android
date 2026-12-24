@@ -48,6 +48,27 @@ public final class Proto {
         boolean first;                       // trusted there → try without the password first
         volatile boolean offered;            // set by connect(): the host supports trust (show the "trust" box)
         volatile boolean request;            // set by the password window: "remember this device"
+        private Socket open;
+        private boolean cancelled;
+
+        /** The connection that is being set up now. */
+        synchronized void opened(Socket s) throws IOException {
+            open = s;
+            if (cancelled) {
+                s.close();
+                throw new IOException("cancelled");
+            }
+        }
+
+        /** The screen was left while connecting: hang up, so the other side stops asking "Allow" and is free again. */
+        void cancel() {
+            Socket s;
+            synchronized (this) {
+                cancelled = true;
+                s = open;
+            }
+            try { if (s != null) s.close(); } catch (IOException ignored) {}
+        }
     }
 
     /** Called when a password is needed (from the network thread). Returns the key or null (cancel). */
@@ -184,6 +205,7 @@ public final class Proto {
         } catch (RelayBusyException be) {                  // relay: device online but already in a session
             throw new ConnectError("busy", L.t("Bu cihaz hazırda başqa bağlantıdadır.", "This device is busy with another connection."));
         }
+        if (trust != null) trust.opened(s);
         if (useTls) {
             for (int attempt = 0; attempt < 2; attempt++) {  // TLS twice — a transient error shouldn't drop us to plain text
                 try {
@@ -194,7 +216,9 @@ public final class Proto {
                     throw silent;
                 } catch (Exception tlsEx) {
                     try { s.close(); } catch (Exception ignore) {}
+                    if (attempt == 1 && RelayId.isId(host)) throw tlsEx;   // through the server only encrypted, never plain text
                     s = Relay.openSocket(host, port, timeoutMs);   // again (last resort: plain text — old/unencrypted host)
+                    if (trust != null) trust.opened(s);
                 }
             }
         }
@@ -268,7 +292,7 @@ public final class Proto {
     public static String[] probe(String host, int port, int timeoutMs) {
         Socket s = null;
         try {
-            s = Relay.openSocket(host, port, timeoutMs);
+            s = Relay.openSocket(host, port, timeoutMs, true);
             s.setSoTimeout(timeoutMs);
             Proto p = new Proto(s);
             p.send('P', null);                         // send right away: the host shouldn't wait for a TLS hello
@@ -310,6 +334,7 @@ public final class Proto {
             case "no_pw": msg = remotePhone
                     ? L.t("Qarşı telefonda hələ şifrə təyin edilməyib.", "No password has been set on the other phone yet.")
                     : L.t("Qarşı kompüterdə hələ şifrə təyin edilməyib.", "No password has been set on the other computer yet."); break;
+            case "locked": msg = L.t("Çox səhv cəhd. 1 dəqiqə sonra yenidən yoxla.", "Too many wrong attempts. Try again in 1 minute."); break;
             case "blocked": msg = L.t("Çox səhv cəhd edildi. 5 dəqiqə sonra yenidən yoxla.", "Too many wrong attempts. Try again in 5 minutes."); break;
             case "tls_required": msg = remotePhone
                     ? L.t("Qarşı telefon yalnız şifrəli (TLS) bağlantı qəbul edir.", "The other phone only accepts encrypted (TLS) connections.")
@@ -359,10 +384,10 @@ public final class Proto {
         if (ex instanceof ConnectError) return ex.getMessage();
         if (!remoteKnown && ex instanceof ConnectException)            // 9.2: type unknown — don't claim "computer"
             return L.t("Port bağlıdır.\n\n• Qarşı cihazda SamirBeam açıq deyil.\n"
-                    + "• Telefondursa: orada \"Paylaşımı başlat\" basılmayıb, ekran kilidlənib və ya paylaşım dayanıb.\n"
+                    + "• Telefondursa: orada \"Uzaqdan giriş\" açılmayıb, ekran kilidlənib və ya paylaşım dayanıb.\n"
                     + "• Kompüterdirsə: \"Uzaqdan girişə icazə\" söndürülüb.\n• Port fərqlidir (5900 olmalıdır).",
                     "Port closed.\n\n• SamirBeam isn't running on the other device.\n"
-                    + "• If it's a phone: \"Start sharing\" wasn't pressed there, the screen got locked, or sharing stopped.\n"
+                    + "• If it's a phone: \"Remote access\" isn't on there, the screen got locked, or sharing stopped.\n"
                     + "• If it's a computer: \"Allow remote access\" is off.\n• The port is different (should be 5900).");
         if (!remoteKnown && ex instanceof SocketTimeoutException)
             return L.t("Cavab yoxdur.\n\n• Ünvan səhvdir — qarşı cihazın ekranında görünən ünvanı yaz.\n"

@@ -47,17 +47,20 @@ final class Relay {
         return null;
     }
 
-    /** Client side: open a relay socket paired to id, ready for the host handshake. */
-    static Socket join(String id, int timeoutMs) throws Exception {
+    /** Client side: open a relay socket paired to id, ready for the host handshake. quick = only a status check. */
+    static Socket join(String id, int timeoutMs, boolean quick) throws Exception {
         // A device registers again after every visit (a status check, the end of a session). In that short moment the relay
         // says "no host" although the device is there → ask once more before calling it offline.
-        Socket s = joinOnce(id, timeoutMs);
-        if (s == null) {
-            Thread.sleep(700);
-            s = joinOnce(id, timeoutMs);
+        // "Busy" can also be only another screen's short status check: wait a little and ask again (up to 3 times).
+        for (int busy = 0, none = 0; ; Thread.sleep(700)) {
+            try {
+                Socket s = joinOnce(id, timeoutMs);
+                if (s != null) return s;
+                if (++none > 1) throw new ConnectException("relay: host offline");
+            } catch (RelayBusyException b) {
+                if (++busy > (quick ? 1 : 3)) throw b;
+            }
         }
-        if (s == null) throw new ConnectException("relay: host offline");
-        return s;
     }
 
     /** null = the relay knows no such device now. */
@@ -88,7 +91,11 @@ final class Relay {
 
     /** Direct TCP, or relay by 9-digit id. */
     static Socket openSocket(String host, int port, int timeoutMs) throws Exception {
-        if (RelayId.isId(host)) return join(RelayId.normalize(host), timeoutMs);
+        return openSocket(host, port, timeoutMs, false);
+    }
+
+    static Socket openSocket(String host, int port, int timeoutMs, boolean quick) throws Exception {
+        if (RelayId.isId(host)) return join(RelayId.normalize(host), timeoutMs, quick);
         Socket s = new Socket();
         try {
             s.connect(new InetSocketAddress(host, port), timeoutMs);

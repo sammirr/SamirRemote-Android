@@ -20,11 +20,12 @@ final class AudioCapture {
 
     private final MediaProjection mp;
     private final Consumer<byte[]> sink;
+    private final Runnable onFail;
     private volatile boolean running;
     private volatile Thread thread;
-    volatile String error;
 
-    AudioCapture(MediaProjection mp, Consumer<byte[]> sink) {
+    AudioCapture(MediaProjection mp, Consumer<byte[]> sink, Runnable onFail) {
+        this.onFail = onFail;
         this.mp = mp;
         this.sink = sink;
     }
@@ -69,27 +70,34 @@ final class AudioCapture {
             rec.startRecording();
             Adpcm enc = new Adpcm();
             short[] buf = new short[FRAME];
+            int quiet = 0;
             while (running && thread == Thread.currentThread()) {      // stop + start quickly: only the newest thread goes on
                 int n = rec.read(buf, 0, FRAME);
                 if (n <= 0) {
                     if (n < 0) break;
                     continue;
                 }
+                boolean silent = true;
+                for (int i = 0; i < n && silent; i++) silent = buf[i] == 0;
+                quiet = silent ? quiet + 1 : 0;
+                if (quiet > 50) continue;                                 // nothing plays for 1 s → save the data
                 sink.accept(enc.encode(buf, n, RATE));
             }
-        } catch (Exception e) {
-            error = e.getMessage();
+        } catch (Exception ignored) {
         } finally {
             if (rec != null) {
                 try { rec.stop(); } catch (Exception ignored) {}
                 rec.release();
             }
+            boolean failed = false;
             synchronized (this) {
                 if (thread == Thread.currentThread()) {               // the old thread must not switch off the new one
+                    failed = running;                                 // nobody called stop()
                     running = false;
                     thread = null;
                 }
             }
+            if (failed) onFail.run();
         }
     }
 }

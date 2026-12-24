@@ -76,6 +76,12 @@ final class PhoneInput implements PhoneHost.Input {
         clipboardSink = sink;
     }
 
+    private volatile Runnable remoteClipHook;
+
+    void setRemoteClipHook(Runnable r) {
+        remoteClipHook = r;
+    }
+
     String lastRemoteClip() {
         return lastClipFromRemote;
     }
@@ -772,6 +778,8 @@ final class PhoneInput implements PhoneHost.Input {
     @Override
     public void clipboard(String text) {
         lastClipFromRemote = text;
+        Runnable hook = remoteClipHook;
+        if (hook != null) hook.run();
         main.post(() -> {
             try {
                 ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);

@@ -35,6 +35,8 @@ public class SplashActivity extends Activity {
         splashShown = true;
         L.load(this);
         Ui.loadTheme(this);
+        android.content.Context app = getApplicationContext();
+        new Thread(() -> DeviceKey.get(app), "device-key").start();      // slow on some phones → ready before the main screen asks for the ID
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);

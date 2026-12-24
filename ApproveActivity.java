@@ -21,6 +21,7 @@ public class ApproveActivity extends Activity {
     private TextView title, timer;
     private android.widget.CheckBox trust;          // 10.2: "Trust this device"
     private int left;
+    private Button allow;
 
     private final Runnable tick = new Runnable() {
         @Override
@@ -54,14 +55,22 @@ public class ApproveActivity extends Activity {
         }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+        // texts scroll, the two buttons always stay on the screen (sideways or with big letters "Deny" was outside)
+        LinearLayout page = new LinearLayout(this);
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setBackgroundColor(Ui.BG);
+        int p = Ui.dp(this, 28);
+        page.setPadding(p, p / 2, p, p / 2);
+        boolean low = getResources().getConfiguration().screenHeightDp < 480;
+        android.widget.ScrollView sc = new android.widget.ScrollView(this);
+        sc.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER);
-        root.setBackgroundColor(Ui.BG);
-        int p = Ui.dp(this, 28);
-        root.setPadding(p, p, p, p);
+        sc.addView(root);
+        page.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        TextView icon = Ui.text(this, "📱", 56, Ui.TEXT, false);
+        TextView icon = Ui.text(this, "📱", low ? 28 : 56, Ui.TEXT, false);
         icon.setGravity(Gravity.CENTER);
         root.addView(icon);
         title = Ui.text(this, "", 22, Ui.TEXT, true);
@@ -71,7 +80,8 @@ public class ApproveActivity extends Activity {
         TextView sub = Ui.text(this, L.t("İcazə versən, bu telefonun ekranını görəcək və idarə edəcək.\n"
                 + "İstənilən vaxt bildirişdən \"Bağlantını kəs\" basa bilərsən.",
                 "If you allow it, they will see and control this phone's screen.\n"
-                + "You can tap \"Disconnect\" in the notification at any time."), 15, Ui.MUTED, false);
+                + "You can tap \"Disconnect\" in the notification at any time.")
+                + (HostPrefs.storageGranted(this) ? "\n" + HostService.filesNote() : ""), 15, Ui.MUTED, false);
         sub.setGravity(Gravity.CENTER);
         root.addView(sub);
         timer = Ui.text(this, "", 14, Ui.ORANGE, false);
@@ -88,18 +98,30 @@ public class ApproveActivity extends Activity {
         trust.setPadding(0, 0, 0, Ui.dp(this, 14));
         trust.setVisibility(android.view.View.GONE);
         root.addView(trust);
-        Button allow = Ui.button(this, L.t("✓  İcazə ver", "✓  Allow"), Ui.GREEN);
+        LinearLayout buttons = new LinearLayout(this);
+        buttons.setOrientation(low ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        buttons.setPadding(0, Ui.dp(this, 10), 0, 0);
+        page.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
+        allow = Ui.button(this, L.t("✓  İcazə ver", "✓  Allow"), Ui.GREEN);
         allow.setTextSize(18);
         allow.setOnClickListener(v -> answer(true));
-        root.addView(allow, new LinearLayout.LayoutParams(-1, Ui.dp(this, 60)));
-        Button deny = Ui.button(this, L.t("✕  Rədd et", "✕  Deny"), Ui.ACCENT);
+        allow.setOnTouchListener((v, ev) -> {             // another app's window lies over the button: the tap may be tricked
+            boolean covered = (ev.getFlags() & android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0;
+            if (covered && ev.getActionMasked() == android.view.MotionEvent.ACTION_UP)
+                android.widget.Toast.makeText(this, L.t("Başqa proqramın pəncərəsi bu düymənin üstündədir. Onu bağla və yenə bas.",
+                        "Another app's window is over this button. Close it and tap again."), android.widget.Toast.LENGTH_LONG).show();
+            return covered;
+        });
+        buttons.addView(allow, low ? new LinearLayout.LayoutParams(0, Ui.dp(this, 60), 1f) : new LinearLayout.LayoutParams(-1, Ui.dp(this, 60)));
+        Button deny = Ui.button(this, L.t("✕  Rədd et", "✕  Deny"), Ui.DANGER);
         deny.setTextSize(18);
         deny.setOnClickListener(v -> answer(false));
-        LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, Ui.dp(this, 60));
-        dl.topMargin = Ui.dp(this, 12);
-        root.addView(deny, dl);
+        LinearLayout.LayoutParams dl = low ? new LinearLayout.LayoutParams(0, Ui.dp(this, 60), 1f) : new LinearLayout.LayoutParams(-1, Ui.dp(this, 60));
+        if (low) dl.leftMargin = Ui.dp(this, 12);
+        else dl.topMargin = Ui.dp(this, 12);
+        buttons.addView(deny, dl);
 
-        setContentView(root);
+        setContentView(page);
         load(getIntent());
     }
 
@@ -118,12 +140,21 @@ public class ApproveActivity extends Activity {
         long until = i.getLongExtra("until", System.currentTimeMillis() + 30_000);
         title.setText((name == null ? "?" : name) + L.t("\nqoşulmaq istəyir\n(", "\nwants to connect\n(") + (ip == null ? "" : ip) + ")");
         trust.setChecked(false);
-        trust.setVisibility(i.getBooleanExtra("trust_ok", false) ? android.view.View.VISIBLE : android.view.View.GONE);
+        trust.setVisibility(i.getBooleanExtra("trust_ok", false) && !HostService.deviceLocked(this) ? android.view.View.VISIBLE : android.view.View.GONE);
         left = (int) Math.max(1, (until - System.currentTimeMillis()) / 1000);
         timer.setText(left + L.t(" saniyə", " seconds"));
         ui.removeCallbacks(tick);
         ui.postDelayed(tick, 1000);
+        allow.setEnabled(false);           // a new name has just appeared — a tap meant for the old one must not allow it
+        allow.setAlpha(0.5f);
+        ui.removeCallbacks(ready);
+        ui.postDelayed(ready, 700);
     }
+
+    private final Runnable ready = () -> {
+        allow.setEnabled(true);
+        allow.setAlpha(1f);
+    };
 
     private void answer(boolean allow) {
         if (answered) return;
@@ -160,7 +191,7 @@ public class ApproveActivity extends Activity {
 
     @Override
     protected void onDestroy() {
-        ui.removeCallbacks(tick);
+        ui.removeCallbacksAndMessages(null);
         super.onDestroy();
     }
 }

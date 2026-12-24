@@ -24,10 +24,11 @@ final class AskPanel {
     private static int shownId = -1;
 
     /** Show the panel for request id (main thread). false if the control service isn't running. */
-    static boolean show(int id, String name, String ip, long until, boolean canTrust) {
+    static boolean show(int id, String name, String ip, long until, boolean trustOk) {
         RemoteInputService s = RemoteInputService.instance;
         if (s == null || Build.VERSION.SDK_INT < 22) return false;
         hide();
+        final boolean canTrust = trustOk && !HostService.deviceLocked(s);
         try {
             L.load(s);
             LinearLayout root = new LinearLayout(s);
@@ -36,20 +37,27 @@ final class AskPanel {
             root.setBackground(Ui.card(s, Ui.BG, 18, Ui.ACCENT));
             int p = Ui.dp(s, 22);
             root.setPadding(p, p, p, p);
+            // the texts scroll when they don't fit, the buttons always stay visible
+            android.widget.ScrollView sc = new android.widget.ScrollView(s);
+            LinearLayout texts = new LinearLayout(s);
+            texts.setOrientation(LinearLayout.VERTICAL);
+            sc.addView(texts);
+            root.addView(sc, new LinearLayout.LayoutParams(-1, -2, 1f));
 
             TextView t = Ui.text(s, "📱 " + (name == null ? "?" : name)
                     + L.t(" qoşulmaq istəyir", " wants to connect") + "\n(" + (ip == null ? "" : ip) + ")", 19, Ui.TEXT, true);
             t.setGravity(Gravity.CENTER);
-            root.addView(t);
+            texts.addView(t);
             TextView sub = Ui.text(s, L.t("İcazə versən, bu telefonun ekranını görəcək və idarə edəcək.",
-                    "If you allow it, they will see and control this phone's screen."), 14, Ui.MUTED, false);
+                    "If you allow it, they will see and control this phone's screen.")
+                    + (HostPrefs.storageGranted(s) ? "\n" + HostService.filesNote() : ""), 14, Ui.MUTED, false);
             sub.setGravity(Gravity.CENTER);
             sub.setPadding(0, Ui.dp(s, 8), 0, Ui.dp(s, 6));
-            root.addView(sub);
+            texts.addView(sub);
             TextView timer = Ui.text(s, "", 13, Ui.ORANGE, false);
             timer.setGravity(Gravity.CENTER);
             timer.setPadding(0, 0, 0, Ui.dp(s, 14));
-            root.addView(timer);
+            texts.addView(timer);
 
             final android.widget.CheckBox trust = new android.widget.CheckBox(s);       // 10.2
             if (canTrust) {
@@ -58,12 +66,18 @@ final class AskPanel {
                 trust.setTextColor(Ui.TEXT);
                 trust.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
                 trust.setPadding(0, 0, 0, Ui.dp(s, 10));
-                root.addView(trust);
+                texts.addView(trust);
             }
             Button allow = Ui.button(s, L.t("✓  İcazə ver", "✓  Allow"), Ui.GREEN);
             allow.setOnClickListener(v -> answer(id, true, canTrust && trust.isChecked()));
             root.addView(allow, new LinearLayout.LayoutParams(-1, Ui.dp(s, 56)));
-            Button deny = Ui.button(s, L.t("✕  Rədd et", "✕  Deny"), Ui.ACCENT);
+            allow.setEnabled(false);             // appears suddenly over another app: a tap meant for that app must not allow it
+            allow.setAlpha(0.5f);
+            ui.postDelayed(() -> {
+                allow.setEnabled(true);
+                allow.setAlpha(1f);
+            }, 700);
+            Button deny = Ui.button(s, L.t("✕  Rədd et", "✕  Deny"), Ui.DANGER);
             deny.setOnClickListener(v -> answer(id, false, false));
             LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(-1, Ui.dp(s, 56));
             dl.topMargin = Ui.dp(s, 10);

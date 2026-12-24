@@ -241,12 +241,8 @@ public class OverlayGuide extends Service {
     };
 
     private void backToApp() {
-        try {
-            Intent i = new Intent(this, MainActivity.class)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
-            startActivity(i);
-        } catch (Exception ignored) {
-        }
+        SetupActivity.bringBack(this);        // the wizard shows the next step
+        stopSelf();
     }
 
     @Override

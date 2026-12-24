@@ -16,7 +16,7 @@ import android.os.Build;
  */
 public class BootReceiver extends BroadcastReceiver {
     private static final String CH_BOOT = "host_boot";
-    private static final int NOTIF_BOOT = 7;
+    static final int NOTIF_BOOT = 7;
 
     @Override
     public void onReceive(Context c, Intent intent) {
@@ -28,6 +28,11 @@ public class BootReceiver extends BroadcastReceiver {
         if (!HostPrefs.autoStart(c)) return;
 
         L.load(c);
+        notifyStart(c, L.t("Paylaşımı başlatmaq üçün toxun", "Tap to start sharing"));
+    }
+
+    /** "Tap to start sharing" (after a restart, or when the system ended sharing by itself). */
+    static void notifyStart(Context c, String text) {
         NotificationManager nm = c.getSystemService(NotificationManager.class);
         if (nm == null) return;
         if (Build.VERSION.SDK_INT >= 26) {
@@ -47,7 +52,8 @@ public class BootReceiver extends BroadcastReceiver {
                 ? new Notification.Builder(c, CH_BOOT) : new Notification.Builder(c);
         b.setSmallIcon(android.R.drawable.ic_menu_share)
                 .setContentTitle("SamirBeam")
-                .setContentText(L.t("Paylaşımı başlatmaq üçün toxun", "Tap to start sharing"))
+                .setContentText(text)
+                .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setAutoCancel(true)
                 .setContentIntent(pi);
         try {

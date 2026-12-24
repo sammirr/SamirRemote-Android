@@ -508,6 +508,8 @@ public class SetupActivity extends Activity {
         boolean on = RemoteInputService.isEnabled(this);
         if (on && prefs().getBoolean("acc_tried", false)) prefs().edit().remove("acc_tried").apply();
         PhoneSkin.Restrict rs = on ? PhoneSkin.Restrict.NONE : PhoneSkin.restrict(this);
+        // Android 15+ says "not decided yet" here. Installed from a store it is never locked → no "3 steps" for nothing
+        if (rs == PhoneSkin.Restrict.UNKNOWN && fromStore()) rs = PhoneSkin.Restrict.NONE;
         // safety net: some skins report "not restricted" wrongly — if we already sent the user there and
         // it is still off, show the full way
         if (!on && rs == PhoneSkin.Restrict.NONE && Build.VERSION.SDK_INT >= 33
@@ -584,6 +586,16 @@ public class SetupActivity extends Activity {
                             + "With ADB on a computer: adb shell appops set {0} ACCESS_RESTRICTED_SETTINGS allow").replace("{0}", getPackageName());
         }
         return q;
+    }
+
+    private boolean fromStore() {
+        if (Build.VERSION.SDK_INT < 33) return false;
+        try {
+            return getPackageManager().getInstallSourceInfo(getPackageName()).getPackageSource()
+                    == android.content.pm.PackageInstaller.PACKAGE_SOURCE_STORE;
+        } catch (Throwable e) {
+            return false;
+        }
     }
 
     /** " (on this phone: “…”)" when the phone's own label could be read. */
@@ -718,11 +730,11 @@ public class SetupActivity extends Activity {
             ok.setBackground(Ui.round(this, Ui.GREEN, 12));
             int p = Ui.dp(this, 16);
             ok.setPadding(p, p, p, p);
-            ok.addView(Ui.text(this, L.t("✓ Telefon hazırdır!", "✓ The phone is ready!"), 18, Ui.TEXT, true));
+            ok.addView(Ui.text(this, L.t("✓ Telefon hazırdır!", "✓ The phone is ready!"), 18, Ui.ACCENT_DARK, true));
             TextView t = Ui.text(this, HostService.running
                     ? L.t("Paylaşım işləyir — kompüterdən qoşula bilərsən.", "Sharing is on — you can connect from the computer.")
-                    : L.t("Əsas ekranda “Paylaşımı başlat” bas — ünvan görünəcək.",
-                    "Tap \"Start sharing\" on the main screen — the address will appear."), 13, Ui.TEXT, false);
+                    : L.t("Əsas ekranda “Uzaqdan giriş”i aç — kompüterdən qoşula bilərsən.",
+                    "Turn on \"Remote access\" on the main screen — then you can connect from the computer."), 13, Ui.ACCENT_DARK, false);
             t.setPadding(0, Ui.dp(this, 4), 0, 0);
             ok.addView(t);
             if (askMode(this)) {
@@ -793,7 +805,7 @@ public class SetupActivity extends Activity {
                     "\nOnce control is on, I'll show you the right place in Settings myself.");
         }
         banner.setText(txt);
-        banner.setTextColor(Ui.TEXT);
+        banner.setTextColor(need.isEmpty() ? Ui.ACCENT_DARK : Ui.TEXT);
         banner.setBackground(Ui.round(this, need.isEmpty() ? Ui.GREEN : Ui.PANEL, 10));
     }
 
@@ -811,8 +823,8 @@ public class SetupActivity extends Activity {
         if (!open) return;
         StringBuilder b = new StringBuilder();
         b.append(HostService.running ? L.t("✓ Paylaşım işləyir", "✓ Sharing is running")
-                : L.t("✕ Paylaşım dayanıb — əsas ekranda “Paylaşımı başlat” bas, yoxsa sorğu gələ bilməz",
-                "✕ Sharing is stopped — tap \"Start sharing\" on the main screen, otherwise no request can arrive")).append('\n');
+                : L.t("✕ Paylaşım dayanıb — əsas ekranda “Uzaqdan giriş”i aç, yoxsa sorğu gələ bilməz",
+                "✕ Sharing is stopped — turn on \"Remote access\" on the main screen, otherwise no request can arrive")).append('\n');
         b.append(RemoteInputService.isEnabled(this) ? L.t("✓ İdarə icazəsi açıq (sorğu paneli işləyir)", "✓ Control is on (request panel works)")
                 : L.t("• İdarə icazəsi bağlı — sorğu yalnız bildirişlə gəlir", "• Control is off — the request comes only as a notification")).append('\n');
         b.append(Build.VERSION.SDK_INT >= 30

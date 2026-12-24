@@ -217,8 +217,8 @@ final class HostPrefs {
             @Override
             public String deniedReason() {
                 return storageGranted(app) ? null
-                        : L.t("Telefonda fayllara icazə verilməyib. Telefonda SamirBeam → \"Fayllara icazə ver\" bas.",
-                        "File access isn't allowed on the phone. On the phone tap SamirBeam → \"Allow file access\".");
+                        : L.t("Telefonda fayllara icazə verilməyib. Telefonda SamirBeam → Ayarlar → \"Fayllar (icazə)\" bas.",
+                        "File access isn't allowed on the phone. On the phone open SamirBeam → Settings → \"Files (access)\".");
             }
 
             @Override

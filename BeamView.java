@@ -15,7 +15,7 @@ final class BeamView extends View {
     static final int IDLE = 0, OPEN = 1, CONNECTING = 2, CONNECTED = 3, LOST = 4, RETRY = 5, LINK = 6;
     static final long LINK_MS = 1500;               // 5.8: first connection transition (green backdrop + directional beam)
 
-    private static final int GREEN = Ui.ACCENT;
+    private final int GREEN = Ui.ACCENT;           // the accent chosen now, not the one at the first start
     private static final int GREEN_DIM = 0xFF1F6B45;
     private static final int ORANGE = Ui.ORANGE;
     private static final int RED = 0xFFFF4D4D;      // 5.8: disconnected — red

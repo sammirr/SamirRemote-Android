@@ -109,7 +109,19 @@ public final class Json {
             while (i < s.length() && Character.isWhitespace(s.charAt(i))) i++;
         }
 
+        private int depth;
+
         Object value() {
+            // a message made of thousands of "[" would otherwise use up the stack and end the whole app
+            if (++depth > 64) throw new IllegalArgumentException("JSON too deep");
+            try {
+                return plainValue();
+            } finally {
+                depth--;
+            }
+        }
+
+        private Object plainValue() {
             ws();
             if (i >= s.length()) throw new IllegalArgumentException("JSON bitdi");
             char c = s.charAt(i);

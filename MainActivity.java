@@ -28,8 +28,6 @@ import java.util.concurrent.Executors;
 
 /** Main screen: type an address → Connect; saved computers below (cards). */
 public class MainActivity extends Activity {
-    static final int DIALOG_THEME = android.R.style.Theme_Material_Dialog_Alert;
-
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ExecutorService pool;
     private LinearLayout cards;
@@ -43,7 +41,9 @@ public class MainActivity extends Activity {
         L.load(this);
         Ui.loadTheme(this);
         builtMode = Ui.themeMode; builtAccent = Ui.accentIndex; builtEn = L.isEn();
-        pendingAutoStart = getIntent() != null && getIntent().getBooleanExtra("autostart", false);
+        pendingAutoStart = b == null && getIntent() != null && getIntent().getBooleanExtra("autostart", false)
+                && (getIntent().getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
+        if (getIntent() != null) getIntent().removeExtra("autostart");       // only once, not again after a theme change
         mainScroll = buildMainView();
         setContentView(mainPage);
         if (reopenSettings) { reopenSettings = false; ui.post(this::openSettings); }
@@ -95,7 +95,9 @@ public class MainActivity extends Activity {
         me.setBackground(world.glass(Ui.PANEL, 14, Ui.ACCENT_LINE));
         me.setPadding(p, Ui.dp(this, 12), p, Ui.dp(this, 12));
         wizardBtn = Ui.button(this, L.t("🧭 Quraşdırma sihirbazı", "🧭 Setup wizard"), Ui.ACCENT);
-        wizardBtn.setOnClickListener(v -> startActivity(new Intent(this, SetupActivity.class)));
+        wizardBtn.setOnClickListener(v -> {
+            if (!doubleTap()) startActivity(new Intent(this, SetupActivity.class));
+        });
         LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, -2);
         wl.bottomMargin = Ui.dp(this, 10);
         me.addView(wizardBtn, wl);
@@ -273,7 +275,7 @@ public class MainActivity extends Activity {
                             new String[]{L.t("Qarşı tərəf telefonun səsini eşidir", "The other side hears the phone's audio"),
                                     L.t("Səs göndərilmir", "No audio is sent")},
                             HostPrefs.audioEnabled(this) ? 0 : 1,
-                            i -> { HostPrefs.setAudioEnabled(this, i == 0); refreshSettings(); })));
+                            i -> { HostPrefs.setAudioEnabled(this, i == 0); HostService.audioSettingChanged(); refreshSettings(); })));
         root.addView(settingsRow("🎞", L.t("Video", "Video"), h264Sub = valueText(""), () -> {
             String m = HostPrefs.videoMode(this);
             int cur = HostPrefs.VIDEO_AUTO.equals(m) ? 0 : HostPrefs.VIDEO_H264.equals(m) ? 1 : 2;
@@ -339,9 +341,11 @@ public class MainActivity extends Activity {
                                 PhoneSkin sk = PhoneSkin.get(this);
                                 String path = sk.autostartPath();
                                 if (path != null) {
-                                    Toast.makeText(this, L.t("{0}-da bunun işləməsi üçün: ", "On {0} this also needs: ").replace("{0}", sk.brand)
-                                            + path, Toast.LENGTH_LONG).show();
-                                    PhoneSkin.startFirst(this, sk.autostartIntents(this));
+                                    new AlertDialog.Builder(this, Ui.dialogTheme())      // too long for a toast (two lines)
+                                            .setMessage(L.t("{0}-da bunun işləməsi üçün: ", "On {0} this also needs: ").replace("{0}", sk.brand) + path)
+                                            .setPositiveButton(L.t("Aç", "Open"), (d, w) -> PhoneSkin.startFirst(this, sk.autostartIntents(this)))
+                                            .setNegativeButton(L.t("Sonra", "Later"), null)
+                                            .show();
                                 }
                             }
                             refreshSettings();
@@ -355,18 +359,18 @@ public class MainActivity extends Activity {
 
     private void refreshSettings() {
         if (!inSettings) return;
-        if (modeSub != null) modeSub.setText(HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this))
+        if (modeSub != null) setIfNew(modeSub, HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this))
                 ? L.t("şifrə ilə", "password") : L.t("soruş", "ask"));
-        if (soundSub != null) soundSub.setText(HostPrefs.audioEnabled(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
+        if (soundSub != null) setIfNew(soundSub, HostPrefs.audioEnabled(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
         if (h264Sub != null) {
             String vm = HostPrefs.videoMode(this);
-            h264Sub.setText(HostPrefs.VIDEO_AUTO.equals(vm)
+            setIfNew(h264Sub, HostPrefs.VIDEO_AUTO.equals(vm)
                     ? L.t("avto", "auto") + " · " + (HostPrefs.h264Enabled(this) ? "H.264" : "JPEG")
                     : HostPrefs.VIDEO_H264.equals(vm) ? "H.264" : "JPEG");
         }
-        if (tlsSub != null) tlsSub.setText(HostPrefs.tlsRequired(this) ? L.t("məcburi", "required") : L.t("avtomatik", "automatic"));
-        if (autoSub != null) autoSub.setText(HostPrefs.autoStart(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
-        if (trustSub != null) trustSub.setText(trustSubText());
+        if (tlsSub != null) setIfNew(tlsSub, HostPrefs.tlsRequired(this) ? L.t("məcburi", "required") : L.t("avtomatik", "automatic"));
+        if (autoSub != null) setIfNew(autoSub, HostPrefs.autoStart(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
+        if (trustSub != null) setIfNew(trustSub, trustSubText());
     }
 
     // ---- small builders for the settings page ----
@@ -694,7 +698,7 @@ public class MainActivity extends Activity {
             android.content.ClipData c = cm.getPrimaryClip();
             if (c != null && c.getItemCount() > 0) {
                 CharSequence t = c.getItemAt(0).coerceToText(this);
-                if (t != null && HostService.shareText(t.toString()))
+                if (t != null && HostService.shareText(t.toString(), false))
                     toast(L.t("Kopyalanan mətn qarşı cihaza göndərildi", "Copied text sent to the other device"));
             }
         } catch (Exception ignored) {
@@ -720,16 +724,18 @@ public class MainActivity extends Activity {
                 "Enter this password only on your own computer. A device that knows it connects without waiting for "
                 + "\"Allow\" (while sharing is on)."), 12, Ui.MUTED, false);
         note.setPadding(0, Ui.dp(this, 8), 0, 0);
-        box.addView(note);
-        TextView err = Ui.text(this, "", 13, 0xFFFF6B6B, true);
+        TextView err = Ui.text(this, "", 13, Ui.themeMode == 2 ? Ui.DANGER : 0xFFFF6B6B, true);
         err.setPadding(0, Ui.dp(this, 6), 0, 0);
         err.setVisibility(View.GONE);
-        box.addView(err);
+        box.addView(err);                       // right under the fields: at the bottom the keyboard hid it
+        box.addView(note);
+        ScrollView boxScroll = new ScrollView(this);
+        boxScroll.addView(box);
         // 10.1: a mistake (too short / not the same) is shown INSIDE the window — before, the window closed
         // and everything typed was lost
-        AlertDialog dlg = new AlertDialog.Builder(this, DIALOG_THEME)
+        AlertDialog dlg = new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Şifrə təyin et", "Set password"))
-                .setView(box)
+                .setView(boxScroll)
                 .setPositiveButton(L.t("Yadda saxla", "Save"), null)
                 .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
                 .create();
@@ -753,6 +759,7 @@ public class MainActivity extends Activity {
                         refreshHost();
                         toast(L.t("Şifrə saxlandı — qəbul: şifrə ilə avtomatik",
                                 "Password saved — mode: auto-accept with password"));
+                        askForgetTrusted();
                     });
                 } catch (Exception e) {
                     ui.post(() -> toast(L.t("Xəta: ", "Error: ") + e.getMessage()));
@@ -771,9 +778,26 @@ public class MainActivity extends Activity {
         a.requestFocus();
     }
 
+    /** A new password alone doesn't stop devices that are trusted: they connect without it. */
+    private void askForgetTrusted() {
+        Trust.Store st = HostPrefs.trustStore(this);
+        if (isFinishing() || isDestroyed() || !HostPrefs.trustEnabled(this) || st.count() == 0) return;
+        new AlertDialog.Builder(this, Ui.dialogTheme())
+                .setTitle(L.t("Etibarlı cihazlar", "Trusted devices"))
+                .setMessage(L.t("Etibarlı cihazlar yeni şifrəni bilmədən də qoşulur. Onları da silək?",
+                        "Trusted devices connect without knowing the new password. Remove them too?"))
+                .setPositiveButton(L.t("Hamısını sil", "Remove all"), (d, w) -> {
+                    st.clear();
+                    HostService.trustRemoved(null);
+                    refreshHost();
+                })
+                .setNegativeButton(L.t("Xeyr", "No"), null)
+                .show();
+    }
+
     private void askStorage() {
         if (android.os.Build.VERSION.SDK_INT >= 30) {
-            new AlertDialog.Builder(this, DIALOG_THEME)
+            new AlertDialog.Builder(this, Ui.dialogTheme())
                     .setTitle(L.t("Fayllara icazə", "File access"))
                     .setMessage(L.t("Kompüterdən telefona fayl atmaq və telefondan fayl götürmək üçün açılan "
                             + "pəncərədə \"SamirBeam\" → \"Bütün fayllara girişə icazə ver\" düyməsini aç.",
@@ -824,7 +848,7 @@ public class MainActivity extends Activity {
                 "On the other phone: SamirBeam → \"Scan QR code\""), 13, Ui.MUTED, false);
         n.setGravity(android.view.Gravity.CENTER);
         box.addView(n);
-        new AlertDialog.Builder(this, DIALOG_THEME)
+        new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setView(box)
                 .setPositiveButton(L.t("Bağla", "Close"), null)
                 .show();
@@ -834,7 +858,10 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        if (intent != null && intent.getBooleanExtra("autostart", false)) pendingAutoStart = true;
+        if (intent != null && intent.getBooleanExtra("autostart", false)) {
+            pendingAutoStart = true;
+            intent.removeExtra("autostart");
+        }
     }
 
     @Override
@@ -884,13 +911,13 @@ public class MainActivity extends Activity {
 
     private void refreshHost() {
         List<String> ips = localIps();
-        myAddr.setText(RelayId.pretty(Relay.myId(this)));        // the 9-digit id to share for internet connections
-        myAddrNote.setText(L.t("Bu ID-ni qarşı tərəfə de — o, SamirBeam-da yazıb qoşulur.",
+        setIfNew(myAddr, RelayId.pretty(Relay.myId(this)));        // the 9-digit id to share for internet connections
+        setIfNew(myAddrNote, L.t("Bu ID-ni qarşı tərəfə de — o, SamirBeam-da yazıb qoşulur.",
                 "Tell the other side this ID — they type it into SamirBeam to connect.")
                 + (!ips.isEmpty() ? L.t("\nŞəbəkə IP: ", "\nLAN IP: ") + ips.get(0) : ""));
         if (wizardBtn != null) {
             boolean ready = SetupActivity.complete(this);
-            wizardBtn.setText(ready ? L.t("✓ Quraşdırma tamamdır", "✓ Setup complete")
+            setIfNew(wizardBtn, ready ? L.t("✓ Quraşdırma tamamdır", "✓ Setup complete")
                     : L.t("🧭 Quraşdırma sihirbazı (lazımdır)", "🧭 Setup wizard (needed)"));
             wizardBtn.setBackground(Ui.round(this, ready ? Ui.GREEN : Ui.ACCENT, 8));
         }
@@ -899,16 +926,21 @@ public class MainActivity extends Activity {
         if (shareState != null) {
             if (running) {
                 String c = HostService.activeClient;
-                shareState.setText(c != null ? L.t("⚠ ", "⚠ ") + c + L.t(" idarə edir", " is controlling")
+                setIfNew(shareState, c != null ? L.t("⚠ ", "⚠ ") + c + L.t(" idarə edir", " is controlling")
                         : L.t("açıqdır — qoşulmaları qəbul edir", "open — accepting connections"));
                 shareState.setTextColor(c != null ? Ui.ORANGE : Ui.GREEN);
             } else {
                 String err = HostService.lastError;
-                shareState.setText(err != null ? err : L.t("qoşulmaları qəbul et", "accept connections"));
-                shareState.setTextColor(err != null ? Ui.ACCENT : Ui.MUTED);
+                setIfNew(shareState, err != null ? err : L.t("qoşulmaları qəbul et", "accept connections"));
+                shareState.setTextColor(err != null ? (Ui.themeMode == 2 ? Ui.DANGER : Ui.DANGER_TEXT) : Ui.MUTED);
             }
         }
         refreshSettings();      // Accept mode / Sound / Video / Encryption / Auto-start / Trusted are on the Settings page
+    }
+
+    /** The page is refreshed every 1.5 s; writing the same text again threw away a selection (copying the ID by hand). */
+    private static void setIfNew(TextView t, String s) {
+        if (!s.contentEquals(t.getText())) t.setText(s);
     }
 
     static List<String> localIps() {
@@ -960,7 +992,11 @@ public class MainActivity extends Activity {
         } else {
             capture = mpm.createScreenCaptureIntent();
         }
-        startActivityForResult(capture, REQ_PROJECTION);
+        try {
+            startActivityForResult(capture, REQ_PROJECTION);
+        } catch (android.content.ActivityNotFoundException none) {
+            toast(L.t("Bu cihazda ekran paylaşımı yoxdur", "This device has no screen sharing"));
+        }
     }
 
     @Override
@@ -998,7 +1034,7 @@ public class MainActivity extends Activity {
         else startService(i);
         ui.postDelayed(this::refreshHost, 800);
         if (!RemoteInputService.isEnabled(this)) {
-            new AlertDialog.Builder(this, DIALOG_THEME)
+            new AlertDialog.Builder(this, Ui.dialogTheme())
                     .setTitle(L.t("İdarə icazəsi bağlıdır", "Control is off"))
                     .setMessage(L.t("Qoşulan ekranı görəcək, amma toxuna bilməyəcək. İdarə üçün Əlçatımlılıq-da "
                             + "\"SamirBeam\"-u aç.",
@@ -1139,7 +1175,7 @@ public class MainActivity extends Activity {
                 L.t("Saxlanan şifrəni sil", "Forget saved password"), L.t("Siyahıdan sil", "Remove from list"),
                 d.isPhone() ? L.t("🖥  Bu kompüterdir (ikonu dəyiş)", "🖥  This is a computer (change icon)")
                             : L.t("📱  Bu telefondur (ikonu dəyiş)", "📱  This is a phone (change icon)")};
-        new AlertDialog.Builder(this, DIALOG_THEME)
+        new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(d.title())
                 .setItems(items, (dlg, which) -> {
                     if (which == 0) {
@@ -1195,7 +1231,7 @@ public class MainActivity extends Activity {
         int p = Ui.dp(this, 20);
         box.setPadding(p, Ui.dp(this, 8), p, 0);
         box.addView(e, new LinearLayout.LayoutParams(-1, -2));
-        new AlertDialog.Builder(this, DIALOG_THEME)
+        new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(title)
                 .setView(box)
                 .setPositiveButton(L.t("Yadda saxla", "Save"), (dlg, w) -> cb.ok(e.getText().toString()))
@@ -1219,7 +1255,18 @@ public class MainActivity extends Activity {
         }
     }
 
+    private long lastOpen;
+
+    /** A quick double tap opened the next screen twice; two viewers of one device then kept throwing each other out. */
+    private boolean doubleTap() {
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (now - lastOpen < 1000) return true;
+        lastOpen = now;
+        return false;
+    }
+
     private void openViewer(String host, int port, int type) {
+        if (doubleTap()) return;
         Intent i = new Intent(this, ViewerActivity.class);
         i.putExtra("host", host);
         i.putExtra("port", port);
@@ -1240,7 +1287,7 @@ public class MainActivity extends Activity {
         e.setSelection(e.getText().length());
         box.addView(e, new LinearLayout.LayoutParams(-1, -2));
 
-        android.widget.CheckBox sounds = new android.widget.CheckBox(this);
+        android.widget.CheckBox sounds = Ui.tint(new android.widget.CheckBox(this));
         sounds.setText(L.t("Səslər — \"Nebula\" (açılış, qoşulur, qoşuldu, çıxış, qopdu)", "Sounds — \"Nebula\" (start, connecting, connected, leaving, lost)"));
         sounds.setTextColor(Ui.TEXT);
         sounds.setChecked(Fx.soundsOn(this));
@@ -1274,7 +1321,7 @@ public class MainActivity extends Activity {
 
         ScrollView sv = new ScrollView(this);
         sv.addView(box);
-        new AlertDialog.Builder(this, DIALOG_THEME)
+        new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Ayarlar", "Settings"))
                 .setView(sv)
                 .setPositiveButton(L.t("Yadda saxla", "Save"), (dlg, w) -> {
@@ -1288,8 +1335,8 @@ public class MainActivity extends Activity {
 
     private void showHelp() {
         String msg = L.t("BU TELEFONU İDARƏ ETDİRMƏK (AnyDesk kimi):\n"
-                + "• \"Uzaqdan girişə icazə ver\" bas → \"Bütün ekran\" → Başla.\n"
-                + "• \"İdarəyə icazə ver\" → Əlçatımlılıq → SamirBeam → Aç (bir dəfəlik).\n"
+                + "• \"Uzaqdan giriş\" düyməsini aç → \"Bütün ekran\" → Başla.\n"
+                + "• \"Quraşdırma sihirbazı\" idarə icazəsini açmağa kömək edir (bir dəfəlik).\n"
                 + "• Yuxarıdakı ünvanı qarşı tərəfə de. O, kompüterdəki və ya telefondakı "
                 + "SamirBeam-da bu ünvanı yazıb qoşulur.\n"
                 + "• Bildirişdə \"✓ İcazə ver\" basanda idarə başlayır. Sol klik = toxunuş, sağ klik = Geri, "
@@ -1309,8 +1356,8 @@ public class MainActivity extends Activity {
                 + "• 📋 — telefondakı kopyalanmış mətni kompüterə göndərir. Kompüterdə kopyalanan "
                 + "mətn özü telefona gəlir.",
                 "LET OTHERS CONTROL THIS PHONE (like AnyDesk):\n"
-                + "• Tap \"Allow remote access\" → \"Entire screen\" → Start.\n"
-                + "• \"Grant control\" → Accessibility → SamirBeam → On (once).\n"
+                + "• Turn on \"Remote access\" → \"Entire screen\" → Start.\n"
+                + "• The \"Setup wizard\" helps you turn on the control permission (once).\n"
                 + "• Tell the other side the address above. They type it into SamirBeam on their "
                 + "computer or phone and connect.\n"
                 + "• When you tap \"✓ Allow\" in the notification, control begins. Left click = tap, right click = Back, "
@@ -1328,7 +1375,7 @@ public class MainActivity extends Activity {
                 + "• Pinch = zoom; while zoomed, two fingers pan the screen\n"
                 + "• ⌨ below — keyboard, \"Keys\" — Ctrl, Alt, Win, Esc, F1…\n"
                 + "• 📋 — sends the phone's copied text to the computer. Text copied on the computer comes to the phone automatically.");
-        new AlertDialog.Builder(this, DIALOG_THEME)
+        new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Necə işləyir?", "How does it work?"))
                 .setMessage(msg)
                 .setPositiveButton(L.t("Aydındır", "Got it"), null)
@@ -1361,14 +1408,14 @@ public class MainActivity extends Activity {
                 12.5f, Ui.MUTED, false);
         box.addView(info);
 
-        CheckBox en = new CheckBox(this);
+        CheckBox en = Ui.tint(new CheckBox(this));
         en.setText(L.t("Etibarlı cihazlara icazə ver", "Allow trusted devices"));
         en.setTextColor(Ui.TEXT);
         en.setChecked(HostPrefs.trustEnabled(this));
         LinearLayout.LayoutParams el = new LinearLayout.LayoutParams(-1, -2);
         el.topMargin = Ui.dp(this, 10);
         box.addView(en, el);
-        CheckBox skip = new CheckBox(this);
+        CheckBox skip = Ui.tint(new CheckBox(this));
         skip.setText(L.t("\"İcazə ver\" də soruşulmasın", "Don't ask \"Allow\" either"));
         skip.setTextColor(Ui.TEXT);
         skip.setChecked(HostPrefs.trustSkipAsk(this));
@@ -1379,10 +1426,10 @@ public class MainActivity extends Activity {
         final int[] dayValues = {0, 30, 90};
         android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
         rg.setOrientation(android.widget.RadioGroup.HORIZONTAL);
-        String[] dayNames = {L.t("heç vaxt", "never"), L.t("30 gün", "30 days"), L.t("90 gün", "90 days")};
+        String[] dayNames = {L.t("müddətsiz", "no expiry"), L.t("30 gün", "30 days"), L.t("90 gün", "90 days")};
         int curDays = HostPrefs.trustDays(this);
         for (int i = 0; i < 3; i++) {
-            android.widget.RadioButton rb = new android.widget.RadioButton(this);
+            android.widget.RadioButton rb = Ui.tint(new android.widget.RadioButton(this));
             rb.setId(1000 + i);
             rb.setText(dayNames[i]);
             rb.setTextColor(Ui.TEXT);
@@ -1429,11 +1476,12 @@ public class MainActivity extends Activity {
                 row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
                 android.widget.Button del = Ui.button(this, L.t("Sil", "Remove"), Ui.ACCENT);
                 final String id = d.id, nm = d.name;
-                del.setOnClickListener(v -> new AlertDialog.Builder(this, DIALOG_THEME)
+                del.setOnClickListener(v -> new AlertDialog.Builder(this, Ui.dialogTheme())
                         .setMessage(L.t("\"{0}\" etibarlı cihazlardan silinsin? Növbəti dəfə şifrə soruşulacaq.",
                                 "Remove \"{0}\" from the trusted devices? It will be asked for the password next time.").replace("{0}", nm))
                         .setPositiveButton(L.t("Sil", "Remove"), (dd, w) -> {
                             store.remove(id);
+                            HostService.trustRemoved(id);
                             fill[0].run();
                             refreshHost();
                         })
@@ -1469,7 +1517,7 @@ public class MainActivity extends Activity {
             fill[0].run();
             refreshHost();
         });
-        AlertDialog dlg = new AlertDialog.Builder(this, DIALOG_THEME)
+        AlertDialog dlg = new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Etibarlı cihazlar", "Trusted devices"))
                 .setView(sc)
                 .setPositiveButton(L.t("Bağla", "Close"), null)
@@ -1478,11 +1526,12 @@ public class MainActivity extends Activity {
         dlg.setOnDismissListener(d -> store.onChange = null);
         dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             if (store.count() == 0) return;
-            new AlertDialog.Builder(this, DIALOG_THEME)
+            new AlertDialog.Builder(this, Ui.dialogTheme())
                     .setMessage(L.t("Bütün etibarlı cihazlar silinsin? Hamısı yenə şifrə soruşacaq.",
                             "Remove all trusted devices? All of them will be asked for the password again."))
                     .setPositiveButton(L.t("Hamısını sil", "Remove all"), (dd, w) -> {
                         store.clear();
+                        HostService.trustRemoved(null);
                         fill[0].run();
                         refreshHost();
                     })

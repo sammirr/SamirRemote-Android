@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 final class AudioOut {
     private final ArrayBlockingQueue<byte[]> q = new ArrayBlockingQueue<>(25);
     private volatile boolean alive = true;
+    private int low = Integer.MAX_VALUE, fed;
 
     AudioOut() {
         Thread t = new Thread(this::loop, "audio-out");
@@ -19,6 +20,14 @@ final class AudioOut {
     }
 
     void feed(byte[] pkt) {
+        // After a pause in the network the late packets come all at once and the sound stayed half a second behind for ever.
+        // If the queue never got short during a whole second, the oldest packets are thrown away once.
+        low = Math.min(low, q.size());
+        if (++fed >= 50) {
+            if (low > 3) while (q.size() > 2) q.poll();
+            low = Integer.MAX_VALUE;
+            fed = 0;
+        }
         if (!q.offer(pkt)) {          // drop old audio if latency builds up
             q.poll();
             q.offer(pkt);

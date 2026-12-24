@@ -29,6 +29,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -44,7 +45,6 @@ import java.util.concurrent.Executors;
 
 /** Remote screen window. */
 public class ViewerActivity extends Activity implements RemoteView.Host, Proto.Listener {
-    private static final int DLG = MainActivity.DIALOG_THEME;
     private final String[][] QUALITY = {
             {"auto", L.t("Avtomatik (tövsiyə olunur)", "Automatic (recommended)")}, {"low", L.t("Aşağı (zəif internet)", "Low (weak internet)")},
             {"medium", L.t("Orta", "Medium")}, {"high", L.t("Yüksək", "High")}, {"max", L.t("Maksimum", "Maximum")}};
@@ -124,7 +124,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         beam = new BeamView(this);                       // 5.6: beam animation (instead of a ProgressBar)
         beam.setDevices(true, lastInfoPhone, !typeKnown);   // 6.8/9.2: 📱→📱 for phones, 📱→? while the type is unknown
         wb.addView(beam, new LinearLayout.LayoutParams(-1, Ui.dp(this, 120)));
-        waitText = Ui.text(this, host + L.t(" — qoşulur…", " — connecting…"), 15, Ui.TEXT, false);
+        waitText = Ui.text(this, host + L.t(" — qoşulur…", " — connecting…"), 15, Ui.LIGHT, false);     // this page is dark in every theme
         waitText.setGravity(Gravity.CENTER);
         waitText.setPadding(Ui.dp(this, 24), Ui.dp(this, 12), Ui.dp(this, 24), 0);
         wb.addView(waitText);
@@ -138,14 +138,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         chipDot = Ui.text(this, "●", 11, Ui.ORANGE, false);
         chipDot.setPadding(0, 0, Ui.dp(this, 7), 0);
         deviceChip.addView(chipDot);
-        chipText = Ui.text(this, "", 13, Ui.TEXT, false);
+        chipText = Ui.text(this, "", 13, Ui.LIGHT, false);
         deviceChip.addView(chipText);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(-2, -2);
         clp.topMargin = Ui.dp(this, 14);
         clp.gravity = Gravity.CENTER;
         wb.addView(deviceChip, clp);
 
-        infoBox = Ui.text(this, "", 13, Ui.TEXT, false);   // rounded ⚠ card: which side the problem is on
+        infoBox = Ui.text(this, "", 13, Ui.LIGHT, false);   // rounded ⚠ card: which side the problem is on
         infoBox.setVisibility(View.GONE);
         infoBox.setBackground(Ui.card(this, 0x22000000, 12, Ui.BORDER));
         infoBox.setPadding(Ui.dp(this, 16), Ui.dp(this, 12), Ui.dp(this, 16), Ui.dp(this, 12));
@@ -180,8 +180,13 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         lblp.leftMargin = Ui.dp(this, 28);
         lblp.rightMargin = Ui.dp(this, 28);
         wb.addView(lostButtons, lblp);
-        waitBox = wb;
-        stage.addView(wb, new FrameLayout.LayoutParams(-1, -1));
+        ScrollView ws = new ScrollView(this);            // sideways everything doesn't fit: the buttons were squeezed to nothing
+        ws.setFillViewport(true);
+        ws.setFocusable(false);
+        ws.addView(wb, new FrameLayout.LayoutParams(-1, -2));
+        waitBox = ws;
+        stage.addView(ws, new FrameLayout.LayoutParams(-1, -1));
+        sizeBeam();
 
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
 
@@ -238,11 +243,20 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         outer = new FrameLayout(this);
         outer.setBackgroundColor(Color.BLACK);
         outer.addView(root, new FrameLayout.LayoutParams(-1, -1));
-        if (Build.VERSION.SDK_INT >= 30) outer.setOnApplyWindowInsetsListener((v, in) -> {
-            v.setPadding(0, 0, 0, full ? in.getInsets(android.view.WindowInsets.Type.ime()).bottom : 0);   // keyboard
+        outer.setOnApplyWindowInsetsListener((v, in) -> {                // keyboard
+            int kb = 0;
+            if (full && Build.VERSION.SDK_INT >= 30) kb = in.getInsets(android.view.WindowInsets.Type.ime()).bottom;
+            else if (full && in.getSystemWindowInsetBottom() > in.getStableInsetBottom()) kb = in.getSystemWindowInsetBottom();   // Android 7–10
+            v.setPadding(0, 0, 0, kb);
             return in;
         });
         setContentView(outer);
+    }
+
+    private void sizeBeam() {
+        android.view.ViewGroup.LayoutParams lp = beam.getLayoutParams();
+        lp.height = Ui.dp(this, getResources().getConfiguration().screenHeightDp < 420 ? 72 : 120);
+        beam.setLayoutParams(lp);
     }
 
     // ------------------------------------------------------------ full screen (the remote is a phone)
@@ -342,6 +356,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     @Override
     public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
+        sizeBeam();
         if (full) outer.postDelayed(this::placeFab, 150);
     }
 
@@ -358,13 +373,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             case "keys": return small(L.t("Düymələr", "Keys"), () ->
                     keysRow.setVisibility(keysRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
             case "clip": return small(L.t("📋 Mətni göndər", "📋 Send text"), this::pushClipboard);
-            case "task": return small(L.t("Tapşırıq meneceri", "Task Manager"), this::taskManager);
+            case "task": taskBtn = small(L.t("Tapşırıq meneceri", "Task Manager"), this::taskManager); return taskBtn;
             case "qual": return small(L.t("Keyfiyyət", "Quality"), this::chooseQuality);
             case "mon":  return small("Monitor", this::chooseMonitor);
             case "fit":  return small(L.t("⤢ Sığdır", "⤢ Fit"), () -> view.resetView());
             case "close": default: {
                 Button c = small(L.t("✕ Bağla", "✕ Close"), this::askClose);
                 c.setBackground(Ui.round(this, Ui.ACCENT, 6));
+                c.setTextColor(Ui.ACCENT_DARK);
                 return c;
             }
         }
@@ -502,27 +518,37 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     // ------------------------------------------------------------ 7.2: touchpad mode
-    private Button tpBtn;
+    private Button tpBtn, taskBtn;
 
     private void toggleTouchpad() {
         boolean on = !view.isTouchpad();
         view.setTouchpad(on);
         getSharedPreferences("samir_remote", MODE_PRIVATE).edit().putBoolean("touchpad", on).apply();
         updateTouchpadBtn();
-        Toast.makeText(this, on
-                ? L.t("Touchpad: barmağı sürüşdür — kursor gedir · toxun — klik · iki barmaqla toxun — sağ klik · "
+        if (!on) {
+            Toast.makeText(this, L.t("Toxunuş rejimi: barmaq toxunduğun yerə klik edir", "Touch mode: your finger clicks where you touch"),
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        android.content.SharedPreferences sp = getSharedPreferences("samir_remote", MODE_PRIVATE);
+        if (sp.getBoolean("tp_hint", false)) return;              // explained once, the button itself says on / off
+        sp.edit().putBoolean("tp_hint", true).apply();
+        new AlertDialog.Builder(this, Ui.dialogTheme())           // too long for a toast: Android shows only two lines
+                .setMessage(L.t("Touchpad: barmağı sürüşdür — kursor gedir · toxun — klik · iki barmaqla toxun — sağ klik · "
                         + "iki dəfə toxunub saxla — sürüklə",
                         "Touchpad: slide a finger — the cursor moves · tap — click · two-finger tap — right click · "
-                        + "double-tap and hold — drag")
-                : L.t("Toxunuş rejimi: barmaq toxunduğun yerə klik edir", "Touch mode: your finger clicks where you touch"),
-                Toast.LENGTH_LONG).show();
+                        + "double-tap and hold — drag"))
+                .setPositiveButton(L.t("Aydındır", "Got it"), null)
+                .show();
     }
 
     private void updateTouchpadBtn() {
+        if (taskBtn != null) taskBtn.setVisibility(lastInfoPhone ? View.GONE : View.VISIBLE);      // a phone has no Task Manager
         if (tpBtn == null) return;
         tpBtn.setText(view.isTouchpad() ? L.t("🖱 Touchpad: açıq", "🖱 Touchpad: on")
                                         : L.t("🖱 Touchpad: bağlı", "🖱 Touchpad: off"));
         tpBtn.setBackground(Ui.round(this, view.isTouchpad() ? Ui.GREEN : Ui.CARD, 6));
+        tpBtn.setTextColor(view.isTouchpad() ? Ui.ACCENT_DARK : Ui.TEXT);
         tpBtn.setVisibility(lastInfoPhone ? View.GONE : View.VISIBLE);   // a phone remote: a finger is a finger
     }
 
@@ -563,11 +589,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     // ------------------------------------------------------------ connecting
+    private volatile Proto.TrustOpts dialing;    // the attempt that is running now (onDestroy hangs up)
+    private volatile Object[] typed;             // B11: {salt, key, remember, trust} — typed so slowly that the other side had hung up
     private volatile boolean connecting;         // 5.5: only one connection attempt at a time
 
     private void connect(boolean useSaved) {
         if (connecting || proto != null) return;     // 5.5: a second parallel connection evicts the old one on the PC → endless drops
         connecting = true;
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideLostButtons();                            // a new attempt is starting — drop the terminal UI
         hideLostChip();
         if (infoBox != null) infoBox.setVisibility(View.GONE);
@@ -585,10 +614,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         final boolean[] usedSaved = {false};
         final String[] pendingSalt = {null};
         final byte[][] pendingKey = {null};
-        final boolean[] remember = {false};
+        final boolean[] remember = {false}, slow = {false};
         new Thread(() -> {
             // 10.2: trusted devices — this phone's key; "trusted there" → try without the password first
             final Proto.TrustOpts topts = new Proto.TrustOpts();
+            dialing = topts;
+            if (finishing) return;
             try {
                 DeviceKey dk = DeviceKey.get(this);
                 if (dk.ok()) topts.me = dk;
@@ -608,8 +639,19 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                         usedSaved[0] = true;
                         return Proto.unhex(d.key);
                     }
+                    Object[] ty = typed;
+                    typed = null;
+                    if (ty != null && saltHex.equals(ty[0])) {
+                        pendingSalt[0] = saltHex;
+                        pendingKey[0] = (byte[]) ty[1];
+                        remember[0] = (Boolean) ty[2];
+                        topts.request = (Boolean) ty[3];
+                        return (byte[]) ty[1];
+                    }
+                    long asked = android.os.SystemClock.elapsedRealtime();
                     String[] pw = askPassword(name, topts.offered);
                     if (pw == null) return null;
+                    slow[0] = android.os.SystemClock.elapsedRealtime() - asked > 100_000;
                     topts.request = pw.length > 2 && pw[2] != null;
                     ui.post(() -> waitText.setText(L.t("Şifrə yoxlanılır…", "Checking password…")));
                     byte[] key = Proto.deriveKey(pw[0], salt);
@@ -667,20 +709,30 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                         Toast.makeText(this, L.t("Şifrə səhvdir", "Wrong password"), Toast.LENGTH_SHORT).show();
                         connect(false);
                     });
+                } else if ("busy".equals(e.code) && autoRetries > 0 && autoRetries < MAX_AUTO_RETRY && !finishing && !userClosed) {
+                    // it is still "busy" with OUR own connection that broke a moment ago (it notices that after ~20 s) → go on trying
+                    lastCloseReason = e.getMessage();
+                    lastReasonNetwork = false;
+                    lastNoRoute = false;
+                    retryOrGiveUp(false);
                 } else {
                     fail(e.getMessage(), true, e.code);   // ConnectError carries a definite reason (busy, rejected, …)
                 }
             } catch (Exception e) {
                 connecting = false;
-                if (autoRetries > 0 && !finishing && !userClosed) {
+                if (slow[0] && pendingKey[0] != null && !finishing && !userClosed) {
+                    // the other side waits 2 minutes for a password; typed later → connect again with it, don't ask twice
+                    typed = new Object[]{pendingSalt[0], pendingKey[0], remember[0], topts.request};
+                    ui.post(() -> connect(false));
+                } else if (autoRetries > 0 && !finishing && !userClosed) {
                     lastCloseReason = Proto.explainRetry(e);
                     lastReasonNetwork = !(e instanceof Proto.ConnectError);
                     lastNoRoute = e instanceof java.net.NoRouteToHostException
                             || e instanceof java.net.UnknownHostException;   // 6.1: retry reason (most likely first)
                     retryOrGiveUp(false);                 // don't break the loop — next attempt
                 } else {
-                    fail(Proto.explain(e) + "\n\n" + L.t("Texniki: ", "Technical: ") + host + ":" + port
-                            + " — " + Proto.shortReason(e));     // 9.2: exact reason, so a screenshot tells us the cause
+                    // 9.2: exact reason, so a screenshot tells us the cause; whose side it is on is found out by diagnose()
+                    fail((RelayId.isId(host) ? "ID " + RelayId.pretty(RelayId.normalize(host)) : host + ":" + port) + " — " + Proto.shortReason(e));
                 }
             }
         }, "connect").start();
@@ -721,18 +773,18 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             EditText e = Ui.input(this, L.t("Şifrə", "Password"));
             e.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
             box.addView(e, new LinearLayout.LayoutParams(-1, -2));
-            CheckBox cb = new CheckBox(this);
+            CheckBox cb = Ui.tint(new CheckBox(this));
             cb.setText(L.t("Şifrəni yadda saxla", "Remember password"));
             cb.setTextColor(Ui.TEXT);
             cb.setChecked(true);
             box.addView(cb);
-            CheckBox tr = new CheckBox(this);                     // 10.2: trusted devices
+            CheckBox tr = Ui.tint(new CheckBox(this));                     // 10.2: trusted devices
             tr.setText(L.t("Bu cihaza etibar etsin (növbəti dəfə şifrəsiz qoşul)",
                     "Trust this device there (connect without a password next time)"));
             tr.setTextColor(Ui.TEXT);
             tr.setChecked(false);
             if (canTrust) box.addView(tr);
-            AlertDialog dlg = new AlertDialog.Builder(this, DLG)
+            AlertDialog dlg = new AlertDialog.Builder(this, Ui.dialogTheme())
                     .setTitle((pcName == null || pcName.isEmpty() ? host : pcName) + L.t(" — şifrə", " — password"))
                     .setView(box)
                     .setPositiveButton(L.t("Qoşul", "Connect"), (d, w) -> {
@@ -875,6 +927,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         lostPrimary.setText(primaryLabel);
         lostPrimary.setOnClickListener(v -> primaryAction.run());
         lostButtons.setVisibility(View.VISIBLE);
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);     // nothing goes on by itself now → the screen may sleep
     }
 
     private void hideLostButtons() {
@@ -992,11 +1045,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 setLostText(headline(L.t("Qoşulmaq olmadı", "Couldn't connect"), msg));
                 showLostChip(null, 0xFF9A9A9A);
             } else {
-                setLostText(L.t("Qoşulmaq olmadı", "Couldn't connect"));
+                setLostText(headline(L.t("Qoşulmaq olmadı", "Couldn't connect"), msg));
                 showLostChip(null, 0xFF9A9A9A);
                 diagnose(false);                             // fills the ⚠ which-side card
             }
-            showLostButtons(L.t("Yenidən cəhd et", "Try again"), () -> connect(true));
+            showLostButtons(L.t("Yenidən cəhd et", "Try again"), () -> {
+                autoRetries = 0;
+                connect(true);
+            });
         });
     }
 
@@ -1041,7 +1097,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             if (rttF < 0) col = Ui.GRAY;
             else if (rttF < 90 && fpsF >= 8) col = Ui.GREEN;
             else if (rttF < 200 && fpsF >= 3) col = Ui.ORANGE;
-            else col = Ui.ACCENT;
+            else col = Ui.DANGER_TEXT;
             qualityDot.setTextColor(col);
         });
     }
@@ -1232,6 +1288,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         for (Button b : modButtons) {
             boolean on = sticky.contains((String) b.getTag());
             b.setBackground(Ui.round(this, on ? Ui.ACCENT : Ui.CARD, 6));
+            b.setTextColor(on ? Ui.ACCENT_DARK : Ui.TEXT);
         }
     }
 
@@ -1252,7 +1309,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     /** Ctrl+Shift+Esc (Windows doesn't accept Ctrl+Alt+Del from programs).
      *  5.5: asks first so it isn't pressed by accident, and explains the admin issue. */
     private void taskManager() {
-        new AlertDialog.Builder(this, DLG)
+        new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Tapşırıq meneceri (Task Manager)", "Task Manager"))
                 .setMessage(L.t("Task Manager kompüterdə ADMİN hüququ ilə açılır. SamirBeam kompüterdə adi rejimdə "
                         + "işləyirsə, onu görəcəksən, amma klikləyə bilməyəcəksən (Windows qadağası).\n\n"
@@ -1297,6 +1354,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 return;
             }
             String s = t.toString();
+            if (s.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 1_000_000) {        // the other side would hang up
+                Toast.makeText(this, L.t("Mətn çox böyükdür (1 MB-dan çox)", "The text is too big (over 1 MB)"), Toast.LENGTH_SHORT).show();
+                return;
+            }
             Proto p = proto;
             if (p != null) sender.execute(() -> p.sendClipboard(s));
             Toast.makeText(this, lastInfoPhone
@@ -1310,7 +1371,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private void chooseQuality() {
         String[] labels = new String[QUALITY.length];
         for (int i = 0; i < QUALITY.length; i++) labels[i] = QUALITY[i][1];
-        new AlertDialog.Builder(this, DLG)
+        new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Keyfiyyət", "Quality"))
                 .setItems(labels, (d, w) -> sendEvent(Json.obj("t", "cfg", "preset", QUALITY[w][0])))
                 .show();
@@ -1331,14 +1392,14 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             String size = Json.num(m.get("w"), 0) + "×" + Json.num(m.get("h"), 0);
             labels[i] = (i == 0 ? L.t("Bütün ekranlar", "All screens") : "Monitor " + i) + "  (" + size + ")";
         }
-        new AlertDialog.Builder(this, DLG)
+        new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle("Monitor")
                 .setItems(labels, (d, w) -> sendEvent(Json.obj("t", "cfg", "monitor", w)))
                 .show();
     }
 
     private void askClose() {
-        new AlertDialog.Builder(this, DLG)
+        new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Bağlantını kəs?", "Disconnect?"))
                 .setPositiveButton(L.t("Bəli, kəs", "Yes, disconnect"), (d, w) -> {
                     userClosed = true;
@@ -1377,6 +1438,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         Proto p = proto;
         proto = null;
         if (p != null) new Thread(p::close).start();
+        Proto.TrustOpts d = dialing;                 // left while it still asked "Allow" or the password → hang up at once
+        if (d != null) new Thread(d::cancel).start();
         sender.shutdown();
         if (audioOut != null) audioOut.close();
         super.onDestroy();

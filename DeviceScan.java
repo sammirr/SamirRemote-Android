@@ -54,7 +54,10 @@ final class DeviceScan {
         Uri me = Uri.parse("package:" + pkg);
 
         accDetails = Build.VERSION.SDK_INT >= 33 && opens(c, new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS"));
-        overlayPage = Build.VERSION.SDK_INT >= 23 && opens(c, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, me));
+        // Android Go (little memory) can never grant this → don't ask for it, or the wizard is never finished
+        android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
+        boolean go = Build.VERSION.SDK_INT >= 29 && am != null && am.isLowRamDevice();
+        overlayPage = Build.VERSION.SDK_INT >= 23 && !go && opens(c, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, me));
         allFilesPage = Build.VERSION.SDK_INT >= 30 && opens(c, new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, me));
         fullScreenPage = Build.VERSION.SDK_INT >= 34 && opens(c, new Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", me));
         notifPage = Build.VERSION.SDK_INT >= 26 && opens(c, new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)

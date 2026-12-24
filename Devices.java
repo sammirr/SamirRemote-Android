@@ -146,7 +146,7 @@ public final class Devices {
     // ------------------------------------------------------------ this phone's name
     public static String clientName(Context c) {
         String n = prefs(c).getString("client_name", "");
-        if (n == null || n.trim().isEmpty()) n = "Telefon (" + Build.MODEL + ")";
+        if (n == null || n.trim().isEmpty()) n = L.t("Telefon", "Phone") + " (" + Build.MODEL + ")";
         return n;
     }
 

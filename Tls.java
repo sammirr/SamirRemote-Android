@@ -7,7 +7,6 @@ import java.security.*;
 import java.security.cert.*;
 import java.security.cert.Certificate;
 import java.security.spec.PKCS8EncodedKeySpec;
-import java.util.Base64;
 import javax.net.ssl.*;
 
 /** TLS transport — for PhoneHost (server) and Viewer (client).
@@ -24,12 +23,26 @@ public final class Tls {
 
     private static synchronized void load() throws Exception {
         if (sCert != null) return;
-        byte[] cder = Base64.getDecoder().decode(CERT_B64);
-        byte[] kder = Base64.getDecoder().decode(KEY_B64);
+        byte[] cder = b64(CERT_B64);
+        byte[] kder = b64(KEY_B64);
         CertificateFactory cf = CertificateFactory.getInstance("X.509");
         sCert = (X509Certificate) cf.generateCertificate(new ByteArrayInputStream(cder));
         KeyFactory kf = KeyFactory.getInstance("EC");
         sKey = kf.generatePrivate(new PKCS8EncodedKeySpec(kder));
+    }
+
+    /** java.util.Base64 doesn't exist before Android 8 — using it closed the app on Android 7 at every connection. */
+    private static byte[] b64(String s) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(s.length() * 3 / 4);
+        int bits = 0, n = 0;
+        for (int i = 0; i < s.length(); i++) {
+            int v = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".indexOf(s.charAt(i));
+            if (v < 0) break;                               // '=' at the end
+            bits = (bits << 6) | v;
+            n += 6;
+            if (n >= 8) out.write(bits >> (n -= 8));
+        }
+        return out.toByteArray();
     }
 
     private static String fp(Certificate c) throws Exception {

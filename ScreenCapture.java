@@ -36,11 +36,14 @@ final class ScreenCapture implements PhoneHost.Screen {
     private ImageReader reader;
     private VirtualDisplay vd;
     private int cw, ch, dpi;
-    private boolean landscape;
     private long lastRotationCheck;
     private Bitmap latest;
     private volatile int[] size;
     private volatile long version;
+    private boolean active;                   // somebody is connected; otherwise no pictures are made (battery)
+    private volatile long activeAt;                    // when it was switched on, 0 = the first picture has arrived
+    private int nudges;
+    private int realW, realH;
     private boolean borrowed;                 // the VirtualDisplay is currently with the H.264 encoder
 
     ScreenCapture(Context ctx, MediaProjection mp) {
@@ -57,6 +60,42 @@ final class ScreenCapture implements PhoneHost.Screen {
         reader = newReader();
         vd = mp.createVirtualDisplay("SamirRemote", cw, ch, dpi, 16 /* AUTO_MIRROR */,
                 reader.getSurface(), null, handler);
+        size = new int[]{cw, ch};
+        setActive(false);
+    }
+
+    /**
+     * Sharing can be on for hours with nobody connected. The whole screen used to be copied all that time, 60–120 times a
+     * second. Now the virtual display gets its surface only while somebody is connected (it is never created again:
+     * Android 14+ allows only one).
+     */
+    synchronized void setActive(boolean on) {
+        active = on;
+        nudges = 0;
+        activeAt = on ? System.currentTimeMillis() : 0;
+        if (vd == null || borrowed) return;
+        if (on) {
+            synchronized (lock) {                     // an old picture must not be the first thing the visitor sees
+                if (latest != null) latest.recycle();
+                latest = null;
+            }
+            restoreReader();
+            size = new int[]{cw, ch};
+        } else {
+            try {
+                vd.setSurface(null);
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
+    /** No picture although somebody is connected (seen from the stream thread): give the surface once more. */
+    private synchronized void nudge() {
+        if (!active || borrowed || activeAt == 0 || nudges >= 3) return;
+        if (System.currentTimeMillis() - activeAt < 1500) return;
+        nudges++;
+        activeAt = System.currentTimeMillis();
+        restoreReader();
     }
 
     void stop() {
@@ -113,7 +152,7 @@ final class ScreenCapture implements PhoneHost.Screen {
             ImageReader old = reader;
             reader = newReader();                 // fresh reader — no old, stuck buffers
             vd.resize(cw, ch, dpi);
-            vd.setSurface(reader.getSurface());
+            if (active) vd.setSurface(reader.getSurface());
             if (old != null) old.close();
         } catch (Exception ignored) {
         }
@@ -135,7 +174,8 @@ final class ScreenCapture implements PhoneHost.Screen {
         double k = Math.min(1.0, (double) MAX_LONG / Math.max(p.x, p.y));
         cw = Math.max(2, ((int) (p.x * k)) & ~1);
         ch = Math.max(2, ((int) (p.y * k)) & ~1);
-        landscape = p.x > p.y;
+        realW = p.x;
+        realH = p.y;
     }
 
     void checkRotation() {
@@ -143,8 +183,7 @@ final class ScreenCapture implements PhoneHost.Screen {
         if (now - lastRotationCheck < 700) return;
         lastRotationCheck = now;
         Point p = realSize();
-        boolean land = p.x > p.y;
-        if (land == landscape) return;
+        if (p.x == realW && p.y == realH) return;      // turned, unfolded, or another resolution was chosen
         handler.post(this::onRotated);
     }
 
@@ -161,7 +200,8 @@ final class ScreenCapture implements PhoneHost.Screen {
             ImageReader old = reader;
             reader = newReader();
             vd.resize(cw, ch, dpi);
-            vd.setSurface(reader.getSurface());
+            if (active) vd.setSurface(reader.getSurface());
+            else size = new int[]{cw, ch};
             old.close();
         } catch (Exception ignored) {
         }
@@ -196,6 +236,7 @@ final class ScreenCapture implements PhoneHost.Screen {
                 size = new int[]{iw, ih};
             }
             version++;
+            activeAt = 0;
         } catch (Exception ignored) {
         } finally {
             if (img != null) {
@@ -226,7 +267,10 @@ final class ScreenCapture implements PhoneHost.Screen {
         final Bitmap bmp;
         synchronized (lock) {
             int[] s = size;
-            if (latest == null || s == null) return null;
+            if (latest == null || s == null) {
+                if (handler != null) handler.post(this::nudge);
+                return null;
+            }
             int w = Math.min(s[0], latest.getWidth());
             int h = Math.min(s[1], latest.getHeight());
             Bitmap crop = Bitmap.createBitmap(latest, 0, 0, w, h);

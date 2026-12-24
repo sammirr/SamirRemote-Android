@@ -26,6 +26,9 @@ final class Ui {
     static int GREEN = Color.parseColor("#2BD67A");
     static int TILEICON = Color.parseColor("#10201a");
     static final int ORANGE = Color.parseColor("#fb8c00");    // stays fixed (auto-start marker)
+    static final int DANGER = Color.parseColor("#c0392b");    // "no", errors: red in every theme and accent (white text on it)
+    static final int DANGER_TEXT = Color.parseColor("#ff5a5a");
+    static final int LIGHT = Color.parseColor("#e8f2ec");     // text on backgrounds that are dark in every theme
     static int GRAY = Color.parseColor("#5f7469");
     static int TEXT = Color.parseColor("#e8f2ec");
     static int MUTED = Color.parseColor("#8da397");
@@ -108,14 +111,25 @@ final class Ui {
         Button b = new Button(c);
         b.setText(s);
         b.setAllCaps(false);
-        b.setTextColor(color == ACCENT ? ACCENT_DARK : TEXT);
+        b.setTextColor(color == DANGER ? Color.WHITE : color == ACCENT ? ACCENT_DARK : TEXT);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setStateListAnimator(null);
         b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
-                color == ACCENT ? round(c, color, 10) : card(c, color, 10, BORDER), null));
+                color == ACCENT || color == DANGER ? round(c, color, 10) : card(c, color, 10, BORDER), null));
         b.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));
         b.setGravity(Gravity.CENTER);
+        return b;
+    }
+
+    /** Pop-up windows follow the theme too (in "Light" the text was dark on dark gray). */
+    static int dialogTheme() {
+        return themeMode == 2 ? android.R.style.Theme_Material_Light_Dialog_Alert : android.R.style.Theme_Material_Dialog_Alert;
+    }
+
+    /** Check boxes and radio buttons: visible on light and dark windows. */
+    static <T extends android.widget.CompoundButton> T tint(T b) {
+        b.setButtonTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, MUTED}));
         return b;
     }
 

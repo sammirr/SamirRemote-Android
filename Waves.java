@@ -41,6 +41,6 @@ public class Waves extends View {
             float top = (h - bh) / 2f;
             cv.drawRoundRect(x, top, x + bw, top + bh, bw * 0.4f, bw * 0.4f, paint);
         }
-        if (anim) postInvalidateOnAnimation();
+        if (anim) postInvalidateDelayed(50);            // 20 per second is enough (battery)
     }
 }

@@ -754,7 +754,7 @@ final class PhoneSkin {
         try {
             Class<?> sp = Class.forName("android.os.SystemProperties");
             Object v = sp.getMethod("get", String.class).invoke(null, key);
-            if (v != null && !v.toString().trim().isEmpty()) return v.toString().trim();
+            return v == null ? "" : v.toString().trim();        // empty = this phone doesn't have it; asking again with getprop took long
         } catch (Throwable ignored) {
         }
         java.lang.Process p = null;

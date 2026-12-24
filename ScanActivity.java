@@ -42,7 +42,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         FrameLayout root = new FrameLayout(this);
         SurfaceView sv = new SurfaceView(this);
         root.addView(sv, new FrameLayout.LayoutParams(-1, -1));
-        TextView hint = Ui.text(this, L.t("Qarşı telefondakı QR kodu kameraya tut", "Point the camera at the QR code on the other phone"), 16, Ui.TEXT, true);
+        TextView hint = Ui.text(this, L.t("Qarşı telefondakı QR kodu kameraya tut", "Point the camera at the QR code on the other phone"), 16, Ui.LIGHT, true);
         hint.setGravity(Gravity.CENTER);
         hint.setBackgroundColor(0x99000000);
         hint.setPadding(Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12), Ui.dp(this, 12));
@@ -55,7 +55,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
     public void surfaceCreated(SurfaceHolder holder) {
         try {
             camera = Camera.open();
-            if (camera == null) throw new RuntimeException("kamera yoxdur");
+            if (camera == null) throw new RuntimeException(L.t("kamera yoxdur", "no camera"));
             camera.setDisplayOrientation(90);
             Camera.Parameters p = camera.getParameters();
             if (p.getSupportedFocusModes().contains(Camera.Parameters.FOCUS_MODE_CONTINUOUS_PICTURE))

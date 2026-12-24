@@ -128,7 +128,7 @@ public final class PhoneHost {
     // ------------------------------------------------------------ constants
     private static final int PROTO_VERSION = 3;
     private static final int SERVER_MAX_MSG = 1024 * 1024;
-    private static final int CHUNK = 192 * 1024;
+    private static final int CHUNK = 32 * 1024;
     private static final int TILE = 64;
     private static final int MAX_LIST = 5000;
     private static final int RELAY_RENEW_MS = 4 * 60_000;
@@ -197,7 +197,7 @@ public final class PhoneHost {
     }
 
     public void stop() {
-        running = false;
+        synchronized (sessionLock) { running = false; }
         try {
             if (server != null) server.close();
         } catch (IOException ignored) {
@@ -215,6 +215,8 @@ public final class PhoneHost {
             Socket conn = null;
             try {
                 conn = new Socket();
+                relayConn = conn;
+                if (!running) { conn.close(); return; }      // sharing was stopped a moment ago
                 conn.connect(new InetSocketAddress(Relay.HOST, Relay.PORT), 10_000);
                 conn.setTcpNoDelay(true);
                 try { conn.setKeepAlive(true); } catch (Exception ignored) {}
@@ -226,7 +228,6 @@ public final class PhoneHost {
                     if (running) Thread.sleep(4000);
                     continue;
                 }
-                relayConn = conn;
                 // Wait until a joiner pairs or the relay closes — but not for ever: mobile networks and routers silently
                 // drop a connection that is quiet for long, and then this phone could no longer be reached by its ID
                 // although sharing was on. Registering again every few minutes always gives a live connection.
@@ -320,7 +321,8 @@ public final class PhoneHost {
         // would wrongly treat two different controllers as the same device). A direct (non-relay) IP match
         // still counts as the same device reconnecting. Otherwise only a genuinely dead session is evicted.
         boolean sameDev = newDevId != null && newDevId.equals(cur.devId);
-        boolean sameAddr = newIp != null && newIp.equals(cur.ip) && !newIp.equals(Relay.HOST);
+        // Two devices that both have an id are told apart by it, also behind one address (same home, same VPN).
+        boolean sameAddr = (newDevId == null || cur.devId == null) && newIp != null && newIp.equals(cur.ip) && !newIp.equals(Relay.HOST);
         boolean dead = idle > 12000;
         if (!sameDev && !sameAddr && !dead) return;            // a different, still-alive client — leave it (stays "busy")
         cur.close();                                           // close the socket → the blocked read returns
@@ -329,11 +331,24 @@ public final class PhoneHost {
         }
     }
 
+    private final java.util.concurrent.atomic.AtomicInteger visitors = new java.util.concurrent.atomic.AtomicInteger();
+
     private void acceptLoop() {
         while (running) {
             try {
                 Socket c = server.accept();
-                Thread t = new Thread(() -> handle(c), "phonehost-conn");
+                if (visitors.get() >= 32) {                 // a flood of half-open connections must not use up the memory
+                    c.close();
+                    continue;
+                }
+                visitors.incrementAndGet();
+                Thread t = new Thread(() -> {
+                    try {
+                        handle(c);
+                    } finally {
+                        visitors.decrementAndGet();
+                    }
+                }, "phonehost-conn");
                 t.setDaemon(true);
                 t.start();
             } catch (IOException e) {
@@ -348,6 +363,7 @@ public final class PhoneHost {
         final DataInputStream in;
         final OutputStream out;
         final Object lock = new Object();
+        volatile int maxMsg = 64 * 1024;            // before the login nobody needs more
         char kindRead;
 
         Chan(Socket s) throws IOException { this(s, null); }
@@ -384,12 +400,30 @@ public final class PhoneHost {
         }
 
         byte[] recv() throws IOException {
-            kindRead = (char) in.readUnsignedByte();
-            int len = in.readInt();
-            if (len < 0 || len > SERVER_MAX_MSG) throw new IOException("message too large");
-            byte[] d = new byte[len];
-            in.readFully(d);
-            return d;
+            synchronized (in) {
+                kindRead = (char) in.readUnsignedByte();
+                int len = in.readInt();
+                if (len < 0 || len > maxMsg) throw new IOException("message too large");
+                byte[] d = new byte[len];
+                in.readFully(d);
+                return d;
+            }
+        }
+
+        /** Waits until the other side sends something (it stays unread: false) or hangs up (true). */
+        boolean waitGone() {
+            synchronized (in) {
+                try {
+                    in.mark(1);
+                    if (in.read() < 0) return true;
+                    in.reset();
+                    return false;
+                } catch (java.net.SocketTimeoutException quiet) {
+                    return false;
+                } catch (IOException e) {
+                    return true;
+                }
+            }
         }
 
         void close() {
@@ -489,7 +523,9 @@ public final class PhoneHost {
             }
             if (ch.kindRead != 'A') return;
             Map<String, Object> req = Json.parseObj(data);
-            String client = Json.text(req.get("name"), ip);
+            // the name is free text from the other side: no line breaks or direction marks that could fake the "Allow" window
+            String client = Json.text(req.get("name"), ip).replaceAll("[\\p{Cntrl}\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", " ").trim();
+            if (client.isEmpty()) client = ip;
             cb.log(L.t("Qoşulma cəhdi: ", "Connection attempt: ") + client + " (" + ip + ")");
             boolean wantH264 = false;
             Object decs = req.get("dec");
@@ -534,6 +570,7 @@ public final class PhoneHost {
                     return;
                 }
             }
+            if (!running) return;
             evictStale(ip, trust.devId);                           // clean up a dead session after a lock
             if (session != null) {
                 cb.log(L.t("Məşğul (başqa bağlantı var): ", "Busy (another connection): ") + client);
@@ -545,7 +582,7 @@ public final class PhoneHost {
             if (!pw && !(trust.trusted && cb.trustSkipAsk())) {
                 ch.send('Q', Json.bytes(Collections.emptyMap()));
                 boolean[] trustOut = {false};
-                if (!cb.askApproval(client, ip, trust.valid && !trust.trusted, trustOut)) {
+                if (!ask(ch, client, ip, trust.valid && !trust.trusted, trustOut)) {
                     cb.log(L.t("Rədd edildi: ", "Rejected: ") + client + " (" + ip + ")");
                     ch.sendJson('X', Json.obj("code", "rejected", "msg", L.t("Telefonda qoşulma rədd edildi.", "The connection was declined on the phone.")));
                     return;
@@ -560,27 +597,60 @@ public final class PhoneHost {
             } else if (trust.trusted) {
                 tstore.touch(trust.devId, client, ip);
             }
-            Session s;
+            Session s = null;
             synchronized (sessionLock) {
-                if (session != null) {
-                    ch.sendJson('X', Json.obj("code", "busy", "msg", L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")));
-                    return;
+                if (!running) return;                            // sharing was stopped while this visitor was logging in
+                if (session == null) {
+                    s = new Session(ch, client, ip, wantH264);
+                    s.trusted = trust.trusted;
+                    s.viaTrust = viaTrust;
+                    s.devId = trust.devId;                        // identify this controller by device id, not IP
+                    session = s;
                 }
-                s = new Session(ch, client, ip, wantH264);
-                s.trusted = trust.trusted;
-                s.viaTrust = viaTrust;
-                s.devId = trust.devId;                            // identify this controller by device id, not IP
-                session = s;
             }
+            if (s == null) {
+                ch.sendJson('X', Json.obj("code", "busy", "msg", L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")));
+                return;
+            }
+            ch.maxMsg = SERVER_MAX_MSG;
             // the client's first "I'm here" sets 20 s; until then a relay session must end by itself too (nobody else could
             // reach this phone by its ID meanwhile)
             ch.sock.setSoTimeout(Relay.HOST.equals(ip) ? 30_000 : 0);
             s.run();
-        } catch (Exception ignored) {
+        } catch (Throwable ignored) {
         } finally {
             if (ch != null) ch.close();
             else try { sock.close(); } catch (IOException ignored) {}
         }
+    }
+
+    /** "Allow / Deny". When the visitor hangs up meanwhile, the question ends at once (else this phone stayed unreachable for 30 s). */
+    private boolean ask(Chan ch, String client, String ip, boolean canTrust, boolean[] trustOut) {
+        final Thread me = Thread.currentThread();
+        final boolean[] asking = {true};
+        Thread w = new Thread(() -> {
+            if (!ch.waitGone()) return;
+            synchronized (asking) {
+                if (asking[0]) me.interrupt();
+            }
+        }, "phonehost-ask");
+        w.setDaemon(true);
+        try { ch.sock.setSoTimeout(35_000); } catch (IOException ignored) {}      // the question lasts 30 s
+        w.start();
+        try {
+            return cb.askApproval(client, ip, canTrust, trustOut);
+        } finally {
+            synchronized (asking) {
+                asking[0] = false;
+                Thread.interrupted();
+            }
+        }
+    }
+
+    /** Ends the running session of this device (null = of any trusted device): its trust was taken away. */
+    void kickTrusted(String devId) {
+        Session s = session;
+        if (s != null && s.trusted && (devId == null || devId.equals(s.devId))) kick(true);
     }
 
     private boolean tooManyFailures(String ip) {
@@ -619,6 +689,7 @@ public final class PhoneHost {
         volatile boolean force = true;
         int seq;
         int inflight;
+        long fileSent, fileAcked, fileAckAt, fileWin = 256 * 1024;   // file bytes sent / arrived / allowed on the way (under flow)
         volatile long lastAckAt;                    // last time ANY message arrived from the client (liveness)
         String devId;                               // the controller's device id (stable across transports)
         final Object flow = new Object();
@@ -688,9 +759,14 @@ public final class PhoneHost {
                 if (vsrc != null) try { vsrc.stop(); } catch (Exception ignored) {}
                 try { input.release(); } catch (Exception ignored) {}
                 if (audioOn) cb.audioWanted(false);
-                session = null;
-                cb.log(L.t("Ayrıldı: ", "Disconnected: ") + client);
-                cb.sessionEnded(client);
+                // first tell everybody that it is over, then let the next one in — the other way round a quick reconnect was
+                // shown as "nobody is connected" (no "Disconnect" button, the screen could go dark while being controlled)
+                try {
+                    cb.log(L.t("Ayrıldı: ", "Disconnected: ") + client);
+                    cb.sessionEnded(client);
+                } finally {
+                    session = null;
+                }
             }
         }
 
@@ -727,6 +803,13 @@ public final class PhoneHost {
                         for (int i = 0; i < sentTimes.size(); i++) {
                             if (sentTimes.get(i)[0] == s) {
                                 rttMs = now - sentTimes.get(i)[1];
+                                // everything sent before this picture has arrived too: how fast do the file parts go?
+                                long done = sentTimes.get(i)[2] - fileAcked, dt = Math.max(1, now - fileAckAt);
+                                if (done > 0) {                 // at most about 0.4 s of file may lie in front of the next picture
+                                    long perSec = done * 1000 / dt;
+                                    fileWin = Math.max(128 * 1024, Math.min(8 << 20, (fileWin + perSec * 2 / 5) / 2));
+                                }
+                                fileAcked = sentTimes.get(i)[2]; fileAckAt = now;
                                 newRtt = true;
                                 double r = rttMs / 1000.0;
                                 emaRtt = (emaRtt < 0) ? r : 0.7 * emaRtt + 0.3 * r;
@@ -756,9 +839,18 @@ public final class PhoneHost {
                 case 'B':
                     batchDone(Json.parseObj(d));
                     break;
-                case 'L':
-                    list(Json.parseObj(d));
+                case 'L': {                                 // own thread: a folder with thousands of files held up taps and keys
+                    Map<String, Object> r = Json.parseObj(d);
+                    Thread t = new Thread(() -> {
+                        try {
+                            list(r);
+                        } catch (Throwable ignored) {
+                        }
+                    }, "phonehost-list");
+                    t.setDaemon(true);
+                    t.start();
                     break;
+                }
                 case 'G': {
                     Map<String, Object> r = Json.parseObj(d);
                     Thread t = new Thread(() -> download(r), "phonehost-download");
@@ -899,6 +991,7 @@ public final class PhoneHost {
                         long t0 = System.currentTimeMillis();
                         Img img = ov != null ? ov : screen.scaled(t[0], t[1]);
                         if (img == null) {
+                            force = true;                    // still nothing to show: go on asking
                             Thread.sleep(30);
                             continue;
                         }
@@ -934,7 +1027,7 @@ public final class PhoneHost {
                             synchronized (flow) {
                                 inflight++;
                                 if (inflight == 1) lastAckAt = System.currentTimeMillis();
-                                sentTimes.add(new long[]{seq, System.currentTimeMillis()});
+                                sentTimes.add(new long[]{seq, System.currentTimeMillis(), fileSent});
                                 if (sentTimes.size() > 20) sentTimes.remove(0);
                             }
                             ch.send('F', b.array());
@@ -1136,7 +1229,7 @@ public final class PhoneHost {
                                 synchronized (flow) {
                                     inflight++;
                                     if (inflight == 1) lastAckAt = System.currentTimeMillis();
-                                    sentTimes.add(new long[]{seq, System.currentTimeMillis()});
+                                    sentTimes.add(new long[]{seq, System.currentTimeMillis(), fileSent});
                                     if (sentTimes.size() > 20) sentTimes.remove(0);
                                 }
                                 ch.send('F', fb.array());
@@ -1176,7 +1269,7 @@ public final class PhoneHost {
                         synchronized (flow) {
                             inflight++;
                             if (inflight == 1) lastAckAt = System.currentTimeMillis();
-                            sentTimes.add(new long[]{seq, System.currentTimeMillis()});
+                            sentTimes.add(new long[]{seq, System.currentTimeMillis(), fileSent});
                             if (sentTimes.size() > 20) sentTimes.remove(0);
                         }
                         ch.send('M', bb.array());
@@ -1314,19 +1407,21 @@ public final class PhoneHost {
                 } else {
                     File dir = new File(path).getCanonicalFile();
                     out.put("path", dir.getPath());
+                    if (!isUnderRoot(dir)) throw new IOException(L.t("icazə yoxdur: ", "no permission: ") + dir.getPath());
                     File parent = dir.getParentFile();
                     out.put("parent", parent != null && isUnderRoot(parent) ? parent.getPath() : "");
                     File[] files = dir.listFiles();
                     if (files == null) throw new IOException(L.t("qovluğu oxumaq olmadı", "couldn't read the folder"));
-                    List<File> sorted = new ArrayList<>();
-                    Collections.addAll(sorted, files);
+                    List<Object[]> sorted = new ArrayList<>(files.length);      // {file, is a folder}: asked once per file
+                    for (File f : files) sorted.add(new Object[]{f, f.isDirectory()});
                     sorted.sort((x, y) -> {
-                        if (x.isDirectory() != y.isDirectory()) return x.isDirectory() ? -1 : 1;
-                        return x.getName().compareToIgnoreCase(y.getName());
+                        if (!x[1].equals(y[1])) return (Boolean) x[1] ? -1 : 1;
+                        return ((File) x[0]).getName().compareToIgnoreCase(((File) y[0]).getName());
                     });
-                    for (File f : sorted) {
+                    for (Object[] it : sorted) {
                         if (entries.size() >= MAX_LIST) break;
-                        boolean d = f.isDirectory();
+                        File f = (File) it[0];
+                        boolean d = (Boolean) it[1];
                         entries.add(Json.obj("n", f.getName(), "p", f.getPath(), "d", d,
                                 "s", d ? 0 : f.length(), "m", f.lastModified() / 1000.0));
                     }
@@ -1365,6 +1460,7 @@ public final class PhoneHost {
                 long total = 0;
                 for (Object[] it : items) total += ((File) it[0]).length();
                 ch.sendJson('T', Json.obj("req", rid, "total", total, "count", items.size()));
+                boolean still = false;                    // the screen stands still: no pictures to protect
                 for (Object[] it : items) {
                     if (!alive || cancelled.contains(key)) {
                         err = CANCELLED_ERR;
@@ -1394,6 +1490,21 @@ public final class PhoneHost {
                             byte[] msg = new byte[4 + n];
                             ByteBuffer.wrap(msg).putInt((int) fid);
                             System.arraycopy(buf, 0, msg, 4, n);
+                            // File and picture share one connection. Without this the file filled it with megabytes
+                            // and the live picture came many seconds late until the download was finished.
+                            synchronized (flow) {
+                                long t0 = System.currentTimeMillis();
+                                while (alive && !cancelled.contains(key) && fileSent - fileAcked >= fileWin
+                                        && System.currentTimeMillis() - t0 < 4000) {
+                                    if (sentTimes.isEmpty() && (still || System.currentTimeMillis() - t0 >= 300)) {
+                                        still = true;                // no picture for 300 ms
+                                        break;
+                                    }
+                                    flow.wait(50);
+                                }
+                                if (!sentTimes.isEmpty()) still = false;
+                                fileSent += n;
+                            }
                             ch.send('d', msg);
                         }
                     } catch (IOException ex) {

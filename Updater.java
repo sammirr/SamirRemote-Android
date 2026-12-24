@@ -187,7 +187,7 @@ public final class Updater {
 
     private static void promptUpdate(Activity act, String ver, String local, String url, String name) {
         if (gone(act)) return;                             // the screen was closed while GitHub was asked
-        new AlertDialog.Builder(act, MainActivity.DIALOG_THEME)
+        new AlertDialog.Builder(act, Ui.dialogTheme())
                 .setTitle(L.t("Yeni versiya var: ", "New version available: ") + ver)
                 .setMessage(L.t("Sənin versiyan: ", "Your version: ") + local + L.t("\nYeni versiya: ", "\nNew version: ") + ver
                         + L.t("\n\nİndi yükləyib quraq? (Köhnənin üstünə qurulur, məlumat itmir.)",
@@ -260,7 +260,7 @@ public final class Updater {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = Ui.dp(act, 14);
         box.addView(bar, lp);
-        AlertDialog d = new AlertDialog.Builder(act, MainActivity.DIALOG_THEME)
+        AlertDialog d = new AlertDialog.Builder(act, Ui.dialogTheme())
                 .setTitle(L.t("Yenilənmə", "Update"))
                 .setView(box)
                 .setCancelable(false)
@@ -277,8 +277,15 @@ public final class Updater {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             // Android 8+: the "unknown sources" permission may be needed — the system will ask itself
             if (Build.VERSION.SDK_INT >= 26 && !act.getPackageManager().canRequestPackageInstalls()) {
-                Toast.makeText(act, L.t("Qurmaq üçün “naməlum tətbiqlərə icazə” aç, sonra yenə bas.", "To install, allow “install unknown apps”, then tap again."),
-                        Toast.LENGTH_LONG).show();
+                if (gone(act)) return;
+                new AlertDialog.Builder(act, Ui.dialogTheme())       // stays open behind Settings: come back and press "Install"
+                        .setMessage(L.t("Açılan səhifədə “naməlum tətbiqlərə icazə” aç, bura qayıt və “Qur” bas.",
+                                "On the page that opens allow “install unknown apps”, come back here and tap “Install”."))
+                        .setPositiveButton(L.t("Qur", "Install"), (d, w) -> {
+                            try { act.startActivity(i); } catch (Exception e) { toast(act, L.t("Qurmaq olmadı: ", "Couldn't install: ") + e.getMessage()); }
+                        })
+                        .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
+                        .show();
                 try {
                     act.startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                             Uri.parse("package:" + act.getPackageName())));

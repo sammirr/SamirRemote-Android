@@ -42,11 +42,26 @@ final class DeviceKey implements Trust.Signer {
     }
 
     private void load(Context c) {
-        // 1) Android Keystore
+        // 1) Android Keystore. It can fail for a moment (busy right after a restart); another key would mean another ID and
+        //    lost trust → ask a few times before the fallback, and never make a new key while there should be one.
+        SharedPreferences mark = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        for (int i = 0; i < 3; i++) {
+            if (keystore(mark, i == 2)) return;
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                break;
+            }
+        }
+        software(c);
+    }
+
+    private boolean keystore(SharedPreferences mark, boolean last) {
         try {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
             ks.load(null);
             if (!ks.containsAlias(ALIAS)) {
+                if (!last && mark.getBoolean("ks", false)) return false;
                 KeyPairGenerator g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
                 g.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
                         .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
@@ -61,11 +76,16 @@ final class DeviceKey implements Trust.Signer {
                 if (selfTest(p, pb)) {
                     priv = p;
                     pub = pb;
-                    return;
+                    if (!mark.getBoolean("ks", false)) mark.edit().putBoolean("ks", true).apply();
+                    return true;
                 }
             }
         } catch (Throwable ignored) {
         }
+        return false;
+    }
+
+    private void software(Context c) {
         // 2) fallback: a software key in the app's private storage
         try {
             SharedPreferences sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);

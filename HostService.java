@@ -57,10 +57,19 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     private final java.util.concurrent.ExecutorService clipSender = java.util.concurrent.Executors.newSingleThreadExecutor();
 
     private final Object askLock = new Object();
-    private CountDownLatch askLatch;
-    private volatile boolean askResult;
-    private volatile boolean askTrust;               // 10.2: "Trust this device" ticked with "Allow"
     private int askId;
+    private Ask ask;                                 // the question on the screen now
+
+    /** One "Allow / Deny" question; every request has its own answer. */
+    private static final class Ask {
+        final int id;
+        final CountDownLatch latch = new CountDownLatch(1);
+        volatile boolean ok, trust;                  // trust: 10.2, "Trust this device" ticked with "Allow"
+
+        Ask(int id) {
+            this.id = id;
+        }
+    }
 
     @Override
     public IBinder onBind(Intent intent) {
@@ -114,21 +123,33 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             capture.start(new MediaProjection.Callback() {
                 @Override
                 public void onStop() {
-                    main.post(() -> stopSelf());      // the user stopped it from the system
+                    // the user stopped it from the system, or (Android 15+) the phone was locked: the system then ends
+                    // screen sharing by itself. Nobody knew why the phone couldn't be reached any more → a notification.
+                    Context app = getApplicationContext();
+                    if (running) main.postDelayed(() -> {
+                        if (locked(app)) BootReceiver.notifyStart(app, L.t("Telefon kilidləndi, Android paylaşımı dayandırdı. Yenidən başlatmaq üçün toxun",
+                                "The phone was locked and Android stopped sharing. Tap to start it again"));
+                    }, 600);
+                    main.post(() -> stopSelf());
                 }
             });
             input = new PhoneInput(this);
             host = new PhoneHost(capture, input, this, HostPrefs.storage(this), () -> HostPrefs.auth(this),
                     deviceName(this), Proto.DEFAULT_PORT, Relay.myId(this));
-            input.setClipboardSink(this::sendText);
+            input.setClipboardSink(t -> sendText(t, true));
+            input.setRemoteClipHook(() -> lastSentClip = null);       // the other side has a new text → an older one of ours may go again
             host.start();
             if (AudioCapture.supported()) audio = new AudioCapture(mp, pkt -> {
                 PhoneHost hh = host;
                 if (hh != null) hh.sendAudio(pkt);
-            });
+            }, () -> main.post(() -> {                   // recording ended by itself (an error): don't leave the phone muted
+                audioActive = false;
+                applyLocalMute();
+            }));
             watchClipboard();
             instance = this;
             running = true;
+            getSystemService(NotificationManager.class).cancel(BootReceiver.NOTIF_BOOT);      // "tap to start" is out of date now
             lastError = null;
         } catch (Exception e) {
             lastError = L.t("Başlatmaq olmadı: ", "Couldn't start: ") + e.getMessage();
@@ -143,7 +164,10 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         activeClient = null;
         audioActive = false;
         applyLocalMute();                                  // 6.4: restore the sound
-        answer(askId, false);
+        synchronized (askLock) {
+            if (ask != null) ask.latch.countDown();
+            ask = null;
+        }
         if (audio != null) audio.stop();
         if (clipListener != null) {
             try {
@@ -240,18 +264,17 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     @SuppressWarnings("deprecation")
     @Override
     public boolean askApproval(String name, String ip, boolean canTrust, boolean[] trustOut) {
-        CountDownLatch latch;
-        int id;
+        final Ask a;
+        final int id;
         synchronized (askLock) {
+            if (this.ask != null) this.ask.latch.countDown();       // a newer request takes the screen → the older one gets "no" at once
             id = ++askId;
-            latch = askLatch = new CountDownLatch(1);
-            askResult = false;
-            askTrust = false;
+            a = this.ask = new Ask(id);
+            pendingAskId = id;
         }
-        pendingAskId = id;
-        String note = RemoteInputService.isEnabled(this) ? ""
+        String note = (HostPrefs.storageGranted(this) ? "\n" + filesNote() : "") + (RemoteInputService.isEnabled(this) ? ""
                 : L.t("\n(Əlçatımlılıq bağlıdır — yalnız ekranı görə biləcək, idarə edə bilməyəcək)",
-                "\n(Accessibility is off — they'll only see the screen, not control it)");
+                "\n(Accessibility is off — they'll only see the screen, not control it)"));
         // While the screen is shared Samsung/Android hide the notification's buttons —
         // so we open a big "Allow" dialog in the middle of the screen.
         Intent ask = new Intent(this, ApproveActivity.class)
@@ -312,14 +335,21 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         }
         boolean ok;
         try {
-            ok = latch.await(30, TimeUnit.SECONDS) && askResult;
+            ok = a.latch.await(30, TimeUnit.SECONDS) && a.ok;
         } catch (InterruptedException e) {
             ok = false;
         }
-        if (trustOut != null && trustOut.length > 0) trustOut[0] = ok && canTrust && askTrust;
-        nm.cancel(NOTIF_ASK);
-        pendingAskId = -1;
-        main.post(AskPanel::hide);
+        if (trustOut != null && trustOut.length > 0) trustOut[0] = ok && canTrust && a.trust;
+        synchronized (askLock) {
+            if (this.ask == a) this.ask = null;
+            if (askId == id) {                               // a newer request may already be on the screen — leave it alone
+                nm.cancel(NOTIF_ASK);
+                pendingAskId = -1;
+            }
+        }
+        main.post(() -> {
+            if (pendingAskId == -1) AskPanel.hide();
+        });
         diag(this, ok ? L.t("  ✓ icazə verildi", "  ✓ allowed") : L.t("  ✕ rədd edildi / cavab yoxdur", "  ✕ denied / no answer"));
         return ok;
     }
@@ -348,17 +378,43 @@ public class HostService extends Service implements PhoneHost.Callbacks {
 
     private void answer(int id, boolean allow, boolean trust) {
         synchronized (askLock) {
-            if (id != askId || askLatch == null) return;
-            askResult = allow;
-            askTrust = allow && trust;
-            askLatch.countDown();
-            askLatch = null;
+            if (ask == null || ask.id != id) return;
+            ask.ok = allow;
+            ask.trust = allow && trust && !deviceLocked(this);     // whoever holds the locked phone can't add a permanent device
+            ask.latch.countDown();
+            ask = null;
         }
+    }
+
+    /** Said in the "Allow" windows when the file permission is granted. */
+    static String filesNote() {
+        return L.t("Bu telefondakı fayllara da baxa və onları götürə biləcək.", "They can also open and copy the files on this phone.");
+    }
+
+    /** Locked with a PIN, pattern or fingerprint. */
+    static boolean deviceLocked(Context c) {
+        android.app.KeyguardManager k = (android.app.KeyguardManager) c.getSystemService(KEYGUARD_SERVICE);
+        return k != null && k.isDeviceLocked();
+    }
+
+    private static boolean locked(Context c) {
+        android.app.KeyguardManager k = (android.app.KeyguardManager) c.getSystemService(KEYGUARD_SERVICE);
+        android.os.PowerManager p = (android.os.PowerManager) c.getSystemService(POWER_SERVICE);
+        return k != null && k.isKeyguardLocked() || p != null && !p.isInteractive();
+    }
+
+    /** Trust was taken away from this device (null = from all): end its connection too. */
+    static void trustRemoved(String devId) {
+        HostService s = instance;
+        PhoneHost h = s != null ? s.host : null;
+        if (h != null) h.kickTrusted(devId);
     }
 
     @Override
     public void sessionStarted(String name, String ip) {
         activeClient = name;
+        ScreenCapture cap = capture;
+        if (cap != null) cap.setActive(true);
         PhoneInput in = input;
         if (in != null) in.sessionAwake(true);          // 5.4: don't let the screen turn off once connected
         Fx.play(this, Fx.INCOMING);                     // 5.6: someone connected to this phone — sound
@@ -368,6 +424,9 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     @Override
     public void sessionEnded(String name) {
         activeClient = null;
+        audioAsked = false;
+        ScreenCapture cap = capture;
+        if (cap != null) cap.setActive(false);          // nobody watches → the pictures aren't copied (battery)
         PhoneInput in = input;
         if (in != null) in.sessionAwake(false);         // 5.4: disconnected — return to the normal screen timeout
         audioActive = false;
@@ -431,15 +490,24 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         diag(this, L.t("Etibarlı cihaz qoşuldu (şifrəsiz): ", "Trusted device connected (no password): ") + name);
     }
 
+    private volatile boolean audioAsked;              // the connected device wants sound
+
+    /** Settings → Sound was changed: it counts for the running connection too. */
+    static void audioSettingChanged() {
+        HostService s = instance;
+        if (s != null && s.audioAsked) s.audioWanted(true);
+    }
+
     @Override
     public void audioWanted(boolean on) {
+        audioAsked = on;
         AudioCapture a = audio;
         if (a == null) return;
         boolean allowed = HostPrefs.audioEnabled(this)
                 && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
+        audioActive = on && allowed;
         if (on && allowed) a.start();
         else a.stop();
-        audioActive = on && allowed;
         applyLocalMute();                                  // 6.4
     }
 
@@ -647,10 +715,15 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     // ------------------------------------------------------------ phone → computer text
     /** Sends text to the controlling computer (Ctrl+C, "Share", when returning to the app). */
     boolean sendText(String text) {
+        return sendText(text, false);
+    }
+
+    /** explicit = the person did it on purpose (Ctrl+C, Share): then also a text that was sent before. */
+    boolean sendText(String text, boolean explicit) {
         PhoneHost h = host;
-        if (h == null || text == null || text.isEmpty()) return false;
-        if (input != null && text.equals(input.lastRemoteClip())) return false;   // don't send back what came from the computer
-        if (text.equals(lastSentClip) || h.activeName() == null) return false;
+        if (h == null || text == null || text.isEmpty() || h.activeName() == null) return false;
+        if (!explicit && input != null && text.equals(input.lastRemoteClip())) return false;   // don't send back what came from the computer
+        if (!explicit && text.equals(lastSentClip)) return false;
         lastSentClip = text;
         // never on the main thread: Android refuses network there — "Share → SamirBeam" crashed and copied text never arrived
         try {
@@ -663,9 +736,9 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         }
     }
 
-    static boolean shareText(String text) {
+    static boolean shareText(String text, boolean explicit) {
         HostService s = instance;
-        return s != null && s.host != null && s.host.activeName() != null && s.sendText(text);
+        return s != null && s.sendText(text, explicit);
     }
 
     /** Text copied on the phone (Android 10+ can read it only when the app is in the foreground). */

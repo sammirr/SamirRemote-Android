@@ -12,7 +12,7 @@ public class TestActivity extends Activity {
             if (moving) n++; for (int i = 0; i < 12; i++) { p.setColor(Color.HSVToColor(new float[]{i * 30, 1, 1})); float x = (n * (6 + i) + i * 97) % w; c.drawRect(x, h / 2f - 6 * 30 + i * 30, x + 90, h / 2f - 6 * 30 + i * 30 + 26, p); }
             p.setColor(Color.BLACK); p.setTextSize(60); c.drawText("picture " + n, w / 2f - 160, h / 2f + 260, p); if (moving) postInvalidateOnAnimation(); } };
         setContentView(v);
-        if (HostService.instance == null) { try { HostPrefs.setPassword(this, "test-pass-123"); } catch (Exception e) { android.util.Log.e("SBTEST", "pw", e); }
+        if (HostService.instance == null) { try { HostPrefs.setPassword(this, "test-pass-123"); HostPrefs.setMode(this, HostPrefs.MODE_PASSWORD); } catch (Exception e) { android.util.Log.e("SBTEST", "pw", e); }
             startActivityForResult(((MediaProjectionManager) getSystemService(MEDIA_PROJECTION_SERVICE)).createScreenCaptureIntent(), 5); }
     }
     protected void onNewIntent(Intent i) { moving = i.getBooleanExtra("moving", true); if (i.getBooleanExtra("one", false)) n += 7; v.invalidate(); android.util.Log.i("SBTEST", "moving " + moving + " n " + n); }

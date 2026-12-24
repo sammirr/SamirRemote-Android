@@ -278,8 +278,8 @@ public final class Proto {
             }
             s.setSoTimeout(timeoutMs);
             Map<String, Object> auth = Json.obj("mac", mac, "name", clientName, "v", PROTO_VERSION);
-            // 15.9: H.264 for a computer's screen; from another phone still JPEG, as before
-            if (canH264 && !remotePhone) auth.put("dec", java.util.Arrays.asList("jpeg", "h264"));
+            // 15.9: H.264 for a computer's screen; 16.5: for a phone's too (up to 16.4 phones had an unfinished encoder)
+            if (canH264 && (!remotePhone || Json.num(hello.get("h264v"), 0) >= 2)) auth.put("dec", java.util.Arrays.asList("jpeg", "h264"));
             if (hostTrust && !Trust.addToAuth(auth, hello, trust.me, trust.request) && trustOnly)
                 throw new ConnectError("trust_revoked", L.t("Cihaz açarı oxunmadı — şifrə ilə qoşul.", "The device key couldn't be read — connect with the password."));
             p.send('A', Json.bytes(auth));

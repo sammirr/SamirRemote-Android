@@ -92,17 +92,18 @@ final class HostPrefs {
     }
 
     static void setVideoMode(Context c, String mode) {
-        p(c).edit().putString("video_mode", mode).remove("h264_broken_at").apply();
+        p(c).edit().putString("video_mode", mode).remove("h264_broken_at2").apply();
     }
 
+    // "…2": marks of the encoder up to 16.4 no longer count
     /** In auto mode: has H.264 failed on this phone in the last 3 days? */
     static boolean h264Broken(Context c) {
-        long t = p(c).getLong("h264_broken_at", 0);
+        long t = p(c).getLong("h264_broken_at2", 0);
         return t > 0 && System.currentTimeMillis() - t < BROKEN_TTL;
     }
 
     static void markH264Broken(Context c) {
-        p(c).edit().putLong("h264_broken_at", System.currentTimeMillis()).apply();
+        p(c).edit().putLong("h264_broken_at2", System.currentTimeMillis()).apply();
     }
 
     /** Use H.264 in this session? */

@@ -1163,7 +1163,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (rtt instanceof Number) t.append(L.t(" · gecikmə ", " · latency ")).append(((Number) rtt).longValue()).append(" ms");
         if (lvl instanceof Number) t.append(L.t(" · keyfiyyət ", " · quality ")).append(((Number) lvl).longValue())
                 .append("/").append(Json.num(s.get("lvls"), 5));
-        if ("h264".equals(s.get("codec"))) t.append(" · H.264");
+        t.append("h264".equals(s.get("codec")) ? " · H.264" : " · JPEG");
         if (Json.bool(s.get("overlay_hidden")))          // 6.4: the remote phone's panel is hidden from sharing
             t.append(L.t("  ·  ⚠ Qarşı telefonun yuxarı paneli görünmür (orada Əlçatımlılığı söndürüb yenidən aç)",
                     "  ·  ⚠ The other phone's top panel isn't visible (turn its Accessibility off and on again)"));

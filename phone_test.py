@@ -30,9 +30,9 @@ class V:
         a=len(s.M); f=len(s.F); time.sleep(sec); m=s.M[a:]; ts=[x[0] for x in m]; g=max([y-x for x,y in zip(ts,ts[1:])] or [0]); st=s.S[-1] if s.S else {}
         P(what,f'H.264 {len(m)/sec:.1f}/s keys {sum(x[1] for x in m)} JPEG {(len(s.F)-f)/sec:.1f}/s {sum(len(x[4]) for x in m)*8/sec/1e6:.2f} Mbit/s sizes {sorted(set((x[2],x[3]) for x in m))} longest gap {g*1000:.0f} ms','stats',{k:st.get(k) for k in('fps','rtt','lvl','codec')},'dead',s.dead); return m
     def last(s):   # decode from the last key picture on
-        i=max(i for i,x in enumerate(s.M) if x[1]); w,h=s.M[i][2:4]; open('/tmp/l.h264','wb').write(b''.join(x[4] for x in s.M[i:])); 
+        s.M,M0=s.M,list(s.M); i=max(i for i,x in enumerate(M0) if x[1]); w,h=s.M[i][2:4]; open('/tmp/l.h264','wb').write(b''.join(x[4] for x in M0[i:])); 
         r=subprocess.run('ffmpeg -v error -y -i /tmp/l.h264 -vsync 0 -f rawvideo -pix_fmt rgb24 /tmp/l.rgb',shell=True,capture_output=True,text=True); d=open('/tmp/l.rgb','rb').read(); n=len(d)//(w*h*3)
-        if r.stderr or n!=len(s.M)-i: P('DECODE: pictures',n,'of',len(s.M)-i,r.stderr[:300])
+        if r.stderr or n!=len(M0)-i: P('DECODE: pictures',n,'of',len(M0)-i,r.stderr[:300])
         return Image.frombytes('RGB',(w,h),d[(n-1)*w*h*3:n*w*h*3])
 def corners(im): w,h=im.size; q=min(w,h)//8; return [im.getpixel(p) for p in((q,q),(w-q,q),(q,h-q),(w-q,h-q),(w//2,h//4))]
 def compare(v,tag):
@@ -42,10 +42,11 @@ try:
     v=V(); v.span(3,'start'); P('first picture after',round((v.M or v.F)[0][0]-v.t0,2),'s'); v.span(8,'moving')
     act(moving=False); compare(v,'still'); v.span(4,'still screen')
     act(moving=False,one=True); compare(v,'one_change')
+    act(moving=False,small=True) if 0 else None
     v.E(t='cfg',preset='auto'); m=v.span(1,'whole picture asked for')
     act(moving=True); v.E(t='cfg',view=[480,1000]); v.span(4,'small window'); v.E(t='cfg',view=[1600,1600])
     v.E(t='cfg',preset='low'); v.span(4,'low'); v.E(t='cfg',preset='auto'); v.span(3,'auto')
-    sh('settings put system user_rotation 1'); v.span(5,'turned'); act(moving=False); compare(v,'turned'); act(moving=True); sh('settings put system user_rotation 0'); v.span(5,'turned back'); act(moving=False); compare(v,'back'); act(moving=True)
+    sh('wm user-rotation lock 1'); v.span(5,'turned'); act(moving=False); compare(v,'turned'); act(moving=True); sh('wm user-rotation lock 0'); v.span(5,'turned back'); act(moving=False); compare(v,'back'); act(moving=True)
     v.E(t='video',ok=False); v.span(5,'viewer refuses H.264'); f=v.F[-1]; j=f[2]; img('jpeg',Image.open(io.BytesIO(j[18:18+struct.unpack('>I',j[14:18])[0]])) if j else None)
     v.ch.close(); time.sleep(2)
     for i in range(3): v=V(); v.span(4,f'connection {i+2}'); v.ch.close(); time.sleep(.3 if i else 1)

@@ -300,6 +300,8 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
     /** Puts the newest picture of the screen into the encoder (or the same one again). false = there is none yet. */
     @Override
     public boolean draw(boolean key) {
+        long d0 = System.nanoTime();
+        int nn = waiting.get();
         for (int n = waiting.getAndSet(0); n > 0; n--) {             // the older ones are left out
             screenTex.updateTexImage();
             picture = true;
@@ -310,6 +312,7 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
             b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);
             codec.setParameters(b);
         }
+        long d1 = System.nanoTime();
         screenTex.getTransformMatrix(matrix);
         GLES20.glViewport(0, 0, w, h);
         GLES20.glUseProgram(program);
@@ -324,8 +327,13 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
         EGLExt.eglPresentationTimeANDROID(dpy, target, pts * 1000);
         if (!EGL14.eglSwapBuffers(dpy, target)) throw egl("swap");
         inside.add(pts);
+        long d2 = System.nanoTime();
+        if (dn++ % 10 == 0) android.util.Log.i("SBTEST", String.format("draw: %d waiting, take %.1f ms, draw+swap %.1f ms, inside %d, last encode %.1f ms, since last draw %.1f ms", nn, (d1 - d0) / 1e6, (d2 - d1) / 1e6, inside.size(), lastEnc, (d0 - lastD) / 1e6));
+        lastD = d0;
         return true;
     }
+
+    int dn; long lastD; double lastEnc;
 
     @Override
     public int pending() {
@@ -351,6 +359,7 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
                 codec.releaseOutputBuffer(i, false);
             }
             boolean header = (bi.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0;
+            if (!header) lastEnc = (System.nanoTime() / 1000 - bi.presentationTimeUs) / 1000.0;
             if (!header) while (!inside.isEmpty() && inside.peek() <= bi.presentationTimeUs) inside.poll();
             byte[] out = d == null ? null : wire.prepare(d, key);    // the header alone gives null
             if (out != null) return out;

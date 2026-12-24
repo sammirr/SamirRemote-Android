@@ -13,5 +13,5 @@ adb install -r $APK; adb shell appops set az.samir.remote PROJECT_MEDIA allow; a
 adb logcat -c; adb shell am start -n az.samir.remote/.TestActivity; sleep 8; adb shell dumpsys activity activities | grep -m2 ResumedActivity
 adb forward tcp:5900 tcp:5900
 timeout 400 python3 phone_test.py 127.0.0.1 5900 test-pass-123 /tmp; echo "RATE exit $?"
-adb logcat -d | grep -v "EGL_emulation\|ImeTracker\|WindowManager\|AiAi\|InputM" | grep -i "SBTEST\|AndroidRuntime\|az.samir\|BufferQueue.*abandon\|EGL_\|MediaCodec.*rror" | grep -v "ActivityTaskManager\|PackageManager" | tail -60 | sed 's/^/LOGCAT /'
+adb logcat -d -s SBTEST AndroidRuntime | tail -70 | cut -c1-260 | sed 's/^/LOGCAT /'; adb shell nproc; adb shell top -b -n1 | head -14 | sed 's/^/LOGCAT /'
 adb emu kill

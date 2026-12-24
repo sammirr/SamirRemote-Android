@@ -6,7 +6,7 @@ rm -rf /tmp/x; mkdir /tmp/x; tar --exclude=./buildSrc --exclude=./.git -cf - . |
 sudo apt-get install -y -q ffmpeg >/dev/null 2>&1; pip install -q pillow --break-system-packages 2>&1 | tail -1
 API=$(cat emu_api.txt 2>/dev/null || echo 34); IMG="system-images;android-$API;google_apis;x86_64"
 yes | sdkmanager --licenses >/dev/null 2>&1; sdkmanager --install "$IMG" emulator platform-tools 2>&1 | tail -2
-echo no | avdmanager create avd -n t -k "$IMG" -d pixel_5 --force 2>&1 | tail -1
+echo no | avdmanager create avd -n t -k "$IMG" --force 2>&1 | tail -1
 nohup emulator -avd t -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -memory 3072 -cores 4 >/tmp/emu.log 2>&1 &
 sleep 20; tail -15 /tmp/emu.log; pgrep -f qemu-system || exit 1; timeout 120 adb wait-for-device || { tail -30 /tmp/emu.log; exit 1; }; for i in $(seq 90); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done; echo booted $i; sleep 15
 adb install -r $APK; adb shell appops set az.samir.remote PROJECT_MEDIA allow; adb shell pm grant az.samir.remote android.permission.POST_NOTIFICATIONS; adb shell settings put system accelerometer_rotation 0; adb shell settings put secure immersive_mode_confirmations confirmed

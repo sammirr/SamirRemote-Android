@@ -703,7 +703,7 @@ public final class PhoneHost {
         long bytes;
         // fayllar
         final Map<Long, Upload> uploads = new HashMap<>();
-        int batchCount;
+        int batchCount, batchDirs;
         final List<String> batchErrors = new ArrayList<>();
         final List<String> batchPaths = new ArrayList<>();
         final Set<Object> cancelled = Collections.synchronizedSet(new HashSet<>());
@@ -789,6 +789,8 @@ public final class PhoneHost {
             } catch (Exception ignored) {
             }
             m.put("trusted", trusted);                 // 10.2
+            m.put("marks", true);                      // 16.1: answers file marks; empty folders arrive as folders
+            m.put("dirs", true);
             return m;
         }
 
@@ -873,6 +875,12 @@ public final class PhoneHost {
         void apply(Map<String, Object> e) {
             String t = Json.text(e.get("t"), "");
             switch (t) {
+                case "mark":                               // travels with a file that is coming in: tell the viewer that it is here
+                    try {
+                        ch.sendJson('k', Json.obj("n", Json.num(e.get("n"), 0)));
+                    } catch (IOException ignored) {        // the connection is gone: the reading loop ends the session
+                    }
+                    return;
                 case "cfg": {
                     String p = Json.text(e.get("preset"), null);
                     if (p != null) {
@@ -1314,12 +1322,22 @@ public final class PhoneHost {
                 if (u.size < 0) throw new IOException(L.t("səhv ölçü", "invalid size"));
                 File inbox = storage.inbox();
                 if (!inbox.isDirectory() && !inbox.mkdirs()) throw new IOException(L.t("qovluq yaradıla bilmədi: ", "couldn't create folder: ") + inbox);
+                if (Json.bool(h.get("dir"))) {             // 16.1: an empty folder — nothing follows
+                    File dir = safeJoin(inbox, u.rel);
+                    if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException(L.t("qovluq yaradıla bilmədi: ", "couldn't create folder: ") + dir);
+                    batchDirs++;
+                    return;
+                }
                 u.fin = safeJoin(inbox, u.rel);
                 u.part = unique(new File(u.fin.getPath() + ".part"));
                 u.fh = new FileOutputStream(u.part);
             } catch (Exception ex) {
                 u.err = ex.getMessage();
                 u.fh = null;
+                if (Json.bool(h.get("dir"))) {
+                    batchErrors.add(u.rel + ": " + u.err);
+                    return;
+                }
             }
             uploads.put(fid, u);
         }
@@ -1376,10 +1394,12 @@ public final class PhoneHost {
             int count = batchCount;
             List<String> errors = new ArrayList<>(batchErrors);
             List<String> paths = new ArrayList<>(batchPaths);
+            int dirs = batchDirs;
             batchCount = 0;
+            batchDirs = 0;
             batchErrors.clear();
             batchPaths.clear();
-            ch.sendJson('Y', Json.obj("batch", h.get("batch"), "ok", errors.isEmpty(), "count", count,
+            ch.sendJson('Y', Json.obj("batch", h.get("batch"), "ok", errors.isEmpty(), "count", count, "dirs", dirs,
                     "folder", storage.inbox().getAbsolutePath(),
                     "errors", errors.size() > 20 ? errors.subList(0, 20) : errors));
             if (count > 0 || !errors.isEmpty()) cb.filesReceived(paths, count, errors);
@@ -1456,9 +1476,10 @@ public final class PhoneHost {
                 if (denied != null) throw new IOException(denied);
                 List<Object[]> items = new ArrayList<>();        // {File, rel}
                 Object ps = req.get("paths");
-                if (ps instanceof List) for (Object o : (List<?>) ps) if (o instanceof String) walk(new File((String) o), items);
+                if (ps instanceof List) for (Object o : (List<?>) ps) if (o instanceof String) walk(new File((String) o), items, Json.bool(req.get("dirs")));
+                if (items.isEmpty()) err = L.t("orada köçürüləcək heç nə tapılmadı (boşdur və ya oxunmur)", "nothing to copy was found there (empty or not readable)");
                 long total = 0;
-                for (Object[] it : items) total += ((File) it[0]).length();
+                for (Object[] it : items) if (((File) it[0]).isFile()) total += ((File) it[0]).length();
                 ch.sendJson('T', Json.obj("req", rid, "total", total, "count", items.size()));
                 boolean still = false;                    // the screen stands still: no pictures to protect
                 for (Object[] it : items) {
@@ -1468,6 +1489,10 @@ public final class PhoneHost {
                     }
                     File f = (File) it[0];
                     long fid = nextFid(), size = f.length();
+                    if (f.isDirectory()) {                 // 16.1: an empty folder
+                        ch.sendJson('D', Json.obj("req", rid, "fid", fid, "rel", it[1], "size", 0, "dir", true));
+                        continue;
+                    }
                     ch.sendJson('D', Json.obj("req", rid, "fid", fid, "rel", it[1], "size", size));
                     boolean ok = true;
                     String ferr = null;
@@ -1528,24 +1553,28 @@ public final class PhoneHost {
             return ++fidCounter;
         }
 
-        void walk(File f, List<Object[]> out) throws IOException {
+        void walk(File f, List<Object[]> out, boolean empty) throws IOException {
             if (!isUnderRoot(f)) throw new IOException(L.t("icazə yoxdur: ", "no permission: ") + f.getPath());
             if (f.isFile()) {
                 out.add(new Object[]{f, f.getName()});
             } else if (f.isDirectory()) {
                 String rootName = f.getName().isEmpty() ? "qovluq" : f.getName();
-                walkDir(f, rootName, out);
+                walkDir(f, rootName, out, empty);
             }
         }
 
-        void walkDir(File dir, String rel, List<Object[]> out) {
+        void walkDir(File dir, String rel, List<Object[]> out, boolean empty) {
             File[] files = dir.listFiles();
             if (files == null) return;
+            if (files.length == 0) {
+                if (empty) out.add(new Object[]{dir, rel});
+                return;
+            }
             List<File> sorted = new ArrayList<>();
             Collections.addAll(sorted, files);
             sorted.sort((x, y) -> x.getName().compareToIgnoreCase(y.getName()));
             for (File f : sorted) {
-                if (f.isDirectory()) walkDir(f, rel + "/" + f.getName(), out);
+                if (f.isDirectory()) walkDir(f, rel + "/" + f.getName(), out, empty);
                 else if (f.isFile()) out.add(new Object[]{f, rel + "/" + f.getName()});
             }
         }

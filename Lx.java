@@ -362,6 +362,7 @@ final class Lx {
         TR.put("connection reset (network changed)", "bağlantı sıfırlandı (ağ değişti)"); RU.put("connection reset (network changed)", "соединение сброшено (сеть изменилась)");
         TR.put("couldn't create folder", "klasör oluşturulamadı"); RU.put("couldn't create folder", "не удалось создать папку");
         TR.put("couldn't create folder: ", "klasör oluşturulamadı: "); RU.put("couldn't create folder: ", "не удалось создать папку: ");
+        TR.put("nothing to copy was found there (empty or not readable)", "orada kopyalanacak bir şey bulunamadı (boş veya okunamıyor)"); RU.put("nothing to copy was found there (empty or not readable)", "там нечего копировать (пусто или нет доступа)");
         TR.put("couldn't read the folder", "klasör okunamadı"); RU.put("couldn't read the folder", "не удалось прочитать папку");
         TR.put("couldn't rename", "yeniden adlandırılamadı"); RU.put("couldn't rename", "не удалось переименовать");
         TR.put("en text", "en text"); RU.put("en text", "en text");

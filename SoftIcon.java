@@ -115,6 +115,8 @@ final class SoftIcon extends Drawable {
             case "expand": l(6, 9.5f, 12, 15.5f, 18, 9.5f); break;
             case "sun": arc(12, 12, 4, 0, 360); rays(7.2f, 9.4f); break;
             case "shot": l(4, 8, 4, 5, 7, 4); l(17, 4, 20, 5, 20, 8); l(20, 16, 20, 19, 17, 20); l(7, 20, 4, 19, 4, 16); arc(12, 12, 3.2f, 0, 360); break;
+            case "paneldown": box(4, 3.5f, 16, 17, 3.5f); l(4, 15.5f, 20, 15.5f); l(9, 8, 12, 11, 15, 8); break;
+            case "panelup": box(4, 3.5f, 16, 17, 3.5f); l(4, 15.5f, 20, 15.5f); l(9, 11, 12, 8, 15, 11); break;
             case "power": arc(12, 12.5f, 7.5f, -52, 284); l(12, 3.5f, 12, 11.5f); break;
             case "fit": l(4, 9, 4, 4, 9, 4); l(15, 4, 20, 4, 20, 9); l(20, 15, 20, 20, 15, 20); l(9, 20, 4, 20, 4, 15); break;
             case "tasks": l(4, 5, 4, 19, 20, 19); l(8.5f, 15.5f, 8.5f, 12.5f); l(12.5f, 15.5f, 12.5f, 8); l(16.5f, 15.5f, 16.5f, 10.5f); break;

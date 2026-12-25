@@ -41,7 +41,6 @@ final class ViewerBar {
     private final LinearLayout bars;                     // key panel + bar
     private final FrameLayout top;                       // upright: name and cross over the picture
     private final LinearLayout info;                     // details and warnings
-    private final FrameLayout handle;                    // what is left of a hidden bar
     private final LinearLayout details;
     private final TextView warning;
     private final List<TextView> mods = new ArrayList<>();
@@ -49,6 +48,8 @@ final class ViewerBar {
     private final List<LinearLayout> buttons = new ArrayList<>();
     private LinearLayout panel;                          // the keys, null = closed
     private View scrim, sheet;
+    private View pill;
+    private ImageView hider;                             // 17.0, phone: the round button beside the cross that closes and opens the bar
     private TextView pillName, pillMs, pillDot;
 
     private boolean phone, land, shown, hidden, keyboard, detailsOpen;
@@ -88,11 +89,6 @@ final class ViewerBar {
         info.addView(warning, wl);
         stage.addView(info);
 
-        handle = new FrameLayout(a);
-        handle.setOnTouchListener(new Swipe(false, this::unhide));
-        handle.setContentDescription(L.t("Düymələri göstər", "Show the buttons"));
-        handle.setVisibility(View.GONE);
-        outer.addView(handle);
         hidden = prefs().getBoolean("dock_hidden", false);
         layout();
     }
@@ -149,10 +145,9 @@ final class ViewerBar {
     /** The other side is a phone: the picture fills the screen, the bar lies over it and can be hidden. */
     void setPhone(boolean on) {
         phone = on;
-        if (on && !prefs().getBoolean("dock_hint", false)) {
-            prefs().edit().putBoolean("dock_hint", true).apply();
-            Toast.makeText(a, L.t("Paneli kənara çək — gizlənər. Kiçik xəttə toxun — qayıdar",
-                    "Swipe the bar away to hide it. Tap the small line to bring it back"), Toast.LENGTH_LONG).show();
+        if (on && !prefs().getBoolean("dock_hint2", false)) {
+            prefs().edit().putBoolean("dock_hint2", true).apply();
+            Toast.makeText(a, L.t("X-in yanındakı düymə paneli bağlayır və açır", "The button beside the X closes and opens the bar"), Toast.LENGTH_LONG).show();
         }
         layout();
     }
@@ -266,22 +261,13 @@ final class ViewerBar {
         il.rightMargin = land && phone ? dp(84) : dp(12);
         info.setLayoutParams(il);
 
-        FrameLayout.LayoutParams hl = land ? new FrameLayout.LayoutParams(dp(26), dp(150), Gravity.RIGHT | Gravity.CENTER_VERTICAL)
-                : new FrameLayout.LayoutParams(dp(150), dp(26), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        handle.setLayoutParams(hl);
-        handle.removeAllViews();
-        View line = new View(a);
-        GradientDrawable lg = Ui.round(a, 0xF2FFFFFF, 4);
-        lg.setStroke(dp(1), 0x66000000);
-        line.setBackground(lg);
-        FrameLayout.LayoutParams ll = land ? new FrameLayout.LayoutParams(dp(6), dp(66), Gravity.RIGHT | Gravity.CENTER_VERTICAL)
-                : new FrameLayout.LayoutParams(dp(66), dp(6), Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        ll.rightMargin = land ? dp(6) : 0;
-        ll.bottomMargin = land ? 0 : dp(6);
-        handle.addView(line, ll);
-
         top.removeAllViews();
+        pill = null;
+        hider = null;
         pillName = pillMs = pillDot = null;
+        bars.animate().cancel();
+        bars.setTranslationX(0);
+        bars.setTranslationY(0);
         if (!land) top();
         dock();
         if (panel != null) openPanel();
@@ -293,10 +279,12 @@ final class ViewerBar {
 
     private void apply() {
         boolean out = phone && hidden;
-        bars.setVisibility(shown && !out ? View.VISIBLE : View.GONE);
-        top.setVisibility(shown && !out && !land ? View.VISIBLE : View.GONE);
+        // sideways the cross and the button stand in the bar's own column, so what is left of it stays
+        bars.setVisibility(shown && (land || !out) ? View.VISIBLE : View.GONE);
+        top.setVisibility(shown && !land ? View.VISIBLE : View.GONE);
+        if (pill != null) pill.setVisibility(out ? View.GONE : View.VISIBLE);
         info.setVisibility(shown && !out ? View.VISIBLE : View.GONE);
-        handle.setVisibility(shown && out ? View.VISIBLE : View.GONE);
+        paintHider();
         details.setVisibility(detailsOpen ? View.VISIBLE : View.GONE);
     }
 
@@ -306,38 +294,70 @@ final class ViewerBar {
         prefs().edit().putBoolean("dock_hidden", true).apply();
         detailsOpen = false;
         closePanel();
+        if (land) {
+            outer.post(this::redock);                      // it may come from a finger that still is on the column
+            return;
+        }
         if (!moving()) {
             apply();
             return;
         }
-        top.setVisibility(View.GONE);
+        pill.setVisibility(View.GONE);
         info.setVisibility(View.GONE);
-        bars.animate().translationX(land ? bars.getWidth() : 0).translationY(land ? 0 : bars.getHeight()).setDuration(170).withEndAction(() -> {
-            bars.setTranslationX(0);
+        paintHider();
+        bars.animate().translationY(bars.getHeight()).setDuration(170).withEndAction(() -> {
             bars.setTranslationY(0);
             apply();
         }).start();
+    }
+
+    private void redock() {
+        if (land) dock();                                  // turned back in the meantime: layout() has done it
+        apply();
     }
 
     private void unhide() {
         if (!hidden) return;
         hidden = false;
         prefs().edit().putBoolean("dock_hidden", false).apply();
+        if (land) {
+            outer.post(this::redock);
+            return;
+        }
         bars.animate().cancel();
         apply();
         if (!moving()) {
-            bars.setTranslationX(0);
             bars.setTranslationY(0);
             return;
         }
-        bars.setTranslationX(land ? dp(80) : 0);
-        bars.setTranslationY(land ? 0 : dp(84));
-        bars.animate().translationX(0).translationY(0).setDuration(170).withEndAction(null).start();
+        bars.setTranslationY(dp(84));
+        bars.animate().translationY(0).setDuration(170).withEndAction(null).start();
+    }
+
+    /** Dark with an arrow down = the bar is there, in the theme's colour with an arrow up = it is closed. */
+    private void paintHider() {
+        if (hider == null) return;
+        GradientDrawable g = Ui.round(a, hidden ? Ui.ACCENT : (Ui.CARD & 0xFFFFFF) | 0xF5000000, 17);
+        g.setStroke(Math.max(1, dp(1)), hidden ? Ui.ACCENT : Ui.BORDER);
+        hider.setBackground(new RippleDrawable(ColorStateList.valueOf((Ui.ACCENT & 0xFFFFFF) | 0x66000000), g, null));
+        hider.setImageDrawable(new SoftIcon(a, hidden ? "panelup" : "paneldown", 20, hidden ? Ui.ACCENT_DARK : Ui.TEXT));
+        hider.setContentDescription(hidden ? L.t("Paneli aç", "Open the bar") : L.t("Paneli bağla", "Close the bar"));
+    }
+
+    private View hider() {
+        hider = icon("paneldown", 20, Ui.TEXT);
+        hider.setOnClickListener(v -> {
+            if (hidden) unhide();
+            else hide();
+        });
+        paintHider();
+        return hider;
     }
 
     // ------------------------------------------------------------------------------------------------ the top: name, delay, cross
     private void top() {
         LinearLayout pill = new LinearLayout(a);
+        this.pill = pill;
         pill.setGravity(Gravity.CENTER_VERTICAL);
         pill.setBackground(box(17));
         pill.setPadding(dp(12), 0, dp(10), 0);
@@ -346,7 +366,7 @@ final class ViewerBar {
         pillName = label(name, 13, Ui.TEXT);
         pillName.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         pillName.setPadding(dp(7), 0, 0, 0);
-        pillName.setMaxWidth(Math.max(dp(90), a.getResources().getDisplayMetrics().widthPixels - dp(200)));
+        pillName.setMaxWidth(Math.max(dp(phone ? 48 : 90), a.getResources().getDisplayMetrics().widthPixels - dp(phone ? 250 : 200)));
         pill.addView(pillName);
         pillMs = label("", 13, Ui.MUTED);
         pillMs.setVisibility(View.GONE);
@@ -365,6 +385,12 @@ final class ViewerBar {
         cl.rightMargin = dp(12);
         cl.topMargin = topEdge();
         top.addView(cross(), cl);
+        if (phone) {
+            FrameLayout.LayoutParams bl = new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.RIGHT);
+            bl.rightMargin = dp(12 + 34 + 10);
+            bl.topMargin = topEdge();
+            top.addView(hider(), bl);
+        }
         pillText();
     }
 
@@ -435,6 +461,10 @@ final class ViewerBar {
         if (dockView != null) detach(dockView);
         items = new LinearLayout(a);
         buttons.clear();
+        if (land && phone && hidden) {
+            left();
+            return;
+        }
         if (land && keyboard) {
             small();
             return;
@@ -448,7 +478,7 @@ final class ViewerBar {
         if (!land) {
             items.setBackground(box(21));
             items.setPadding(dp(5), dp(4), dp(5), dp(4));
-            items.setOnTouchListener(new Swipe(true, this::hide));
+            items.setOnTouchListener(new Swipe());
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dockWidth(), -2);
             lp.topMargin = dp(6);
             lp.bottomMargin = dp(phone ? 12 : 8);
@@ -462,6 +492,7 @@ final class ViewerBar {
         col.setBackground(box(19));
         col.setPadding(dp(4), dp(6), dp(4), dp(4));
         col.addView(cross(), new LinearLayout.LayoutParams(dp(34), dp(34)));
+        if (phone) col.addView(hider(), under());
         LinearLayout p = new LinearLayout(a);
         p.setGravity(Gravity.CENTER);
         pillDot = label("●", 7, dotColor);
@@ -474,44 +505,84 @@ final class ViewerBar {
         col.addView(p, new LinearLayout.LayoutParams(-1, dp(26)));
         pillText();
         col.addView(items, new LinearLayout.LayoutParams(-1, 0, 1));
-        col.setOnTouchListener(new Swipe(true, this::hide));
-        Column sc = new Column(a, dp(34 + 26 + 10 + 5 * 53));
+        col.setOnTouchListener(new Swipe());
+        Column sc = new Column(a, dp(34 + 26 + 10 + 5 * 53 + (phone ? 42 : 0)));
         sc.addView(col, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(70), -2);
         lp.leftMargin = lp.rightMargin = dp(4);
+        if (phone) edge(lp);
         dockView = sc;
         bars.addView(sc, lp);
     }
 
-    /** Sideways with the keyboard open there is no height for a column: two by three, only the pictures. */
+    private LinearLayout.LayoutParams under() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        lp.topMargin = dp(8);
+        return lp;
+    }
+
+    /** At the top, so that the cross and the button are at the same place whether the bar is open or closed. */
+    private void edge(LinearLayout.LayoutParams lp) {
+        lp.gravity = Gravity.TOP;
+        lp.topMargin = lp.bottomMargin = dp(6);
+    }
+
+    /** Sideways, bar closed: only the cross and the button that opens it. */
+    private void left() {
+        pillName = pillMs = pillDot = null;
+        items = null;
+        LinearLayout col = new LinearLayout(a);
+        col.setOrientation(LinearLayout.VERTICAL);
+        col.setGravity(Gravity.CENTER_HORIZONTAL);
+        col.setPadding(dp(4), dp(6), dp(4), dp(4));
+        col.addView(cross(), new LinearLayout.LayoutParams(dp(34), dp(34)));
+        col.addView(hider(), under());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(70), -2);
+        lp.leftMargin = lp.rightMargin = dp(4);
+        edge(lp);
+        dockView = col;
+        bars.addView(col, lp);
+    }
+
+    /** Sideways with the keyboard open there is no height for a column: a small block, only the pictures. */
     private void small() {
         pillName = pillMs = pillDot = null;
         items.setOrientation(LinearLayout.VERTICAL);
         items.setBackground(box(17));
         items.setPadding(dp(3), dp(3), dp(3), dp(3));
-        LinearLayout r = null;
+        // a phone has the button of the bar too: two rows of four, the cross and that button at the right end
+        int cols = phone ? 4 : 2, rows = phone ? 2 : 3, n = 0;
         List<String> o = order();
-        for (int i = 0; i < 6; i++) {
-            if (i % 2 == 0) items.addView(r = new LinearLayout(a), new LinearLayout.LayoutParams(-1, 0, 1));
-            if (i == 5) {
-                ImageView x = icon("close", 19, Ui.DANGER_TEXT);
-                x.setBackground(touch(0, 12));
-                x.setContentDescription(L.t("Bağlantını kəs", "Disconnect"));
-                x.setOnClickListener(v -> a.askClose());
-                r.addView(x, new LinearLayout.LayoutParams(0, -1, 1));
-                continue;
+        for (int y = 0; y < rows; y++) {
+            LinearLayout r = new LinearLayout(a);
+            items.addView(r, new LinearLayout.LayoutParams(-1, 0, 1));
+            for (int x = 0; x < cols; x++) {
+                View v;
+                if (x == cols - 1 && y == (phone ? 0 : rows - 1)) {
+                    ImageView c = icon("close", 19, Ui.DANGER_TEXT);
+                    c.setBackground(touch(0, 12));
+                    c.setContentDescription(L.t("Bağlantını kəs", "Disconnect"));
+                    c.setOnClickListener(w -> a.askClose());
+                    v = c;
+                } else if (phone && x == cols - 1) {
+                    FrameLayout c = new FrameLayout(a);
+                    c.addView(hider(), new FrameLayout.LayoutParams(dp(34), dp(34), Gravity.CENTER));
+                    v = c;
+                } else if (n < o.size()) {
+                    LinearLayout b = button(o.get(n++));
+                    b.getChildAt(1).setVisibility(View.GONE);
+                    b.setOnTouchListener(null);            // nothing to move or to swipe here
+                    buttons.add(b);
+                    v = b;
+                } else v = new View(a);
+                r.addView(v, new LinearLayout.LayoutParams(0, -1, 1));
             }
-            final String k = o.get(i);
-            LinearLayout b = button(k);
-            b.getChildAt(1).setVisibility(View.GONE);
-            b.setOnTouchListener(null);                    // nothing to move or to swipe here
-            buttons.add(b);
-            r.addView(b, new LinearLayout.LayoutParams(0, -1, 1));
         }
-        Column c = new Column(a, dp(126));
+        Column c = new Column(a, dp(phone ? 90 : 126));
         c.addView(items, new FrameLayout.LayoutParams(-1, -1));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(92), -2);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(phone ? 176 : 92), -2);
         lp.leftMargin = lp.rightMargin = dp(4);
+        if (phone) edge(lp);
         dockView = c;
         bars.addView(c, lp);
     }
@@ -590,39 +661,17 @@ final class ViewerBar {
         refresh();
     }
 
-    /** Swipe towards the edge of the screen (away = true) or from it; a tap counts only for the small line. */
+    /** Swipe towards the edge of the screen: closes the bar (phone). */
     private final class Swipe implements View.OnTouchListener {
-        private final boolean away;
-        private final Runnable done;
         private float x, y;
-        private boolean fired;
-
-        Swipe(boolean away, Runnable done) {
-            this.away = away;
-            this.done = done;
-        }
 
         @Override
         public boolean onTouch(View v, MotionEvent e) {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    x = e.getRawX();
-                    y = e.getRawY();
-                    fired = false;
-                    return true;
-                case MotionEvent.ACTION_MOVE:
-                    float d = land ? e.getRawX() - x : e.getRawY() - y;
-                    if (!fired && (away ? d : -d) > dp(22)) {
-                        fired = true;
-                        done.run();
-                    }
-                    return true;
-                case MotionEvent.ACTION_UP:
-                    if (!fired && !away) done.run();
-                    return true;
-                default:
-                    return true;
-            }
+            if (e.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                x = e.getRawX();
+                y = e.getRawY();
+            } else if (e.getActionMasked() == MotionEvent.ACTION_MOVE && (land ? e.getRawX() - x : e.getRawY() - y) > dp(22)) hide();
+            return true;
         }
     }
 
@@ -657,6 +706,7 @@ final class ViewerBar {
             b.setTranslationX(0);
             b.setTranslationY(0);
             b.setTranslationZ(0);
+            if (items == null || items.indexOfChild(b) < 0) return;      // the screen was turned meanwhile
             StringBuilder s = new StringBuilder();
             for (int i = 0; i < items.getChildCount(); i++) s.append(i > 0 ? "," : "").append(items.getChildAt(i).getTag());
             prefs().edit().putString(phone ? "dock_phone" : "dock_pc", s.toString()).apply();
@@ -675,6 +725,7 @@ final class ViewerBar {
                     return true;
                 case MotionEvent.ACTION_MOVE:
                     if (dragging) {
+                        if (items == null || items.indexOfChild(b) < 0) return true;
                         float d = land ? dy : dx;
                         int size = land ? b.getHeight() : b.getWidth(), at = items.indexOfChild(b), to = d > size * 0.6f ? at + 1 : d < -size * 0.6f ? at - 1 : at;
                         if (to != at && to >= 0 && to < items.getChildCount()) {

@@ -12,6 +12,9 @@ final class Lx {
     static final Map<String, String> TR = new HashMap<>();
     static final Map<String, String> RU = new HashMap<>();
     static {
+        TR.put("Close the bar", "Paneli kapat"); RU.put("Close the bar", "Закрыть панель");
+        TR.put("Open the bar", "Paneli aç"); RU.put("Open the bar", "Открыть панель");
+        TR.put("The button beside the X closes and opens the bar", "X'in yanındaki düğme paneli kapatır ve açar"); RU.put("The button beside the X closes and opens the bar", "Кнопка рядом с X закрывает и открывает панель");
         TR.put(" / s", " / sn"); RU.put(" / s", " / с");
         TR.put("About the connection", "Bağlantı hakkında"); RU.put("About the connection", "О соединении");
         TR.put("Apps", "Uygulamalar"); RU.put("Apps", "Недавние");
@@ -27,9 +30,7 @@ final class Lx {
         TR.put("Screenshot", "Ekran görüntüsü"); RU.put("Screenshot", "Снимок экрана");
         TR.put("Send text", "Metni gönder"); RU.put("Send text", "Отправить текст");
         TR.put("Shortcuts", "Kısayollar"); RU.put("Shortcuts", "Сочетания");
-        TR.put("Show the buttons", "Düğmeleri göster"); RU.put("Show the buttons", "Показать кнопки");
         TR.put("Speed", "Hız"); RU.put("Speed", "Скорость");
-        TR.put("Swipe the bar away to hide it. Tap the small line to bring it back", "Paneli kenara çek — gizlenir. Küçük çizgiye dokun — geri gelir"); RU.put("Swipe the bar away to hide it. Tap the small line to bring it back", "Смахни панель к краю — она скроется. Нажми на маленькую линию — вернётся");
         TR.put("Text", "Metin"); RU.put("Text", "Текст");
         TR.put("Volume", "Ses düzeyi"); RU.put("Volume", "Громкость");
         TR.put("Volume down", "Sesi azalt"); RU.put("Volume down", "Тише");

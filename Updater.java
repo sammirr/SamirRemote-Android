@@ -25,7 +25,6 @@ import java.util.Map;
  */
 public final class Updater {
     static final String REPO = "sammirr/port2port-Android";
-    private static final String OLD_REPO = "sammirr/SamirRemote-Android";      // until the repository is renamed on GitHub
     // GitHub's own number: the same whatever the repository is called
     private static final String API = "https://api.github.com/repositories/1479791676/releases/latest";
     private static final String LIST = "https://api.github.com/repositories/1479791676/releases?per_page=15";
@@ -55,13 +54,8 @@ public final class Updater {
      *  …/releases/tag/&lt;version&gt;; the workflow names the file port2port-&lt;version&gt;.apk.
      *  {version, apkUrl, apkName} or null. */
     private static String[] webLatest() {
-        String[] r = webLatest(REPO);
-        return r != null ? r : webLatest(OLD_REPO);
-    }
-
-    private static String[] webLatest(String repo) {
         try {
-            HttpURLConnection c = (HttpURLConnection) new URL("https://github.com/" + repo + "/releases/latest").openConnection();
+            HttpURLConnection c = (HttpURLConnection) new URL("https://github.com/" + REPO + "/releases/latest").openConnection();
             c.setInstanceFollowRedirects(false);
             c.setRequestProperty("User-Agent", "port2port");
             c.setUseCaches(false);
@@ -79,7 +73,7 @@ public final class Updater {
             String ver = tag.replaceFirst("^[vV]", "");
             if (ver.isEmpty() || !ver.matches("[0-9][0-9.]*")) return null;
             String name = "port2port-" + ver + ".apk";
-            return new String[]{ver, "https://github.com/" + repo + "/releases/download/" + Uri.encode(tag) + "/" + name, name};
+            return new String[]{ver, "https://github.com/" + REPO + "/releases/download/" + Uri.encode(tag) + "/" + name, name};
         } catch (Exception e) {
             return null;
         }

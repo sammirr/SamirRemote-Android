@@ -24,7 +24,7 @@ import java.util.Map;
  *                       (up to 16.7 also "trust_req": the visitor asked to be trusted. Never sent and never obeyed since 16.8:
  *                       only the owner of the controlled device decides, in its "Allow" window)
  *       signed text:    "port2port-trust-v2\n" + nonce hex + "\n" + hid
- *                       ("sig": 2 in N = the host knows this text; without it — a host up to 18.0 — the old first line)
+ *                       ("sig": 2 in N = the version of this text)
  *   H (host → client):  "trusted": true
  *   X code "trust_revoked": "trusted, no password" tried, but the host doesn't trust it (any more).
  *
@@ -33,7 +33,7 @@ import java.util.Map;
 final class Trust {
     private Trust() {}
 
-    static final String PREFIX = "port2port-trust-v2", OLD_PREFIX = "SamirBeam-trust-v1";
+    static final String PREFIX = "port2port-trust-v2";
     static final int MAX_ENTRIES = 200;
 
     /** This device's own key. */
@@ -48,10 +48,8 @@ final class Trust {
         void save(String json);
     }
 
-    static byte[] message(String nonceHex, String hid) { return message(PREFIX, nonceHex, hid); }
-
-    static byte[] message(String prefix, String nonceHex, String hid) {
-        return (prefix + "\n" + (nonceHex == null ? "" : nonceHex.toLowerCase(Locale.ROOT)) + "\n" + (hid == null ? "" : hid))
+    static byte[] message(String nonceHex, String hid) {
+        return (PREFIX + "\n" + (nonceHex == null ? "" : nonceHex.toLowerCase(Locale.ROOT)) + "\n" + (hid == null ? "" : hid))
                 .getBytes(StandardCharsets.UTF_8);
     }
 
@@ -286,8 +284,7 @@ final class Trust {
             t.triedTrustOnly = Json.text(req.get("mac"), "").isEmpty();
             t.kind = "phone".equals(req.get("dkind")) ? "phone" : "pc";
             byte[] pub = unhexOrNull(pubHex), sig = unhexOrNull(sigHex);
-            if (pub == null || sig == null || !(verify(pub, sig, message(nonceHex, hid))
-                    || verify(pub, sig, message(OLD_PREFIX, nonceHex, hid)))) return t;       // a visitor with a version up to 18.0
+            if (pub == null || sig == null || !verify(pub, sig, message(nonceHex, hid))) return t;
             t.valid = true;
             t.pubHex = Proto.hex(pub);
             t.devId = idOf(pub);
@@ -303,7 +300,7 @@ final class Trust {
         if (hid.isEmpty()) return false;
         try {
             byte[] pub = me.pub();
-            byte[] sig = me.sign(message(Json.num(hello.get("sig"), 1) >= 2 ? PREFIX : OLD_PREFIX, Json.text(hello.get("nonce"), ""), hid));
+            byte[] sig = me.sign(message(Json.text(hello.get("nonce"), ""), hid));
             a.put("dpub", Proto.hex(pub));
             a.put("dsig", Proto.hex(sig));
             a.put("dkind", "phone");

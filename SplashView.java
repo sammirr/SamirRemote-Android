@@ -64,7 +64,7 @@ final class SplashView extends FrameLayout implements TextureView.SurfaceTexture
     private void open() {
         try {
             player = new MediaPlayer();
-            try (AssetFileDescriptor fd = getResources().openRawResourceFd(R.raw.splash)) {
+            try (AssetFileDescriptor fd = getResources().openRawResourceFd(TestActivity.broken ? R.raw.broken : R.raw.splash)) {
                 player.setDataSource(fd.getFileDescriptor(), fd.getStartOffset(), fd.getLength());
             }
             player.setVolume(0, 0);
@@ -85,6 +85,7 @@ final class SplashView extends FrameLayout implements TextureView.SurfaceTexture
     }
 
     private void play() {
+        android.util.Log.i("SBTEST", "play? prepared " + prepared + " surface " + (surface != null)); if (TestActivity.slow) return;
         if (over || running || !prepared || surface == null || player == null) return;
         try {
             player.start();
@@ -112,7 +113,7 @@ final class SplashView extends FrameLayout implements TextureView.SurfaceTexture
     @Override
     public void onSurfaceTextureUpdated(SurfaceTexture t) {   // a frame is on the screen
         if (visible || !running || over) return;
-        visible = true;
+        visible = true; android.util.Log.i("SBTEST", "first frame");
         startSound();
         removeCallbacks(noFilm);
         edges.covered = false;
@@ -146,7 +147,7 @@ final class SplashView extends FrameLayout implements TextureView.SurfaceTexture
 
     // ---------------------------------------------------------------- the still picture
     private void showStill() {
-        if (over || still != null) return;
+        if (over || still != null) return; android.util.Log.i("SBTEST", "STILL " + waited);
         removeCallbacks(noFilm);
         removeCallbacks(finish);
         close();
@@ -165,7 +166,7 @@ final class SplashView extends FrameLayout implements TextureView.SurfaceTexture
     }
 
     private void done() {
-        if (over) return;
+        if (over) return; android.util.Log.i("SBTEST", "done");
         stop();
         end.run();
     }

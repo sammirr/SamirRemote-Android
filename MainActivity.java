@@ -37,7 +37,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onCreate(Bundle b) {
-        super.onCreate(b);
+        super.onCreate(b); android.util.Log.i("SBTEST", "main onCreate");
         L.load(this);
         Ui.loadTheme(this);
         builtMode = Ui.themeMode; builtAccent = Ui.accentIndex; builtEn = L.isEn();

@@ -104,7 +104,7 @@ final class WorldView extends View {
 
     /** Half-transparent card for this screen: the background shines through, the edge catches the light. */
     Glass glass(int color, float radiusDp, int stroke) {
-        Glass g = new Glass(color, radiusDp * dp, stroke);
+        Glass g = new Glass(color, (light ? Math.max(18, radiusDp) : radiusDp) * dp, stroke);
         glass.add(g);
         return g;
     }
@@ -284,14 +284,14 @@ final class WorldView extends View {
         int n = 28;
         int[] c = new int[n + 1];
         float[] p = new float[n + 1];
-        int inner = mix(main, deep, 0.6f);
+        int inner = light ? main : mix(main, deep, 0.6f);
         for (int i = 0; i <= n; i++) {
             float from = R - g3 * 3.2f, r = i == 0 ? 0 : from + (end - from) * (i - 1) / (n - 1), d = r - R;
             p[i] = r / end;
-            c[i] = i == 0 ? alpha(inner, 0) : i == n ? alpha(main, 0) : d <= 0 ? alpha(inner, 0.27f * (float) Math.exp(d / g3)) : alpha(main, 0.30f * (float) Math.exp(-d / g1));
+            c[i] = i == 0 ? alpha(inner, light ? 0.10f : 0) : i == n ? alpha(main, 0) : d <= 0 ? alpha(inner, (light ? 0.10f : 0) + (light ? 0.14f : 0.27f) * (float) Math.exp(d / g3)) : alpha(main, (light ? 0.18f : 0.30f) * (float) Math.exp(-d / g1));
         }
         sky.setShader(new RadialGradient(gx, gy, end, c, p, Shader.TileMode.CLAMP));
-        spot.setShader(soft(main, 0.34f));
+        spot.setShader(soft(main, light ? 0.14f : 0.34f));
         glow.setShader(soft(main, light ? 0.42f : 0.50f));
         glow2.setShader(soft(deep, light ? 0.24f : 0.34f));
         silkShader = new LinearGradient(-1, 0, 1, 0,
@@ -329,7 +329,7 @@ final class WorldView extends View {
         long t0 = System.nanoTime();
         if (lightX == 0) moveLight();
         try {
-            drawTitleLight(cv, getWidth());
+            if (!light) drawTitleLight(cv, getWidth());           // 16.7: the title of the light theme stands on a plain page
             drawGlobe(cv);
         } catch (RuntimeException e) {                            // a decoration must never close the app
             android.util.Log.e("SamirBeam", "world", e);
@@ -396,9 +396,9 @@ final class WorldView extends View {
             rim = new SweepGradient(gx, gy, c, null);
         }
         line.setShader(rim);
-        for (int i = 0; i < 3; i++) {
+        for (int i = light ? 2 : 0; i < 3; i++) {                 // light theme: a thin clean edge without the neon glow
             line.setStrokeWidth((i == 0 ? 6.5f : i == 1 ? 3.4f : 1.4f) * dp);
-            line.setAlpha(i == 0 ? 45 : i == 1 ? 80 : 215);
+            line.setAlpha(i == 0 ? 45 : i == 1 ? 80 : light ? 120 : 215);
             cv.drawCircle(gx, gy, R, line);
         }
         line.setShader(null);
@@ -419,7 +419,7 @@ final class WorldView extends View {
         for (int b = 0; b < LEVELS; b++) {
             if (levelN[b] == 0) continue;
             float a = (b + 0.5f) / LEVELS;
-            pts.setColor(alpha(mix(main, hot, Math.max(0, a - 0.5f) * 1.2f), a * 0.92f));
+            pts.setColor(alpha(mix(main, hot, Math.max(0, a - 0.5f) * 1.2f), a * (light ? 0.55f : 0.92f)));     // light theme: calm behind the texts
             pts.setStrokeWidth((1.15f + 0.75f * a) * dp);
             cv.drawPoints(level[b], 0, levelN[b], pts);
         }
@@ -518,7 +518,7 @@ final class WorldView extends View {
 
         /** See-through over the globe, solid when there is nothing behind the card. */
         void look() {
-            body.setColor(alpha(color, !on ? 1 : light ? 0.86f : 0.80f));
+            body.setColor(alpha(color, !on || light ? 1 : 0.80f));
             invalidateSelf();
         }
 
@@ -543,6 +543,7 @@ final class WorldView extends View {
         }
 
         void lit(float screenX) {
+            if (light) return;                                    // no lines at the edge there, a shadow instead
             Callback cb = getCallback();
             if (!(cb instanceof View) || !((View) cb).isShown()) return;
             ((View) cb).getLocationInWindow(at);
@@ -556,6 +557,10 @@ final class WorldView extends View {
         public void draw(Canvas cv) {
             float h = edge.getStrokeWidth() / 2;
             r.set(getBounds());
+            if (light) {
+                cv.drawRoundRect(r, radius, radius, body);
+                return;
+            }
             r.inset(h, h);
             cv.drawRoundRect(r, radius, radius, body);
             cv.drawRoundRect(r, radius, radius, edge);
@@ -566,7 +571,7 @@ final class WorldView extends View {
             cv.drawRoundRect(r, radius, radius, shine);
         }
 
-        @Override public void getOutline(android.graphics.Outline o) { o.setRoundRect(getBounds(), radius); o.setAlpha(0); }
+        @Override public void getOutline(android.graphics.Outline o) { o.setRoundRect(getBounds(), radius); o.setAlpha(light ? 1 : 0); }
         @Override public void setAlpha(int a) { }
         @Override public void setColorFilter(ColorFilter f) { }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }

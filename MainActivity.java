@@ -73,12 +73,16 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         int p = Ui.dp(this, 14);
         root.setPadding(p, p, p, p);
+        if (Ui.soft()) {                                     // the shadows of the cards
+            root.setClipChildren(false);
+            root.setClipToPadding(false);
+        }
         scroll.addView(root);
 
         // header
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, "", 22, Ui.TEXT, true);
+        TextView title = Ui.text(this, "", Ui.soft() ? 26 : 22, Ui.TEXT, true);
         title.setText(Ui.brand());
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         Runnable place = () -> {
@@ -90,12 +94,22 @@ public class MainActivity extends Activity {
         scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> place.run());
         TextView help = Ui.text(this, "  ?  ", 18, Ui.MUTED, true);
         help.setOnClickListener(v -> showHelp());
-        head.addView(help);
+        if (!Ui.soft()) head.addView(help);
         TextView gear = Ui.text(this, "  ⚙  ", 20, Ui.MUTED, false);
         gear.setOnClickListener(v -> openSettings());     // language, theme and all options moved here
-        head.addView(gear);
+        if (!Ui.soft()) head.addView(gear);
+        else {
+            for (String s : new String[]{"help", "gear"}) {
+                View t = Ui.lift(Ui.iconTile(this, s, 42, Ui.CARD, Ui.TEXT), 2);
+                t.setContentDescription(s.equals("gear") ? L.t("Ayarlar", "Settings") : "?");
+                t.setOnClickListener(v -> { if (s.equals("gear")) openSettings(); else showHelp(); });
+                ((LinearLayout.LayoutParams) t.getLayoutParams()).leftMargin = Ui.dp(this, 9);
+                head.addView(t);
+            }
+            head.setClipChildren(false);
+        }
         root.addView(head);
-        TextView sub = Ui.text(this, L.t("Telefondan kompüteri və telefonu idarə et", "Control a computer or phone from your phone"), 11.5f, Ui.MUTED, false);
+        TextView sub = Ui.text(this, L.t("Telefondan kompüteri və telefonu idarə et", "Control a computer or phone from your phone"), Ui.soft() ? 13 : 11.5f, Ui.MUTED, false);
         sub.setPadding(0, 0, 0, Ui.dp(this, 12));
         overGlobe(sub);
         root.addView(sub);
@@ -103,37 +117,52 @@ public class MainActivity extends Activity {
         // ---- THIS PHONE card
         LinearLayout me = new LinearLayout(this);
         me.setOrientation(LinearLayout.VERTICAL);
-        me.setBackground(world.glass(Ui.PANEL, 14, Ui.ACCENT_LINE));
-        me.setPadding(p, Ui.dp(this, 12), p, Ui.dp(this, 12));
+        boolean soft = Ui.soft();
+        if (soft) {                                          // this phone's ID stands on the accent colour
+            GradientDrawable hero = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{Ui.ACCENT, Ui.ACCENT_TEXT});
+            hero.setCornerRadius(Ui.dp(this, 22));
+            me.setBackground(hero);
+            Ui.lift(me, 5);
+        } else me.setBackground(world.glass(Ui.PANEL, 14, Ui.ACCENT_LINE));
+        if (soft) me.setPadding(Ui.dp(this, 18), Ui.dp(this, 16), Ui.dp(this, 18), Ui.dp(this, 18));
+        else me.setPadding(p, Ui.dp(this, 12), p, Ui.dp(this, 12));
         wizardBtn = Ui.button(this, L.t("🧭 Quraşdırma sihirbazı", "🧭 Setup wizard"), Ui.ACCENT);
         wizardBtn.setOnClickListener(v -> {
             if (!doubleTap()) startActivity(new Intent(this, SetupActivity.class));
         });
         LinearLayout.LayoutParams wl = new LinearLayout.LayoutParams(-1, -2);
-        wl.bottomMargin = Ui.dp(this, 10);
-        me.addView(wizardBtn, wl);
+        if (soft) wl.topMargin = Ui.dp(this, 12); else wl.bottomMargin = Ui.dp(this, 10);
+        if (!soft) me.addView(wizardBtn, wl);
         // BU TELEFON + Kopyala / QR chips
         LinearLayout iprow = new LinearLayout(this);
         iprow.setOrientation(LinearLayout.HORIZONTAL);
         iprow.setGravity(Gravity.CENTER_VERTICAL);
-        iprow.addView(Ui.text(this, L.t("BU TELEFON", "THIS PHONE"), 11, Ui.MUTED, true),
-                new LinearLayout.LayoutParams(0, -2, 1f));
+        int faint = Ui.blend(Ui.ACCENT, 0xFFFFFFFF, 0.9f);
+        TextView mine = Ui.text(this, soft ? sentence(L.t("BU TELEFON", "THIS PHONE")) + " · ID" : L.t("BU TELEFON", "THIS PHONE"), soft ? 13.5f : 11, soft ? faint : Ui.MUTED, !soft);
+        if (soft) me.addView(mine);
+        else iprow.addView(mine, new LinearLayout.LayoutParams(0, -2, 1f));
         iprow.addView(chip(L.t("⧉ Kopyala", "⧉ Copy"), this::copyAddress));
         View qrChip = chip("▦ QR", this::showQr);
-        ((LinearLayout.LayoutParams) qrChip.getLayoutParams()).leftMargin = Ui.dp(this, 6);
+        ((LinearLayout.LayoutParams) qrChip.getLayoutParams()).leftMargin = Ui.dp(this, soft ? 10 : 6);
         iprow.addView(qrChip);
-        me.addView(iprow);
-        myAddr = Ui.text(this, "", 22, Ui.TEXT, true);
+        if (!soft) me.addView(iprow);
+        myAddr = Ui.text(this, "", soft ? 31 : 22, soft ? 0xFFFFFFFF : Ui.TEXT, true);
         myAddr.setTextIsSelectable(true);
         me.addView(myAddr);
-        myAddrNote = Ui.text(this, "", 10.5f, Ui.MUTED, false);
+        myAddrNote = Ui.text(this, "", soft ? 12 : 10.5f, soft ? faint : Ui.MUTED, false);
         me.addView(myAddrNote);
+        if (soft) {
+            LinearLayout.LayoutParams il = new LinearLayout.LayoutParams(-1, -2);
+            il.topMargin = Ui.dp(this, 12);
+            me.addView(iprow, il);
+            me.addView(wizardBtn, wl);
+        }
         root.addView(me);
 
         // ---- ACCESS TO THIS PHONE : two toggle rows
         root.addView(sectionLabel(L.t("BU TELEFONA GİRİŞ", "ACCESS TO THIS PHONE")));
         shareSwitch = makeToggle(false);
-        shareState = Ui.text(this, "", 10.5f, Ui.MUTED, false);
+        shareState = Ui.text(this, "", soft ? 12.5f : 10.5f, Ui.MUTED, false);
         root.addView(permissionRow(L.t("Uzaqdan giriş", "Remote access"), shareState, shareSwitch, this::toggleSharing));
         // (Control / Accessibility toggle removed — control is granted once in the setup wizard; no on/off here)
 
@@ -143,14 +172,21 @@ public class MainActivity extends Activity {
         crow.setOrientation(LinearLayout.HORIZONTAL);
         crow.setGravity(Gravity.CENTER_VERTICAL);
         address = Ui.input(this, L.t("Ünvan (məs. 192.168.1.20)", "Address (e.g. 192.168.1.20)"));
-        address.setBackground(world.glass(Ui.CARD, 10, Ui.BORDER));
+        if (soft) {
+            address.setTextSize(15);
+            address.setMinHeight(Ui.dp(this, 48));
+        } else address.setBackground(world.glass(Ui.CARD, 10, Ui.BORDER));
         address.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         address.setImeOptions(EditorInfo.IME_ACTION_GO);
         address.setOnEditorActionListener((v, id, ev) -> { connectTyped(); return true; });
         crow.addView(address, new LinearLayout.LayoutParams(0, -2, 1f));
         View go = Ui.button(this, L.t("Qoşul →", "Connect →"), Ui.ACCENT);
         LinearLayout.LayoutParams gol = new LinearLayout.LayoutParams(-2, -2);
-        gol.leftMargin = Ui.dp(this, 6);
+        gol.leftMargin = Ui.dp(this, soft ? 10 : 6);
+        if (soft) {
+            gol.height = Ui.dp(this, 48);
+            ((TextView) go).setTextSize(15);
+        }
         go.setLayoutParams(gol);
         go.setOnClickListener(v -> connectTyped());
         crow.addView(go);
@@ -168,12 +204,13 @@ public class MainActivity extends Activity {
         scanLp.topMargin = Ui.dp(this, 8);
         root.addView(scanRow, scanLp);
 
-        TextView devTitle = Ui.text(this, L.t("Cihazlarım", "My devices"), 15, Ui.TEXT, true);
+        TextView devTitle = Ui.text(this, L.t("Cihazlarım", "My devices"), soft ? 18 : 15, Ui.TEXT, true);
         devTitle.setPadding(0, Ui.dp(this, 18), 0, Ui.dp(this, 6));
         overGlobe(devTitle);
         root.addView(devTitle);
         cards = new LinearLayout(this);
         cards.setOrientation(LinearLayout.VERTICAL);
+        cards.setClipChildren(!soft);
         root.addView(cards);
         return scroll;
     }
@@ -254,10 +291,17 @@ public class MainActivity extends Activity {
         // header: back + title
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView back = Ui.text(this, "  ‹  ", 26, Ui.TEXT, true);
+        View back = Ui.soft() ? Ui.lift(Ui.iconTile(this, "back", 42, Ui.CARD, Ui.TEXT), 2) : Ui.text(this, "  ‹  ", 26, Ui.TEXT, true);
         back.setOnClickListener(v -> closeSettings());
         head.addView(back);
-        head.addView(Ui.text(this, L.t("Ayarlar", "Settings"), 22, Ui.TEXT, true));
+        TextView pageTitle = Ui.text(this, L.t("Ayarlar", "Settings"), Ui.soft() ? 25 : 22, Ui.TEXT, true);
+        if (Ui.soft()) {
+            pageTitle.setPadding(Ui.dp(this, 14), 0, 0, 0);
+            head.setClipChildren(false);
+            root.setClipChildren(false);
+            root.setClipToPadding(false);
+        }
+        head.addView(pageTitle);
         head.setPadding(0, 0, 0, Ui.dp(this, 10));
         root.addView(head);
 
@@ -371,6 +415,7 @@ public class MainActivity extends Activity {
             root.addView(settingsRow("📁", L.t("Fayllar (icazə)", "Files (access)"), storageSub = valueText(""), this::askStorage));
         root.addView(settingsRow("⬇", L.t("Yeniləmə", "Updates"), valueText(L.t("yoxla", "check")), () -> Updater.check(this, false)));
 
+        if (Ui.soft()) groupRows(root);
         return sv;
     }
 
@@ -401,29 +446,84 @@ public class MainActivity extends Activity {
     }
 
     // ---- small builders for the settings page ----
+    /** "SƏS VƏ VİDEO" → "Səs və video" (light theme), by the rules of the language that is shown. */
+    private static String sentence(String s) {
+        java.util.Locale l = new java.util.Locale(L.lang());
+        return s.isEmpty() ? s : s.substring(0, 1) + s.substring(1).toLowerCase(l);
+    }
+
+    /** Light theme: rows that follow each other share one white card, with thin lines between them. */
+    private void groupRows(LinearLayout root) {
+        for (int i = 0; i < root.getChildCount(); i++) {
+            Object kind = root.getChildAt(i).getTag();
+            if (!"row".equals(kind) && !"look".equals(kind)) continue;
+            LinearLayout g = new LinearLayout(this);
+            g.setOrientation(LinearLayout.VERTICAL);
+            g.setBackground(Ui.round(this, Ui.CARD, 18));
+            g.setClipToOutline(true);
+            Ui.lift(g, 3);
+            while (i < root.getChildCount() && kind.equals(root.getChildAt(i).getTag())) {
+                View v = root.getChildAt(i);
+                root.removeViewAt(i);
+                if (g.getChildCount() > 0 && "row".equals(kind)) {
+                    View line = new View(this);
+                    line.setBackgroundColor(0xFFE3E9F2);
+                    LinearLayout.LayoutParams ll = new LinearLayout.LayoutParams(-1, Math.max(1, Ui.dp(this, 1)));
+                    ll.leftMargin = Ui.dp(this, 67);
+                    g.addView(line, ll);
+                }
+                g.addView(v, new LinearLayout.LayoutParams(-1, -2));
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = Ui.dp(this, "row".equals(kind) && i > 0 && root.getChildAt(i - 1) instanceof LinearLayout ? 12 : 3);
+            root.addView(g, i, lp);
+        }
+    }
+
+    private android.graphics.drawable.Drawable press() {
+        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1A1A2F50), null, new ColorDrawable(0xFFFFFFFF));
+    }
+
     private TextView sectionLabel(String s) {
+        if (Ui.soft()) {
+            TextView t = Ui.text(this, sentence(s), 14, 0xFF33435A, true);
+            t.setPadding(Ui.dp(this, 4), Ui.dp(this, 18), 0, Ui.dp(this, 7));
+            return overGlobe(t);
+        }
         TextView t = Ui.text(this, s, 10.5f, Ui.MUTED, true);
         t.setPadding(Ui.dp(this, 4), Ui.dp(this, 12), 0, Ui.dp(this, 5));
         return overGlobe(t);
     }
 
-    private TextView valueText(String s) { return Ui.text(this, s, 10, Ui.MUTED, false); }
+    private TextView valueText(String s) { return Ui.text(this, s, Ui.soft() ? 12.5f : 10, Ui.MUTED, false); }
 
     private View settingsRow(String emoji, String title, TextView value, Runnable onClick) {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
-        row.setBackground(Ui.card(this, Ui.CARD, 12, Ui.BORDER));
-        row.setPadding(Ui.dp(this, 12), Ui.dp(this, 9), Ui.dp(this, 12), Ui.dp(this, 9));
-        TextView ic = Ui.text(this, emoji, 15, Ui.TEXT, false);
-        ic.setPadding(0, 0, Ui.dp(this, 10), 0);
-        row.addView(ic);
+        boolean soft = Ui.soft();
+        if (soft) {
+            row.setTag("row");
+            row.setBackground(press());
+            row.setPadding(Ui.dp(this, 14), Ui.dp(this, 12), Ui.dp(this, 14), Ui.dp(this, 12));
+            row.addView(iconAtLeft(SoftIcon.of(emoji)));
+        } else {
+            row.setBackground(Ui.card(this, Ui.CARD, 12, Ui.BORDER));
+            row.setPadding(Ui.dp(this, 12), Ui.dp(this, 9), Ui.dp(this, 12), Ui.dp(this, 9));
+            TextView ic = Ui.text(this, emoji, 15, Ui.TEXT, false);
+            ic.setPadding(0, 0, Ui.dp(this, 10), 0);
+            row.addView(ic);
+        }
         LinearLayout tb = new LinearLayout(this);
         tb.setOrientation(LinearLayout.VERTICAL);
-        tb.addView(Ui.text(this, title, 13, Ui.TEXT, true));
+        tb.addView(Ui.text(this, title, soft ? 15 : 13, Ui.TEXT, true));
         if (value != null) tb.addView(value);
         row.addView(tb, new LinearLayout.LayoutParams(0, -2, 1f));
-        row.addView(Ui.text(this, "›", 15, Ui.MUTED, false));
+        if (soft) {
+            android.widget.ImageView next = new android.widget.ImageView(this);
+            next.setImageDrawable(new SoftIcon(this, "next", 19, Ui.GRAY));
+            row.addView(next);
+        } else row.addView(Ui.text(this, "›", 15, Ui.MUTED, false));
         if (onClick != null) row.setOnClickListener(v -> onClick.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.topMargin = Ui.dp(this, 6);
@@ -551,24 +651,41 @@ public class MainActivity extends Activity {
         return row;
     }
 
+    /** The icon in front of a row (light theme). */
+    private View iconAtLeft(String icon) {
+        View v = Ui.iconTile(this, icon, 40, Ui.TILEICON, Ui.ACCENT_TEXT);
+        ((LinearLayout.LayoutParams) v.getLayoutParams()).rightMargin = Ui.dp(this, 13);
+        return v;
+    }
+
     private View themeModeCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
         card.setBackground(Ui.card(this, Ui.CARD, 12, Ui.BORDER));
         card.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        card.addView(Ui.text(this, L.t("Tema modu", "Theme mode"), 13, Ui.TEXT, true));
+        boolean soft = Ui.soft();
+        if (soft) {
+            card.setTag("look");
+            card.setBackground(null);
+            card.setPadding(Ui.dp(this, 16), Ui.dp(this, 15), Ui.dp(this, 16), Ui.dp(this, 6));
+        }
+        card.addView(Ui.text(this, L.t("Tema modu", "Theme mode"), soft ? 15 : 13, Ui.TEXT, true));
         LinearLayout seg = new LinearLayout(this);
         seg.setOrientation(LinearLayout.HORIZONTAL);
-        seg.setBackground(Ui.round(this, Ui.PANEL, 8));
-        seg.setPadding(Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3), Ui.dp(this, 3));
+        seg.setBackground(Ui.round(this, Ui.PANEL, soft ? 13 : 8));
+        int sp = Ui.dp(this, soft ? 4 : 3);
+        seg.setPadding(sp, sp, sp, sp);
         String[] names = { L.t("Qaranlıq", "Dark"), L.t("Tünd-boz", "Dim"), L.t("Açıq", "Light") };
         for (int i = 0; i < names.length; i++) {
             final int mi = i;
             boolean on = Ui.themeMode == i;
-            TextView t = Ui.text(this, names[i], 11.5f, on ? Ui.ACCENT_DARK : Ui.MUTED, on);
+            TextView t = Ui.text(this, names[i], soft ? 13.5f : 11.5f, !on ? Ui.MUTED : soft ? Ui.ACCENT_TEXT : Ui.ACCENT_DARK, on);
             t.setGravity(Gravity.CENTER);
             t.setPadding(Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6), Ui.dp(this, 6));
-            if (on) t.setBackground(Ui.round(this, Ui.ACCENT, 6));
+            if (soft) {
+                t.setPadding(Ui.dp(this, 4), Ui.dp(this, 9), Ui.dp(this, 4), Ui.dp(this, 9));
+                if (on) Ui.lift(t, 2).setBackground(Ui.round(this, Ui.CARD, 10));
+            } else if (on) t.setBackground(Ui.round(this, Ui.ACCENT, 6));
             t.setOnClickListener(v -> {
                 if (Ui.themeMode == mi) return;
                 HostPrefs.setThemeMode(this, mi);
@@ -591,11 +708,17 @@ public class MainActivity extends Activity {
         card.setGravity(Gravity.CENTER_VERTICAL);
         card.setBackground(Ui.card(this, Ui.CARD, 12, Ui.BORDER));
         card.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
-        card.addView(Ui.text(this, L.t("Vurğu rəngi", "Accent colour"), 13, Ui.TEXT, true),
+        boolean soft = Ui.soft();
+        if (soft) {
+            card.setTag("look");
+            card.setBackground(null);
+            card.setPadding(Ui.dp(this, 16), Ui.dp(this, 9), Ui.dp(this, 13), Ui.dp(this, 14));
+        }
+        card.addView(Ui.text(this, L.t("Vurğu rəngi", "Accent colour"), soft ? 15 : 13, Ui.TEXT, true),
                 new LinearLayout.LayoutParams(0, -2, 1f));
         LinearLayout dots = new LinearLayout(this);
         dots.setOrientation(LinearLayout.HORIZONTAL);
-        int d = Ui.dp(this, 22);
+        int d = Ui.dp(this, soft ? 29 : 22);
         for (int i = 0; i < Ui.accentCount(); i++) {
             final int ai = i;
             int col = Ui.accentOf(i);
@@ -603,15 +726,25 @@ public class MainActivity extends Activity {
             GradientDrawable g = new GradientDrawable();
             g.setShape(GradientDrawable.OVAL);
             g.setColor(col);
-            if (Ui.accentIndex == i) g.setStroke(Ui.dp(this, 2), Ui.TEXT);
-            dot.setBackground(g);
+            if (soft) {                                  // a ring with a gap around the chosen one
+                GradientDrawable ring = new GradientDrawable();
+                ring.setShape(GradientDrawable.OVAL);
+                ring.setColor(0);
+                if (Ui.accentIndex == i) ring.setStroke(Ui.dp(this, 2), Ui.TEXT);
+                int in = Ui.dp(this, 4);
+                dot.setBackground(new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{ring,
+                        new android.graphics.drawable.InsetDrawable(g, in, in, in, in)}));
+            } else {
+                if (Ui.accentIndex == i) g.setStroke(Ui.dp(this, 2), Ui.TEXT);
+                dot.setBackground(g);
+            }
             dot.setOnClickListener(v -> {
                 if (Ui.accentIndex == ai) return;
                 HostPrefs.setThemeAccent(this, ai);
                 applyThemeChange();
             });
             LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(d, d);
-            dl.leftMargin = Ui.dp(this, 6);
+            dl.leftMargin = Ui.dp(this, soft ? 2 : 6);
             dots.addView(dot, dl);
         }
         card.addView(dots);
@@ -629,6 +762,17 @@ public class MainActivity extends Activity {
     }
 
     private View chip(String s, Runnable onClick) {
+        if (Ui.soft()) {                                     // the sign in front of the text becomes a line icon
+            TextView t = Ui.text(this, s.substring(2), 13.5f, Ui.ACCENT_TEXT, true);
+            t.setCompoundDrawables(new SoftIcon(this, s.startsWith("▦") ? "qr" : "copy", 18, Ui.ACCENT_TEXT), null, null, null);
+            t.setCompoundDrawablePadding(Ui.dp(this, 7));
+            t.setGravity(Gravity.CENTER_VERTICAL);
+            t.setPadding(Ui.dp(this, 13), Ui.dp(this, 10), Ui.dp(this, 15), Ui.dp(this, 10));
+            t.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(0x1A1A2F50), Ui.round(this, Ui.CARD, 13), null));
+            t.setOnClickListener(v -> onClick.run());
+            t.setLayoutParams(new LinearLayout.LayoutParams(-2, -2));
+            return Ui.lift(t, 2);
+        }
         TextView t = Ui.text(this, s, 11, Ui.TEXT, true);
         t.setPadding(Ui.dp(this, 12), Ui.dp(this, 7), Ui.dp(this, 12), Ui.dp(this, 7));
         t.setBackground(world.glass(Ui.CARD, 8, Ui.BORDER));
@@ -639,13 +783,13 @@ public class MainActivity extends Activity {
 
     private FrameLayout makeToggle(boolean on) {
         FrameLayout t = new FrameLayout(this);
-        t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 26)));
+        t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, Ui.soft() ? 52 : 46), Ui.dp(this, Ui.soft() ? 30 : 26)));
         View knob = new View(this);
         GradientDrawable kg = new GradientDrawable();
         kg.setShape(GradientDrawable.OVAL);
         kg.setColor(0xFFFFFFFF);
         knob.setBackground(kg);
-        int kd = Ui.dp(this, 20);
+        int kd = Ui.dp(this, Ui.soft() ? 24 : 20);
         FrameLayout.LayoutParams kp = new FrameLayout.LayoutParams(kd, kd);
         kp.gravity = Gravity.CENTER_VERTICAL;
         kp.leftMargin = Ui.dp(this, 3);
@@ -658,8 +802,8 @@ public class MainActivity extends Activity {
     private void setToggle(FrameLayout t, boolean on) {
         GradientDrawable tg = new GradientDrawable();
         tg.setShape(GradientDrawable.RECTANGLE);
-        tg.setCornerRadius(Ui.dp(this, 13));
-        tg.setColor(on ? Ui.ACCENT : 0xFF39413C);
+        tg.setCornerRadius(Ui.dp(this, 15));
+        tg.setColor(on ? Ui.ACCENT : Ui.soft() ? 0xFF8A97AA : 0xFF39413C);
         t.setBackground(tg);
         View knob = t.getChildAt(0);
         FrameLayout.LayoutParams kp = (FrameLayout.LayoutParams) knob.getLayoutParams();
@@ -673,9 +817,15 @@ public class MainActivity extends Activity {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setBackground(world.glass(Ui.CARD, 12, Ui.BORDER));
         row.setPadding(Ui.dp(this, 12), Ui.dp(this, 10), Ui.dp(this, 12), Ui.dp(this, 10));
+        boolean soft = Ui.soft();
+        if (soft) {
+            row.setPadding(Ui.dp(this, 14), Ui.dp(this, 13), Ui.dp(this, 14), Ui.dp(this, 13));
+            row.addView(iconAtLeft("shield"));
+            Ui.lift(row, 3);
+        }
         LinearLayout tb = new LinearLayout(this);
         tb.setOrientation(LinearLayout.VERTICAL);
-        tb.addView(Ui.text(this, title, 13, Ui.TEXT, true));
+        tb.addView(Ui.text(this, title, soft ? 15.5f : 13, Ui.TEXT, true));
         if (sub != null) tb.addView(sub);
         row.addView(tb, new LinearLayout.LayoutParams(0, -2, 1f));
         row.addView(toggle);
@@ -952,7 +1102,10 @@ public class MainActivity extends Activity {
             boolean ready = SetupActivity.complete(this);
             setIfNew(wizardBtn, ready ? L.t("✓ Quraşdırma tamamdır", "✓ Setup complete")
                     : L.t("🧭 Quraşdırma sihirbazı (lazımdır)", "🧭 Setup wizard (needed)"));
-            wizardBtn.setBackground(Ui.round(this, ready ? Ui.GREEN : Ui.ACCENT, 8));
+            if (Ui.soft()) {                                 // white while it is needed, quiet when all is done
+                wizardBtn.setBackground(Ui.round(this, ready ? 0x26000000 : Ui.CARD, 13));
+                wizardBtn.setTextColor(ready ? 0xFFFFFFFF : Ui.ACCENT_TEXT);
+            } else wizardBtn.setBackground(Ui.round(this, ready ? Ui.GREEN : Ui.ACCENT, 8));
         }
         boolean running = HostService.running;
         if (shareSwitch != null) setToggle(shareSwitch, running);
@@ -1126,18 +1279,33 @@ public class MainActivity extends Activity {
             card.setPadding(p, p, p, p);
             TextView dot = Ui.text(this, "●", 22, Ui.GRAY, false);
             dot.setPadding(0, 0, p, 0);
-            card.addView(dot);
+            final boolean soft = Ui.soft();
+            final String where = RelayId.isId(d.host) && d.port == Proto.DEFAULT_PORT ? RelayId.pretty(d.host) : d.address();
+            final android.widget.ImageView art = soft ? Ui.iconTile(this, "pc", 50, Ui.PANEL, Ui.GRAY) : null;
+            final TextView pill = soft ? Ui.text(this, "", 12.5f, Ui.MUTED, true) : null;
+            if (soft) {                                      // an icon tile instead of the dot, the state as a coloured label
+                ((LinearLayout.LayoutParams) art.getLayoutParams()).rightMargin = Ui.dp(this, 13);
+                card.addView(art);
+                Ui.lift(card, 3);
+                pill.setPadding(Ui.dp(this, 11), Ui.dp(this, 5), Ui.dp(this, 11), Ui.dp(this, 5));
+                softState(art, pill, d.type(), "", L.t("  ·  yoxlanılır…", "  ·  checking…").replace("·", "").trim());
+            } else card.addView(dot);
             LinearLayout col = new LinearLayout(this);
             col.setOrientation(LinearLayout.VERTICAL);
-            TextView title = Ui.text(this, (d.type() == 1 ? "📱  " : d.type() == 0 ? "🖥  " : "❔  ") + d.title(), 17, Ui.TEXT, true);   // 6.8: saved type
+            TextView title = Ui.text(this, (soft ? "" : d.type() == 1 ? "📱  " : d.type() == 0 ? "🖥  " : "❔  ") + d.title(), soft ? 16 : 17, Ui.TEXT, true);   // 6.8: saved type
             col.addView(title);
-            TextView addr = Ui.text(this, d.address() + L.t("  ·  yoxlanılır…", "  ·  checking…"), 13, Ui.MUTED, false);
+            TextView addr = Ui.text(this, soft ? where : d.address() + L.t("  ·  yoxlanılır…", "  ·  checking…"), 13, Ui.MUTED, false);
             col.addView(addr);
             card.addView(col, new LinearLayout.LayoutParams(0, -2, 1));
             Waves waves = new Waves(this);                       // animated "busy" indicator (shown only while busy)
             LinearLayout.LayoutParams wlp = new LinearLayout.LayoutParams(Ui.dp(this, 30), Ui.dp(this, 18));
             wlp.leftMargin = Ui.dp(this, 6);
             card.addView(waves, wlp);
+            if (soft) {
+                LinearLayout.LayoutParams pl = new LinearLayout.LayoutParams(-2, -2);
+                pl.leftMargin = Ui.dp(this, 6);
+                card.addView(pill, pl);
+            }
             card.setOnClickListener(v -> openViewer(d.host, d.port, d.type()));
             card.setOnLongClickListener(v -> {
                 deviceMenu(d);
@@ -1165,7 +1333,7 @@ public class MainActivity extends Activity {
                             boolean phone = st.length > 2 && "1".equals(st[2]);
                             String batt = st.length > 3 && !"-1".equals(st[3]) ? "  ·  🔋 " + st[3] + "%" : "";
                             boolean known = st.length > 2;           // old host doesn't send a type — keep the saved one
-                            if (known) title.setText((phone ? "📱  " : "🖥  ") + d.title());
+                            if (known && !soft) title.setText((phone ? "📱  " : "🖥  ") + d.title());
                             if (known && (phone != d.phone || d.kind.isEmpty())) {   // 6.8/6.9: remember the type (correct icon right away next time)
                                 d.setPhone(phone);
                                 Devices.update(this, d.host, d.port, x -> x.setPhone(phone));
@@ -1175,6 +1343,10 @@ public class MainActivity extends Activity {
                             // 13.9: status-colored card edge, same as the Windows DeviceCard
                             cardBg.setStroke(Math.max(2, Ui.dp(this, 1.6f)), busy ? Ui.ORANGE : Ui.GREEN);
                             addr.setText(d.address() + "  ·  " + (busy ? L.t("məşğuldur", "busy") : L.t("onlayn", "online")) + batt);
+                            if (soft) {
+                                addr.setText(where + batt.replace(' ', '\u00a0'));
+                                softState(art, pill, known ? phone ? 1 : 0 : d.type(), st[0], busy ? L.t("məşğuldur", "busy") : L.t("onlayn", "online"));
+                            }
                             waves.setRunning(busy);              // animate waves while the device is being controlled
                             break;
                         }
@@ -1182,6 +1354,10 @@ public class MainActivity extends Activity {
                             dot.setTextColor(Ui.GRAY);
                             cardBg.setStroke(Math.max(1, Ui.dp(this, 1)), Ui.BORDER);
                             addr.setText(d.address() + "  ·  " + L.t("oflayn (", "offline (") + reason(st[1]) + ")");
+                            if (soft) {
+                                addr.setText(where + "\n" + reason(st[1]));
+                                softState(art, pill, d.type(), "offline", L.t("oflayn (", "offline (").replace("(", "").trim());
+                            }
                             waves.setRunning(false);
                     }
                 });
@@ -1194,6 +1370,16 @@ public class MainActivity extends Activity {
                 "Long-press a card: rename, forget password, delete."), 12, Ui.GRAY, false);
         overGlobe(hint);
         cards.addView(hint);
+    }
+
+    /** Light theme: the icon and the label of a device card by its state. */
+    private void softState(android.widget.ImageView art, TextView pill, int type, String state, String word) {
+        boolean online = "online".equals(state), busy = "busy".equals(state);
+        art.setImageDrawable(new SoftIcon(this, type == 1 ? "phone" : type == 0 ? "pc" : "unknown", 28, online || busy ? Ui.ACCENT_TEXT : Ui.GRAY));
+        art.setBackground(Ui.round(this, online || busy ? Ui.TILEICON : Ui.PANEL, 15));
+        pill.setText(word.isEmpty() ? word : word.substring(0, 1).toUpperCase(new java.util.Locale(L.lang())) + word.substring(1));
+        pill.setTextColor(online ? 0xFF0B6B3B : busy ? 0xFF7A4200 : 0xFF4C5A70);
+        pill.setBackground(Ui.round(this, online ? 0xFFD8F3E5 : busy ? 0xFFFDEBD3 : Ui.PANEL, 14));
     }
 
     private String reason(String code) {

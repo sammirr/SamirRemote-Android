@@ -3,7 +3,7 @@
     <!-- the page colours of Ui.MODE_PAL -->
     <color name="bg_black">#0d1110</color>
     <color name="bg_grey">#171b21</color>
-    <color name="bg_light">#f4f6f8</color>
+    <color name="bg_light">#ecf1f9</color>
 
     <!-- no android:textColor here: dialogs inherit it, and in the light theme their title and buttons were white on white -->
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
@@ -44,7 +44,7 @@
         <item name="android:textColorPrimary">#eef2f6</item>
     </style>
     <style name="DlgLight" parent="android:Theme.Material.Light.Dialog.Alert">
-        <item name="android:textColorPrimary">#1b232a</item>
+        <item name="android:textColorPrimary">#0f1b2d</item>
         <item name="android:colorAccent">#187945</item>
         <item name="android:buttonBarButtonStyle">@style/DlgButton</item>
     </style>

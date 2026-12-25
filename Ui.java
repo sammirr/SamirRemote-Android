@@ -43,7 +43,7 @@ final class Ui {
     private static final String[][] MODE_PAL = {
         {"#0d1110","#111816","#141b18","#1a2420","#21302a","#10201a","#e8f2ec","#8da397","#718a7d"},
         {"#171b21","#141a20","#20262f","#28303a","#333b45","#1b2a22","#eef2f6","#9aa7b4","#82909d"},
-        {"#f4f6f8","#eceff2","#ffffff","#e9edf1","#d7dde3","#eaf3ee","#1b232a","#5f6b76","#626b73"},
+        {"#ecf1f9","#e6ecf5","#ffffff","#e6ecf5","#cfd9e7","#e3ecfd","#0f1b2d","#56657a","#5a687d"},
     };
     // per accent: ACCENT, ACCENT_DARK (text on accent)
     private static final String[][] ACC_PAL = {
@@ -51,13 +51,45 @@ final class Ui {
         {"#FB8C00","#3b1e00"}, {"#FF5C8A","#3b0f1d"}, {"#28D3C7","#04302d"},
     };
 
-    // accent as text on light backgrounds, at least 4.6 : 1
-    private static final String[] ACC_ON_LIGHT = {"#187945", "#286caf", "#7956b8", "#9e5800", "#b44161", "#16766f"};
+    // 16.7: the light theme has deeper accents (the same as on the computer) with white text on them: accent, accent as text
+    private static final String[][] ACC_LIGHT = {
+        {"#157F4B","#0f6b3e"}, {"#1D63E0","#1850b8"}, {"#7345D6","#6036b5"},
+        {"#B45309","#934406"}, {"#C72C64","#a8234f"}, {"#0E7A73","#0a645e"},
+    };
+
+    /** The light theme: white rounded cards with a soft shadow, line icons, coloured labels. */
+    static boolean soft() { return themeMode == 2; }
+
+    /** A soft bluish shadow under a card of the light theme. */
+    static <T extends android.view.View> T lift(T v, float dp) {
+        if (!soft()) return v;
+        v.setElevation(dp(v.getContext(), dp));
+        if (android.os.Build.VERSION.SDK_INT >= 28) {
+            v.setOutlineSpotShadowColor(0xFF1A2F50);
+            v.setOutlineAmbientShadowColor(0xFF1A2F50);
+        }
+        return v;
+    }
+
+    /** An icon of the light theme on its soft tile. */
+    static android.widget.ImageView iconTile(Context c, String icon, float dp, int back, int color) {
+        android.widget.ImageView v = new android.widget.ImageView(c);
+        v.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        v.setImageDrawable(new SoftIcon(c, icon, dp * 0.54f, color));
+        v.setBackground(round(c, back, dp * 0.31f));
+        v.setLayoutParams(new android.widget.LinearLayout.LayoutParams(dp(c, dp), dp(c, dp)));
+        return v;
+    }
+
+    static int blend(int a, int b, float k) {
+        return Color.rgb((int) (Color.red(a) + (Color.red(b) - Color.red(a)) * k), (int) (Color.green(a) + (Color.green(b) - Color.green(a)) * k),
+                (int) (Color.blue(a) + (Color.blue(b) - Color.blue(a)) * k));
+    }
 
     static final String[] MODE_NAMES_AZ = {"Qaranlıq", "Tünd-boz", "Açıq"};
     static final String[] MODE_NAMES_EN = {"Dark", "Dim", "Light"};
     static int accentCount() { return ACC_PAL.length; }
-    static int accentOf(int i) { return Color.parseColor(ACC_PAL[Math.max(0, Math.min(ACC_PAL.length - 1, i))][0]); }
+    static int accentOf(int i) { return Color.parseColor((soft() ? ACC_LIGHT : ACC_PAL)[Math.max(0, Math.min(ACC_PAL.length - 1, i))][0]); }
 
     static void applyTheme(int mode, int accent) {
         themeMode = Math.max(0, Math.min(MODE_PAL.length - 1, mode));
@@ -67,9 +99,15 @@ final class Ui {
         CARD_HOVER = Color.parseColor(m[3]); BORDER = Color.parseColor(m[4]); TILEICON = Color.parseColor(m[5]);
         TEXT = Color.parseColor(m[6]); MUTED = Color.parseColor(m[7]); GRAY = Color.parseColor(m[8]);
         String[] a = ACC_PAL[accentIndex];
-        ACCENT = Color.parseColor(a[0]); ACCENT_DARK = Color.parseColor(a[1]); GREEN = ACCENT;
-        ACCENT_TEXT = themeMode == 2 ? Color.parseColor(ACC_ON_LIGHT[accentIndex]) : ACCENT;
-        ORANGE_TEXT = themeMode == 2 ? Color.parseColor("#9e5800") : ORANGE;
+        ACCENT = Color.parseColor(a[0]); ACCENT_DARK = Color.parseColor(a[1]);
+        ACCENT_TEXT = ACCENT;
+        if (soft()) {
+            ACCENT = Color.parseColor(ACC_LIGHT[accentIndex][0]); ACCENT_TEXT = Color.parseColor(ACC_LIGHT[accentIndex][1]);
+            ACCENT_DARK = Color.WHITE;
+            TILEICON = blend(ACCENT, Color.WHITE, 0.875f);
+        }
+        GREEN = ACCENT;
+        ORANGE_TEXT = themeMode == 2 ? Color.parseColor("#8a4b00") : ORANGE;
         ACCENT_LINE = (0x55 << 24) | (ACCENT & 0xFFFFFF);   // accent at ~33% alpha
     }
 
@@ -146,8 +184,8 @@ final class Ui {
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         b.setTypeface(Typeface.DEFAULT_BOLD);
         b.setStateListAnimator(null);
-        b.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),
-                color == ACCENT || color == DANGER ? round(c, color, 10) : card(c, color, 10, BORDER), null));
+        b.setBackground(new RippleDrawable(ColorStateList.valueOf(soft() && color != ACCENT && color != DANGER ? 0x1A1A2F50 : 0x33ffffff),
+                color == ACCENT || color == DANGER ? round(c, color, soft() ? 13 : 10) : card(c, color, soft() ? 13 : 10, BORDER), null));
         b.setPadding(dp(c, 14), dp(c, 8), dp(c, 14), dp(c, 8));
         b.setGravity(Gravity.CENTER);
         return b;
@@ -171,7 +209,7 @@ final class Ui {
         e.setTextColor(TEXT);
         e.setSingleLine(true);
         e.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        e.setBackground(card(c, CARD, 10, BORDER));
+        e.setBackground(soft() ? card(c, CARD, 13, 0xFF9FB0C8) : card(c, CARD, 10, BORDER));
         e.setPadding(dp(c, 12), dp(c, 10), dp(c, 12), dp(c, 10));
         return e;
     }

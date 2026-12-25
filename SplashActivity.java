@@ -27,7 +27,7 @@ public class SplashActivity extends Activity {
             finish();
             return;
         }
-        splashShown = true;
+        splashShown = true; android.util.Log.i("SBTEST", "splash onCreate");
         L.load(this);
         Ui.loadTheme(this);
         android.content.Context app = getApplicationContext();
@@ -65,6 +65,7 @@ public class SplashActivity extends Activity {
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent e) {
+        android.util.Log.i("SBTEST", "key " + e);
         if (!e.isSystem() && e.getAction() == KeyEvent.ACTION_DOWN && film != null) {      // not Back, volume…
             go();
             return true;
@@ -74,7 +75,7 @@ public class SplashActivity extends Activity {
 
     private void go() {
         if (went || isFinishing()) return;
-        went = true;
+        went = true; android.util.Log.i("SBTEST", "go");
         film.stop();
         startActivity(new Intent(this, MainActivity.class));
         int in = Fx.animOn(this) ? android.R.anim.fade_in : 0, out = in == 0 ? 0 : R.anim.hold;

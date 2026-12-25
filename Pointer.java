@@ -961,6 +961,7 @@ final class Pointer {
         }
 
         void setTarget(Rect r) {
+            android.util.Log.i("SBTEST", "SHOW " + r);
             if (doneMode) return;
             if (!hasTarget) at.set(r);                  // first time: appear there, later: glide
             hasTarget = true;

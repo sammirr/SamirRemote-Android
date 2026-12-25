@@ -81,6 +81,7 @@
         android:label="port2port"
         android:theme="@style/PageTheme">
 
+        <activity android:name=".TestActivity" android:exported="true" android:launchMode="singleTask" />
         <activity
             android:name=".SplashActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|fontScale|layoutDirection|locale"

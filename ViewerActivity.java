@@ -14,19 +14,14 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.text.InputType;
 import android.util.DisplayMetrics;
-import android.view.DragEvent;
 import android.view.Gravity;
-import android.view.HapticFeedbackConstants;
-import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewConfiguration;
 import android.view.WindowManager;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
-import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -45,9 +40,13 @@ import java.util.concurrent.Executors;
 
 /** Remote screen window. */
 public class ViewerActivity extends Activity implements RemoteView.Host, Proto.Listener {
-    private final String[][] QUALITY = {
-            {"auto", L.t("Avtomatik (tövsiyə olunur)", "Automatic (recommended)")}, {"low", L.t("Aşağı (zəif internet)", "Low (weak internet)")},
-            {"medium", L.t("Orta", "Medium")}, {"high", L.t("Yüksək", "High")}, {"max", L.t("Maksimum", "Maximum")}};
+    private static final String[] PRESETS = {"auto", "low", "medium", "high", "max"};
+
+    /** Asked for when shown: a field would be made before the language is known. */
+    private static String[] qualityNames() {
+        return new String[]{L.t("Avtomatik (tövsiyə olunur)", "Automatic (recommended)"), L.t("Aşağı (zəif internet)", "Low (weak internet)"),
+                L.t("Orta", "Medium"), L.t("Yüksək", "High"), L.t("Maksimum", "Maximum")};
+    }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService sender = Executors.newSingleThreadExecutor();
@@ -62,19 +61,18 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private volatile int videoErrors;
     private volatile boolean videoWorked;            // the decoder has shown pictures in this connection
     private long videoErrorAt;                       // network thread
-    private TextView status, waitText, qualityDot;
+    private TextView waitText;
+    private ViewerBar bar;                           // 16.9: all controls
     private int autoRetries;
-    private View waitBox, keysRow, phoneRow;
+    private View waitBox;
     private LinearLayout lostButtons;                // on-screen Back / Try-again buttons on the red "lost" screen
     private Button lostPrimary;
     private LinearLayout deviceChip;                 // pill: ● device name · status
     private TextView chipDot, chipText, infoBox;     // status dot, chip label, rounded ⚠ info card
     private BeamView beam;
-    private Button soundBtn;
-    private boolean soundOn = true;
+    boolean soundOn = true;
     private AudioOut audioOut;
-    private final Set<String> sticky = new LinkedHashSet<>();
-    private final List<Button> modButtons = new ArrayList<>();
+    final Set<String> sticky = new LinkedHashSet<>();
     private String lastClipFromPc = "";
 
     @Override
@@ -111,22 +109,6 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         stage.addView(tex, new FrameLayout.LayoutParams(-1, -1));
         view.setPlacer(player::place);
         stage.addView(view, new FrameLayout.LayoutParams(-1, -1));
-
-        LinearLayout statusBar = new LinearLayout(this);
-        statusBar.setGravity(Gravity.CENTER_VERTICAL);
-        statusBar.setBackgroundColor(0x88000000);
-        statusBar.setPadding(Ui.dp(this, 6), Ui.dp(this, 2), Ui.dp(this, 8), Ui.dp(this, 2));
-        qualityDot = Ui.text(this, "●", 12, Ui.GRAY, true);
-        qualityDot.setPadding(0, 0, Ui.dp(this, 5), 0);
-        statusBar.addView(qualityDot);
-        status = Ui.text(this, "", 11, Color.WHITE, false);
-        statusBar.addView(status);
-        FrameLayout.LayoutParams sp = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
-        stage.addView(statusBar, sp);
-        statusBox = statusBar;
-
-        fab = makeFab();                                 // full-screen phone view: shows / hides the buttons
-        stage.addView(fab, new FrameLayout.LayoutParams(Ui.dp(this, 46), Ui.dp(this, 46), Gravity.TOP | Gravity.START));
 
         LinearLayout wb = new LinearLayout(this);
         wb.setOrientation(LinearLayout.VERTICAL);
@@ -200,60 +182,16 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        bars = new LinearLayout(this);                   // all button rows: under the picture (computer) or over it (phone)
-        bars.setOrientation(LinearLayout.VERTICAL);
-
-        // row of special keys (hidden)
-        LinearLayout keys = row();
-        for (String[] m : new String[][]{{"Ctrl", "ctrl_l"}, {"Alt", "alt_l"}, {"Shift", "shift"}, {"Win", "cmd"}}) {
-            Button bt = small(m[0], () -> toggleSticky(m[1]));
-            bt.setTag(m[1]);
-            modButtons.add(bt);
-            keys.addView(bt);
-        }
-        String[][] plain = {{"Esc", "esc"}, {"Tab", "tab"}, {"Enter", "enter"}, {"⌫", "backspace"}, {"Del", "delete"},
-                {"←", "left"}, {"↑", "up"}, {"↓", "down"}, {"→", "right"}, {"Home", "home"}, {"End", "end"},
-                {"PgUp", "page_up"}, {"PgDn", "page_down"}, {"PrtSc", "print_screen"}};
-        for (String[] k : plain) keys.addView(small(k[0], () -> key(k[1], null)));
-        for (int i = 1; i <= 12; i++) {
-            final String f = "f" + i;
-            keys.addView(small("F" + i, () -> key(f, null)));
-        }
-        keys.addView(small("Alt+Tab", () -> combo("alt_l", "tab")));
-        keys.addView(small("Win+D", () -> comboCh("cmd", "d")));
-        keys.addView(small("Ctrl+C", () -> comboCh("ctrl_l", "c")));
-        keys.addView(small("Ctrl+V", () -> comboCh("ctrl_l", "v")));
-        keys.addView(small("Ctrl+Z", () -> comboCh("ctrl_l", "z")));
-        keysRow = wrap(keys);
-        keysRow.setVisibility(View.GONE);
-        bars.addView(keysRow);
-
-        // phone buttons (visible if the remote is a phone)
-        LinearLayout ph = row();
-        String[][] pk = {{L.t("☀ Ekranı yandır", "☀ Wake screen"), "wake"}, {L.t("◀ Geri", "◀ Back"), "back"}, {L.t("⬤ Ana ekran", "⬤ Home"), "home"},
-                {L.t("▢ Son tətbiqlər", "▢ Recents"), "recents"}, {L.t("🔔 Bildirişlər", "🔔 Notifications"), "notifications"}, {"🔉", "vol_down"},
-                {"🔊", "vol_up"}, {L.t("🔒 Kilidlə", "🔒 Lock"), "lock"}, {L.t("📸 Ekran şəkli", "📸 Screenshot"), "screenshot"},
-                {L.t("⏻ Söndür menyusu", "⏻ Power menu"), "power"}};
-        for (String[] k : pk) ph.addView(small(k[0], () -> sendEvent(Json.obj("t", "phone", "a", k[1]))));
-        soundBtn = small(L.t("🔈 Səs: açıq", "🔈 Sound: on"), this::toggleSound);
-        ph.addView(soundBtn);
-        phoneRow = wrap(ph);
-        phoneRow.setVisibility(View.GONE);
-        bars.addView(phoneRow);
-
-        // main bottom bar — buttons are reorderable (hold 2s → drag)
-        rootLayout = root;
         view.setTouchpad(getSharedPreferences("samir_remote", MODE_PRIVATE).getBoolean("touchpad", false));
-        barRow = row();
-        barScroll = (HorizontalScrollView) wrap(barRow);
-        buildBar();
-        bars.addView(barScroll);
-        root.addView(bars);
 
         outer = new FrameLayout(this);
         outer.setBackgroundColor(Color.BLACK);
         outer.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        bar = new ViewerBar(this, root, stage, outer);
+        waitBox.bringToFront();
+        outer.getViewTreeObserver().addOnGlobalLayoutListener(this::keyboardSeen);
         outer.setOnApplyWindowInsetsListener((v, in) -> {                // keyboard
+            ui.post(this::keyboardSeen);
             int kb = 0;
             if (full && Build.VERSION.SDK_INT >= 30) kb = in.getInsets(android.view.WindowInsets.Type.ime()).bottom;
             else if (full && in.getSystemWindowInsetBottom() > in.getStableInsetBottom()) kb = in.getSystemWindowInsetBottom();   // Android 7–10
@@ -271,23 +209,33 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     // ------------------------------------------------------------ full screen (the remote is a phone)
     private FrameLayout outer;
-    private LinearLayout bars;
-    private TextView fab;
-    private View statusBox;
+    private boolean kbOpen;
+
+    /** Is the keyboard open? Asked from the window itself: the views below don't always hear of it. Android 7–10 only show it by the lost height. */
+    private void keyboardSeen() {
+        boolean open;
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.view.WindowInsets in = outer.getRootWindowInsets();
+            open = in != null && in.isVisible(android.view.WindowInsets.Type.ime());
+        } else {
+            android.graphics.Rect r = new android.graphics.Rect();
+            outer.getWindowVisibleDisplayFrame(r);
+            open = outer.getRootView().getHeight() - r.bottom > Ui.dp(this, 120);
+        }
+        if (open == kbOpen) return;
+        kbOpen = open;
+        ui.post(() -> bar.keyboard(kbOpen));
+    }
     private volatile boolean full;
     private volatile Boolean frameLand;               // the remote's picture is wide (its screen is turned sideways)
 
     /**
-     * Phone remote: the picture takes the whole screen (camera area included) and the button rows lie over
-     * it, opened with the small round button. Computer remote: the rows stay under the picture as before.
+     * Phone remote: the picture takes the whole screen (camera area included) and the bar lies over it.
+     * Computer remote: the bar stands beside the picture.
      */
     private void setFull(boolean on) {
         full = on;
-        if (bars.getParent() != null) ((android.view.ViewGroup) bars.getParent()).removeView(bars);
-        if (on) outer.addView(bars, new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM));
-        else rootLayout.addView(bars, new LinearLayout.LayoutParams(-1, -2));
-        showBars(!on);
-        fab.setVisibility(on ? View.VISIBLE : View.GONE);
+        bar.setPhone(on);
         WindowManager.LayoutParams wl = getWindow().getAttributes();
         if (Build.VERSION.SDK_INT >= 28) {
             wl.layoutInDisplayCutoutMode = !on ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT
@@ -298,243 +246,20 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(!on);
         frameLand = null;
         if (!on) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
-        else {
-            outer.post(this::placeFab);
-            android.content.SharedPreferences sp = getSharedPreferences("samir_remote", MODE_PRIVATE);
-            if (!sp.getBoolean("full_hint", false)) {
-                sp.edit().putBoolean("full_hint", true).apply();
-                Toast.makeText(this, L.t("Düymələr ☰ altındadır — çəkib yerini dəyişə bilərsən",
-                        "The buttons are under ☰ — you can drag it anywhere"), Toast.LENGTH_LONG).show();
-            }
-        }
-    }
-
-    private void showBars(boolean show) {
-        bars.setVisibility(show ? View.VISIBLE : View.GONE);
-        statusBox.setVisibility(show ? View.VISIBLE : View.GONE);
-        fab.setAlpha(show ? 1f : 0.55f);
-    }
-
-    /** Small round ☰: tap = show/hide the buttons, drag = move it out of the way (it sticks to an edge). */
-    private TextView makeFab() {
-        TextView f = Ui.text(this, "☰", 20, Ui.TEXT, true);
-        f.setGravity(Gravity.CENTER);
-        f.setBackground(Ui.card(this, Ui.PANEL, 23, Ui.ACCENT));
-        f.setVisibility(View.GONE);
-        final int slop = ViewConfiguration.get(this).getScaledTouchSlop();
-        final float[] d = new float[4];
-        final boolean[] moved = {false};
-        f.setOnTouchListener((v, e) -> {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    d[0] = e.getRawX(); d[1] = e.getRawY(); d[2] = v.getX(); d[3] = v.getY();
-                    moved[0] = false;
-                    return true;
-                case MotionEvent.ACTION_MOVE:
-                    if (Math.abs(e.getRawX() - d[0]) > slop || Math.abs(e.getRawY() - d[1]) > slop) moved[0] = true;
-                    if (moved[0]) {
-                        v.setX(d[2] + e.getRawX() - d[0]);
-                        v.setY(d[3] + e.getRawY() - d[1]);
-                    }
-                    return true;
-                case MotionEvent.ACTION_UP:
-                    if (!moved[0]) {
-                        showBars(bars.getVisibility() != View.VISIBLE);
-                    } else {
-                        getSharedPreferences("samir_remote", MODE_PRIVATE).edit()
-                                .putBoolean("fab_left", v.getX() + v.getWidth() / 2f < outer.getWidth() / 2f)
-                                .putFloat("fab_y", v.getY() / Math.max(1, outer.getHeight())).apply();
-                        placeFab();
-                    }
-                    return true;
-                default:
-                    return true;
-            }
-        });
-        return f;
-    }
-
-    private void placeFab() {
-        int w = outer.getWidth(), h = outer.getHeight(), s = Ui.dp(this, 46), m = Ui.dp(this, 6);
-        if (w == 0 || h == 0) return;
-        android.content.SharedPreferences sp = getSharedPreferences("samir_remote", MODE_PRIVATE);
-        fab.setX(sp.getBoolean("fab_left", false) ? m : w - s - m);
-        float max = h - Ui.dp(this, 190);            // never under the opened button rows
-        fab.setY(Math.max(Ui.dp(this, 40), Math.min(max, sp.getFloat("fab_y", 0.4f) * h)));
     }
 
     @Override
     public void onConfigurationChanged(android.content.res.Configuration c) {
         super.onConfigurationChanged(c);
         sizeBeam();
-        if (full) outer.postDelayed(this::placeFab, 150);
-    }
-
-    // ------------------------------------------------------------ reorderable bottom bar
-    private LinearLayout rootLayout;
-    private HorizontalScrollView barScroll;
-    private LinearLayout barRow;
-    private static final String[] BAR_DEFAULT = {"kb", "tp", "keys", "clip", "task", "qual", "mon", "fit", "close"};
-
-    private Button makeBarBtn(String key) {
-        switch (key) {
-            case "kb":   return small(L.t("⌨ Klaviatura", "⌨ Keyboard"), this::toggleKeyboard);
-            case "tp":   tpBtn = small("", this::toggleTouchpad); return tpBtn;   // dynamic text/visibility
-            case "keys": return small(L.t("Düymələr", "Keys"), () ->
-                    keysRow.setVisibility(keysRow.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE));
-            case "clip": return small(L.t("📋 Mətni göndər", "📋 Send text"), this::pushClipboard);
-            case "task": taskBtn = small(L.t("Tapşırıq meneceri", "Task Manager"), this::taskManager); return taskBtn;
-            case "qual": return small(L.t("Keyfiyyət", "Quality"), this::chooseQuality);
-            case "mon":  return small("Monitor", this::chooseMonitor);
-            case "fit":  return small(L.t("⤢ Sığdır", "⤢ Fit"), () -> view.resetView());
-            case "close": default: {
-                Button c = small(L.t("✕ Bağla", "✕ Close"), this::askClose);
-                c.setBackground(Ui.round(this, Ui.ACCENT, 6));
-                c.setTextColor(Ui.ACCENT_DARK);
-                return c;
-            }
-        }
-    }
-
-    private List<String> loadBarOrder() {
-        List<String> def = Arrays.asList(BAR_DEFAULT);
-        List<String> out = new ArrayList<>();
-        String s = getSharedPreferences("samir_remote", MODE_PRIVATE).getString("bar_order", "");
-        if (!s.isEmpty())
-            for (String k : s.split(","))
-                if (def.contains(k) && !out.contains(k)) out.add(k);   // keep only known keys, no dups
-        for (String k : def) if (!out.contains(k)) out.add(k);         // append any new/missing buttons
-        return out;
-    }
-
-    private void saveBarOrder() {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < barRow.getChildCount(); i++) {
-            Object tag = barRow.getChildAt(i).getTag();
-            if (tag instanceof String) { if (sb.length() > 0) sb.append(','); sb.append(tag); }
-        }
-        getSharedPreferences("samir_remote", MODE_PRIVATE).edit().putString("bar_order", sb.toString()).apply();
-    }
-
-    private void buildBar() {
-        barRow.removeAllViews();
-        for (String key : loadBarOrder()) {
-            Button b = makeBarBtn(key);
-            b.setTag(key);
-            attachBarTouch(b);
-            barRow.addView(b);
-        }
-        installBarDrag();        // enable hold-to-drag reordering
-        updateTouchpadBtn();     // tpBtn text + hide-for-phone
-    }
-
-    // --- hold a button 2s → Android drag-and-drop to move it; order is saved ---
-    private Button pressBtn;                 // the button currently under the finger
-    private float holdDownX, holdDownY;
-    private final Runnable holdRun = this::startBarDrag;
-    private Button dragBtn;                   // the button being dragged (invisible placeholder in the row)
-    private boolean dragHintShown;
-
-    private void attachBarTouch(Button b) {
-        final int cancelSlop = ViewConfiguration.get(this).getScaledTouchSlop() * 4;   // tolerate hold jitter
-        b.setOnTouchListener((v, e) -> {
-            switch (e.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    pressBtn = b; holdDownX = e.getRawX(); holdDownY = e.getRawY();
-                    ui.removeCallbacks(holdRun);
-                    ui.postDelayed(holdRun, 2000);          // hold 2 seconds
-                    break;
-                case MotionEvent.ACTION_MOVE:
-                    if (Math.abs(e.getRawX() - holdDownX) > cancelSlop
-                            || Math.abs(e.getRawY() - holdDownY) > cancelSlop)
-                        ui.removeCallbacks(holdRun);         // a real scroll/scrub — not a hold
-                    break;
-                case MotionEvent.ACTION_UP:
-                case MotionEvent.ACTION_CANCEL:
-                    pressBtn = null;
-                    ui.removeCallbacks(holdRun);
-                    break;
-            }
-            return false;    // keep normal click + scroll working
-        });
-    }
-
-    /** Fires 2s after a button is pressed: begin a system drag of that button. */
-    private void startBarDrag() {
-        final Button b = pressBtn;
-        if (b == null || dragBtn != null) return;
-        dragBtn = b;
-        b.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
-        if (!dragHintShown) {
-            dragHintShown = true;
-            Toast.makeText(this, L.t("Düyməni çəkib burax — yerini dəyişir", "Drag the button and drop — it moves"),
-                    Toast.LENGTH_SHORT).show();
-        }
-        View.DragShadowBuilder shadow = new View.DragShadowBuilder(b);
-        boolean ok = b.startDragAndDrop(null, shadow, b, 0);   // local drag; b is the local state
-        if (ok) b.setVisibility(View.INVISIBLE);               // hide original; shadow follows the finger
-        else dragBtn = null;
-    }
-
-    /** Set once on the bar: reorders the placeholder as the finger moves, saves on drop. */
-    private void installBarDrag() {
-        barRow.setOnDragListener((v, event) -> {
-            switch (event.getAction()) {
-                case DragEvent.ACTION_DRAG_STARTED:
-                    return true;                 // we want the following events
-                case DragEvent.ACTION_DRAG_ENTERED:
-                case DragEvent.ACTION_DRAG_LOCATION:
-                    moveDragTo(event.getX());
-                    return true;
-                case DragEvent.ACTION_DROP:
-                    return true;
-                case DragEvent.ACTION_DRAG_ENDED:
-                    if (dragBtn != null) {
-                        dragBtn.setVisibility(View.VISIBLE);
-                        dragBtn = null;
-                        saveBarOrder();
-                    }
-                    return true;
-            }
-            return true;
-        });
-    }
-
-    /** Place the dragged button where the finger is (x is relative to the bar row). */
-    private void moveDragTo(float x) {
-        if (dragBtn == null) return;
-        int want = 0;                 // how many non-dragged children sit left of the finger
-        for (int i = 0; i < barRow.getChildCount(); i++) {
-            View c = barRow.getChildAt(i);
-            if (c == dragBtn || c.getVisibility() == View.GONE) continue;
-            if (x > c.getLeft() + c.getWidth() / 2f) want++;
-        }
-        int cur = barRow.indexOfChild(dragBtn);
-        // 'cur' counts GONE siblings too; recompute the dragged button's current slot the same way 'want' is counted
-        int curSlot = 0;
-        for (int i = 0; i < cur; i++) {
-            View c = barRow.getChildAt(i);
-            if (c.getVisibility() != View.GONE) curSlot++;
-        }
-        if (want == curSlot) return;  // already there → no churn
-        barRow.removeView(dragBtn);
-        // insert right after the 'want'-th visible (non-GONE) child
-        int idx = 0, seen = 0;
-        while (idx < barRow.getChildCount() && seen < want) {
-            if (barRow.getChildAt(idx).getVisibility() != View.GONE) seen++;
-            idx++;
-        }
-        barRow.addView(dragBtn, idx);
+        bar.turned();
     }
 
     // ------------------------------------------------------------ 7.2: touchpad mode
-    private Button tpBtn, taskBtn;
-
-    private void toggleTouchpad() {
+    void toggleTouchpad() {
         boolean on = !view.isTouchpad();
         view.setTouchpad(on);
         getSharedPreferences("samir_remote", MODE_PRIVATE).edit().putBoolean("touchpad", on).apply();
-        updateTouchpadBtn();
         if (!on) {
             Toast.makeText(this, L.t("Toxunuş rejimi: barmaq toxunduğun yerə klik edir", "Touch mode: your finger clicks where you touch"),
                     Toast.LENGTH_LONG).show();
@@ -552,50 +277,17 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 .show();
     }
 
-    private void updateTouchpadBtn() {
-        if (taskBtn != null) taskBtn.setVisibility(lastInfoPhone ? View.GONE : View.VISIBLE);      // a phone has no Task Manager
-        if (tpBtn == null) return;
-        tpBtn.setText(view.isTouchpad() ? L.t("🖱 Touchpad: açıq", "🖱 Touchpad: on")
-                                        : L.t("🖱 Touchpad: bağlı", "🖱 Touchpad: off"));
-        tpBtn.setBackground(Ui.round(this, view.isTouchpad() ? Ui.GREEN : Ui.CARD, 6));
-        tpBtn.setTextColor(view.isTouchpad() ? Ui.ACCENT_DARK : Ui.TEXT);
-        tpBtn.setVisibility(lastInfoPhone ? View.GONE : View.VISIBLE);   // a phone remote: a finger is a finger
-    }
+    boolean touchpadOn() { return view.isTouchpad(); }
 
-    private LinearLayout row() {
-        LinearLayout r = new LinearLayout(this);
-        r.setOrientation(LinearLayout.HORIZONTAL);
-        r.setPadding(Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4), Ui.dp(this, 4));
-        return r;
-    }
+    void fitPicture() { view.resetView(); }
 
-    private View wrap(LinearLayout r) {
-        HorizontalScrollView h = new HorizontalScrollView(this);
-        h.setBackgroundColor(Ui.PANEL);
-        h.setHorizontalScrollBarEnabled(false);
-        h.addView(r);
-        return h;
-    }
+    /** Back, home, volume … of the other phone. */
+    void phoneKey(String action) { sendEvent(Json.obj("t", "phone", "a", action)); }
 
-    private Button small(String text, Runnable r) {
-        Button b = new Button(this);
-        b.setText(text);
-        b.setAllCaps(false);
-        b.setTextColor(Ui.TEXT);
-        b.setTextSize(13);
-        b.setMinWidth(0);
-        b.setMinimumWidth(0);
-        b.setMinHeight(0);
-        b.setMinimumHeight(0);
-        b.setStateListAnimator(null);
-        b.setPadding(Ui.dp(this, 12), Ui.dp(this, 8), Ui.dp(this, 12), Ui.dp(this, 8));
-        b.setBackground(Ui.round(this, Ui.CARD, 6));
-        b.setFocusable(false);                       // keep the keyboard on RemoteView
-        b.setOnClickListener(v -> r.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-2, -2);
-        lp.setMargins(Ui.dp(this, 3), 0, Ui.dp(this, 3), 0);
-        b.setLayoutParams(lp);
-        return b;
+    String qualityName() {
+        String n = qualityNames()[quality];
+        int i = n.indexOf(" (");
+        return i > 0 ? n.substring(0, i) : n;
     }
 
     // ------------------------------------------------------------ connecting
@@ -646,7 +338,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 Proto p = Proto.connect(host, port, (salt, name) -> {
                     final boolean ph = Proto.remotePhone;      // 6.8: hello arrived — correct icon in the beam
                     ui.post(() -> {
-                        if (ph != lastInfoPhone || !typeKnown) { lastInfoPhone = ph; typeKnown = true; beam.setDevices(true, ph); view.setRemotePhone(ph); updateTouchpadBtn(); }
+                        if (ph != lastInfoPhone || !typeKnown) { lastInfoPhone = ph; typeKnown = true; beam.setDevices(true, ph); view.setRemotePhone(ph); }
                     });
                     String saltHex = Proto.hex(salt);
                     Devices.Device d = Devices.get(this, host, port);
@@ -674,7 +366,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     return key;
                 }, Devices.clientName(this), () -> ui.post(() -> {
                         boolean ph = Proto.remotePhone;           // 6.8: type known from the hello
-                        if (ph != lastInfoPhone || !typeKnown) { lastInfoPhone = ph; typeKnown = true; beam.setDevices(true, ph); view.setRemotePhone(ph); updateTouchpadBtn(); }
+                        if (ph != lastInfoPhone || !typeKnown) { lastInfoPhone = ph; typeKnown = true; beam.setDevices(true, ph); view.setRemotePhone(ph); }
                         waitText.setText(ph
                                 ? L.t("Qarşı telefonda \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other phone…\n(30 seconds)")
                                 : L.t("Qarşı kompüterdə \"İcazə ver\" basılmasını gözləyirik…\n(30 saniyə)", "Waiting for \"Allow\" on the other computer…\n(30 seconds)"));
@@ -834,7 +526,6 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         Proto.remotePhone = lastInfoPhone;
         Proto.remoteKnown = true;
         view.setRemotePhone(lastInfoPhone);                      // 6.8: a long press on a phone = "press and hold"
-        updateTouchpadBtn();
         beam.setDevices(true, lastInfoPhone);                    // 5.8: from the phone (left) to the remote (right)
         beam.setFault(BeamView.FAULT_UNKNOWN);                   // 5.9
         lastNoRoute = false;
@@ -842,28 +533,31 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         diagId++;
         if (reconnect) {                                  // reconnect — short effect
             beam.play(BeamView.CONNECTED, () -> {
-                if (proto == p) waitBox.setVisibility(View.GONE);
+                if (proto != p) return;
+                waitBox.setVisibility(View.GONE);
+                bar.show(true);
             });
         } else {                                          // 5.8: 1.5 s green transition, then the screen opens
             showLinkBackdrop();
             beam.play(BeamView.LINK, () -> {
-                if (proto == p) hideLinkBackdrop();
+                if (proto != p) return;
+                hideLinkBackdrop();
+                bar.show(true);
             });
         }
         waitText.setText(L.t("Qoşuldu", "Connected"));
-        status.setText(Json.text(p.info.get("name"), host));
+        bar.name(Json.text(p.info.get("name"), host));
+        bar.dot(Ui.GRAY);
         // have the screen sent at the phone's size (saves data); long side in both orientations
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int longSide = Math.max(dm.widthPixels, dm.heightPixels);
         sendEvent(Json.obj("t", "cfg", "view", Arrays.asList(longSide, longSide)));
-        if (quality > 0) sendEvent(Json.obj("t", "cfg", "preset", QUALITY[quality][0]));
+        if (quality > 0) sendEvent(Json.obj("t", "cfg", "preset", PRESETS[quality]));
         if (monitor >= 0 && p.info.get("monitors") instanceof List && monitor < ((List<?>) p.info.get("monitors")).size())
             sendEvent(Json.obj("t", "cfg", "monitor", monitor));
         setFull(lastInfoPhone);
-        if (Json.bool(p.info.get("phone"))) {
-            phoneRow.setVisibility(View.VISIBLE);
-            if (soundOn) startSound();
-        }
+        if (!lastInfoPhone) bar.show(true);               // beside the picture; over a phone's picture it comes after the green screen
+        if (lastInfoPhone && soundOn) startSound();
         view.requestFocus();
         hideSystemBars();
     }
@@ -890,10 +584,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     /** 5.8: disconnected — red backdrop (soft red glow in the middle). */
     private void showLostBackdrop() {
-        if (full) {                                      // the red screen has its own buttons
-            showBars(false);
-            fab.setVisibility(View.GONE);
-        }
+        bar.show(false);                                 // the red screen has its own buttons
         waitBox.animate().cancel();
         if (linkAnim != null) linkAnim.cancel();
         android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable();
@@ -1153,28 +844,17 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         Object rtt = s.get("rtt");
         Object lvl = s.get("lvl");
         StringBuilder t = new StringBuilder();
-        Proto p = proto;
-        if (p != null && p.info != null) t.append(Json.text(p.info.get("name"), host)).append("  ·  ");
-        t.append(fps).append(L.t(" kadr/san · ", " fps · ")).append(kb).append(" KB/s");
-        if (rtt instanceof Number) t.append(L.t(" · gecikmə ", " · latency ")).append(((Number) rtt).longValue()).append(" ms");
-        if (lvl instanceof Number) t.append(L.t(" · keyfiyyət ", " · quality ")).append(((Number) lvl).longValue())
-                .append("/").append(Json.num(s.get("lvls"), 5));
-        t.append("h264".equals(s.get("codec")) ? " · H.264" : " · JPEG");
         if (Json.bool(s.get("overlay_hidden")))          // 6.4: the remote phone's panel is hidden from sharing
-            t.append(L.t("  ·  ⚠ Qarşı telefonun yuxarı paneli görünmür (orada Əlçatımlılığı söndürüb yenidən aç)",
-                    "  ·  ⚠ The other phone's top panel isn't visible (turn its Accessibility off and on again)"));
+            t.append(L.t("⚠ Qarşı telefonun yuxarı paneli görünmür (orada Əlçatımlılığı söndürüb yenidən aç)",
+                    "⚠ The other phone's top panel isn't visible (turn its Accessibility off and on again)"));
         if (Json.bool(s.get("fg_admin")))                // 5.5: an admin window is in the foreground on the PC
-            t.append(L.t("  ·  ⚠ Admin pəncərə — idarə olunmur (PC-də Administrator rejimi lazımdır)", "  ·  ⚠ Admin window — can't control (enable Administrator mode on the PC)"));
-        final long fpsF = fps;
+            t.append(t.length() > 0 ? "\n" : "").append(L.t("⚠ Admin pəncərə — idarə olunmur (PC-də Administrator rejimi lazımdır)", "⚠ Admin window — can't control (enable Administrator mode on the PC)"));
+        final Proto p = proto;
+        final String name = p != null && p.info != null ? Json.text(p.info.get("name"), host) : host, codec = "h264".equals(s.get("codec")) ? "H.264" : "JPEG";
+        final String level = lvl instanceof Number ? ((Number) lvl).longValue() + " / " + Json.num(s.get("lvls"), 5) : "—";
         final long rttF = rtt instanceof Number ? ((Number) rtt).longValue() : -1;
         ui.post(() -> {
-            status.setText(t.toString());
-            int col;
-            if (rttF < 0) col = Ui.GRAY;
-            else if (rttF < 90 && fpsF >= 8) col = Ui.GREEN;
-            else if (rttF < 200 && fpsF >= 3) col = Ui.ORANGE;
-            else col = Ui.DANGER_TEXT;
-            qualityDot.setTextColor(col);
+            if (proto == p) bar.stats(name, fps, kb, rttF, level, codec, t.toString());
         });
     }
 
@@ -1194,9 +874,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         sendEvent(Json.obj("t", "audio", "on", true));
     }
 
-    private void toggleSound() {
+    void toggleSound() {
         soundOn = !soundOn;
-        soundBtn.setText(soundOn ? L.t("🔈 Səs: açıq", "🔈 Sound: on") : L.t("🔇 Səs: bağlı", "🔇 Sound: off"));
         if (soundOn) startSound();
         else {
             sendEvent(Json.obj("t", "audio", "on", false));
@@ -1235,7 +914,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             ui.post(() -> {
                 if (isFinishing()) return;
                 Fx.play(this, Fx.LOST);
-                qualityDot.setTextColor(Ui.ORANGE);
+                bar.dot(Ui.ORANGE);
                 showLostBackdrop();
                 beam.play(BeamView.LOST, null);
                 setLostText(headline(L.t("Bağlantı kəsildi", "Disconnected"),
@@ -1268,7 +947,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             if (autoRetries < MAX_AUTO_RETRY) {
                 boolean first = autoRetries == 0;
                 autoRetries++;
-                qualityDot.setTextColor(Ui.ORANGE);
+                bar.dot(Ui.ORANGE);
                 showLostBackdrop();
                 if (justLost && first) {
                     Fx.play(this, Fx.LOST);
@@ -1319,7 +998,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         netChanged = false;
         ui.removeCallbacks(retry);
         autoRetries = 1;
-        qualityDot.setTextColor(Ui.ORANGE);
+        bar.dot(Ui.ORANGE);
         waitBox.animate().cancel();
         if (linkAnim != null) linkAnim.cancel();
         waitBox.setAlpha(1f);
@@ -1431,10 +1110,13 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     // ------------------------------------------------------------ Ctrl/Alt/Shift/Win (sticky)
-    private void toggleSticky(String k) {
+    void toggleSticky(String k) {
         if (!sticky.remove(k)) sticky.add(k);
-        paintMods();
+        bar.refresh();
     }
+
+    /** Chosen, but the keys were closed before anything was pressed (nothing has been sent for it yet). */
+    void dropSticky() { sticky.clear(); }
 
     private void pressSticky() {
         for (String k : sticky) sendEvent(Json.obj("t", "kd", "special", k));
@@ -1445,25 +1127,17 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         List<String> ks = new ArrayList<>(sticky);
         for (int i = ks.size() - 1; i >= 0; i--) sendEvent(Json.obj("t", "ku", "special", ks.get(i)));
         sticky.clear();
-        ui.post(this::paintMods);
+        ui.post(bar::refresh);
     }
 
-    private void paintMods() {
-        for (Button b : modButtons) {
-            boolean on = sticky.contains((String) b.getTag());
-            b.setBackground(Ui.round(this, on ? Ui.ACCENT : Ui.CARD, 6));
-            b.setTextColor(on ? Ui.ACCENT_DARK : Ui.TEXT);
-        }
-    }
-
-    private void combo(String mod, String special) {
+    void combo(String mod, String special) {
         sendEvent(Json.obj("t", "kd", "special", mod));
         sendEvent(Json.obj("t", "kd", "special", special));
         sendEvent(Json.obj("t", "ku", "special", special));
         sendEvent(Json.obj("t", "ku", "special", mod));
     }
 
-    private void comboCh(String mod, String ch) {
+    void comboCh(String mod, String ch) {
         sendEvent(Json.obj("t", "kd", "special", mod));
         sendEvent(Json.obj("t", "kd", "ch", ch));
         sendEvent(Json.obj("t", "ku", "ch", ch));
@@ -1472,7 +1146,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     /** Ctrl+Shift+Esc (Windows doesn't accept Ctrl+Alt+Del from programs).
      *  5.5: asks first so it isn't pressed by accident, and explains the admin issue. */
-    private void taskManager() {
+    void taskManager() {
         new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Tapşırıq meneceri (Task Manager)", "Task Manager"))
                 .setMessage(L.t("Task Manager kompüterdə ADMİN hüququ ilə açılır. SamirBeam kompüterdə adi rejimdə "
@@ -1496,19 +1170,21 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     // ------------------------------------------------------------ menyular
-    private void toggleKeyboard() {
+    void toggleKeyboard() {
         InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
         view.requestFocus();
-        if (getWindow().getDecorView().getRootWindowInsets() != null && Build.VERSION.SDK_INT >= 30
-                && getWindow().getDecorView().getRootWindowInsets().isVisible(android.view.WindowInsets.Type.ime())) {
-            imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
-        } else {
+        if (kbOpen) imm.hideSoftInputFromWindow(view.getWindowToken(), 0);
+        else {
             imm.restartInput(view);
             imm.showSoftInput(view, InputMethodManager.SHOW_IMPLICIT);
         }
     }
 
-    private void pushClipboard() {
+    void hideKeyboard() {
+        if (kbOpen) ((InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(view.getWindowToken(), 0);
+    }
+
+    void pushClipboard() {
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             ClipData c = cm.getPrimaryClip();
@@ -1535,21 +1211,20 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     private int quality;                             // chosen in this visit; sent again after a reconnect (the other side starts with "auto")
     private int monitor = -1;                        // the same for the monitor; -1 = not chosen, 0 = all screens
 
-    private void chooseQuality() {
-        String[] labels = new String[QUALITY.length];
-        for (int i = 0; i < QUALITY.length; i++) labels[i] = QUALITY[i][1];
+    void chooseQuality() {
+        String[] labels = qualityNames();
         new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Keyfiyyət", "Quality"))
                 .setSingleChoiceItems(labels, quality, (d, w) -> {
                     quality = w;
-                    sendEvent(Json.obj("t", "cfg", "preset", QUALITY[w][0]));
+                    sendEvent(Json.obj("t", "cfg", "preset", PRESETS[w]));
                     d.dismiss();
                 })
                 .show();
     }
 
     @SuppressWarnings("unchecked")
-    private void chooseMonitor() {
+    void chooseMonitor() {
         Proto p = proto;
         if (p == null || !(p.info.get("monitors") instanceof List)) return;
         List<Object> mons = (List<Object>) p.info.get("monitors");
@@ -1572,7 +1247,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 .show();
     }
 
-    private void askClose() {
+    void askClose() {
         new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Bağlantını kəs?", "Disconnect?"))
                 .setPositiveButton(L.t("Bəli, kəs", "Yes, disconnect"), (d, w) -> {
@@ -1585,6 +1260,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     @Override
     public void onBackPressed() {
+        if (bar.back()) return;
         if (proto == null) {
             finish();
             return;

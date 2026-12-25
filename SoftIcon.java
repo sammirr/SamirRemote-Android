@@ -10,7 +10,7 @@ import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 
-/** 16.7: plain line icons of the light theme, drawn on a 24 x 24 grid (the dark themes keep their emoji). */
+/** 16.7: plain line icons, drawn on a 24 x 24 grid: the light theme, and since 16.9 the controls of the remote screen in every theme. */
 final class SoftIcon extends Drawable {
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF r = new RectF();
@@ -102,6 +102,25 @@ final class SoftIcon extends Drawable {
             case "repeat": arc(12, 12, 7.5f, 200, 130); arc(12, 12, 7.5f, 20, 130); l(18.9f, 4.6f, 18.7f, 8.6f, 14.8f, 8.2f); l(5.1f, 19.4f, 5.3f, 15.4f, 9.2f, 15.8f); break;
             case "folder": poly(3.5f, 18.5f, 3.5f, 5.5f, 9.5f, 5.5f, 11.5f, 8, 20.5f, 8, 20.5f, 18.5f); break;
             case "down": l(12, 4, 12, 15); l(7.5f, 11, 12, 15.5f, 16.5f, 11); l(5, 20, 19, 20); break;
+            // 16.9: the controls of the remote screen (every theme)
+            case "navback": poly(15.5f, 5.5f, 8, 12, 15.5f, 18.5f); break;
+            case "navhome": arc(12, 12, 6.8f, 0, 360); break;
+            case "navrecents": box(5.8f, 5.8f, 12.4f, 12.4f, 2.6f); break;
+            case "keyboard": box(2.5f, 6, 19, 12.5f, 2.5f); for (int i = 0; i < 4; i++) l(6.6f + i * 3.6f, 10, 6.65f + i * 3.6f, 10); l(8, 14.6f, 16, 14.6f); break;
+            case "more": box(4.5f, 4.5f, 6, 6, 1.8f); box(13.5f, 4.5f, 6, 6, 1.8f); box(4.5f, 13.5f, 6, 6, 1.8f); box(13.5f, 13.5f, 6, 6, 1.8f); break;
+            case "mouse": box(6.5f, 3, 11, 18, 5.5f); l(12, 6.8f, 12, 10.2f); break;
+            case "keys": box(3.5f, 3.5f, 17, 17, 4); l(9, 15.5f, 12, 8.5f, 15, 15.5f); l(10, 13.2f, 14, 13.2f); break;
+            case "send": box(6, 5, 12, 16, 2.5f); arc(12, 5, 2.4f, 180, 180); l(12, 17, 12, 11); l(9.5f, 13.2f, 12, 10.7f, 14.5f, 13.2f); break;
+            case "close": l(6, 6, 18, 18); l(18, 6, 6, 18); break;
+            case "expand": l(6, 9.5f, 12, 15.5f, 18, 9.5f); break;
+            case "sun": arc(12, 12, 4, 0, 360); rays(7.2f, 9.4f); break;
+            case "shot": l(4, 8, 4, 5, 7, 4); l(17, 4, 20, 5, 20, 8); l(20, 16, 20, 19, 17, 20); l(7, 20, 4, 19, 4, 16); arc(12, 12, 3.2f, 0, 360); break;
+            case "power": arc(12, 12.5f, 7.5f, -52, 284); l(12, 3.5f, 12, 11.5f); break;
+            case "fit": l(4, 9, 4, 4, 9, 4); l(15, 4, 20, 4, 20, 9); l(20, 15, 20, 20, 15, 20); l(9, 20, 4, 20, 4, 15); break;
+            case "tasks": l(4, 5, 4, 19, 20, 19); l(8.5f, 15.5f, 8.5f, 12.5f); l(12.5f, 15.5f, 12.5f, 8); l(16.5f, 15.5f, 16.5f, 10.5f); break;
+            case "gauge": arc(12, 15.5f, 8, 180, 180); l(12, 15.5f, 15.5f, 11); break;
+            case "minus": l(6, 12, 18, 12); break;
+            case "plus": l(6, 12, 18, 12); l(12, 6, 12, 18); break;
             default: poly(12, 3.5f, 14, 10, 20.5f, 12, 14, 14, 12, 20.5f, 10, 14, 3.5f, 12, 10, 10);
         }
         c.restoreToCount(save);

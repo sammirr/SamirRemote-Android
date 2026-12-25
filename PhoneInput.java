@@ -601,9 +601,11 @@ final class PhoneInput implements PhoneHost.Input {
                 if (Build.VERSION.SDK_INT >= 28) global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT);
                 break;
             case "vol_up":
+                if (HostService.mutedByApp()) break;        // the phone is silent on purpose; this would switch its speaker on again
                 am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
                 break;
             case "vol_down":
+                if (HostService.mutedByApp()) break;
                 am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
                 break;
             case "mute":

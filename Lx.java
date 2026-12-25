@@ -12,6 +12,13 @@ final class Lx {
     static final Map<String, String> TR = new HashMap<>();
     static final Map<String, String> RU = new HashMap<>();
     static {
+        TR.put("Works from the next connection", "Bir sonraki bağlantıdan itibaren geçerli"); RU.put("Works from the next connection", "Действует со следующего подключения");
+        TR.put("These sounds follow the phone's ring volume (not the media volume). Nothing plays when the phone is on silent.", "Bu sesler telefonun zil sesi düzeyine bağlıdır (medya sesine değil). Telefon sessizdeyse çalmaz."); RU.put("These sounds follow the phone's ring volume (not the media volume). Nothing plays when the phone is on silent.", "Эти звуки зависят от громкости звонка (не мультимедиа). В беззвучном режиме не играют.");
+        TR.put("just now", "az önce"); RU.put("just now", "только что");
+        TR.put("{0} min ago", "{0} dk önce"); RU.put("{0} min ago", "{0} мин назад");
+        TR.put("{0} h ago", "{0} saat önce"); RU.put("{0} h ago", "{0} ч назад");
+        TR.put("{0} days ago", "{0} gün önce"); RU.put("{0} days ago", "{0} дн. назад");
+        TR.put("⚠ on, but the audio permission is missing", "⚠ açık, ama ses izni verilmemiş"); RU.put("⚠ on, but the audio permission is missing", "⚠ вкл, но нет разрешения на звук");
         TR.put("They can also open and copy the files on this phone.", "Bu telefondaki dosyaları da açıp kopyalayabilir."); RU.put("They can also open and copy the files on this phone.", "Также сможет открывать и копировать файлы на этом телефоне.");
         TR.put("The phone was locked and Android stopped sharing. Tap to start it again", "Telefon kilitlendi, Android paylaşımı durdurdu. Yeniden başlatmak için dokun"); RU.put("The phone was locked and Android stopped sharing. Tap to start it again", "Телефон заблокирован, Android остановил доступ. Нажмите, чтобы включить снова");
         TR.put("Another app's window is over this button. Close it and tap again.", "Başka bir uygulamanın penceresi bu düğmenin üstünde. Onu kapat ve tekrar bas."); RU.put("Another app's window is over this button. Close it and tap again.", "Поверх этой кнопки окно другого приложения. Закройте его и нажмите снова.");

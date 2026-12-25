@@ -24,6 +24,8 @@ final class Ui {
     static int ACCENT_DARK = Color.parseColor("#06261a");     // text on an accent button
     static int ACCENT_LINE = Color.parseColor("#552BD67A");   // semi-transparent accent border
     static int GREEN = Color.parseColor("#2BD67A");
+    static int ACCENT_TEXT = ACCENT;                          // accent as TEXT: darker in the light theme (1.9 : 1 couldn't be read)
+    static int ORANGE_TEXT = Color.parseColor("#fb8c00");
     static int TILEICON = Color.parseColor("#10201a");
     static final int ORANGE = Color.parseColor("#fb8c00");    // stays fixed (auto-start marker)
     static final int DANGER = Color.parseColor("#c0392b");    // "no", errors: red in every theme and accent (white text on it)
@@ -39,15 +41,18 @@ final class Ui {
 
     // per mode: BG, PANEL, CARD, CARD_HOVER, BORDER, TILEICON, TEXT, MUTED, GRAY
     private static final String[][] MODE_PAL = {
-        {"#0d1110","#111816","#141b18","#1a2420","#21302a","#10201a","#e8f2ec","#8da397","#5f7469"},
-        {"#171b21","#141a20","#20262f","#28303a","#333b45","#1b2a22","#eef2f6","#9aa7b4","#6b7681"},
-        {"#f4f6f8","#eceff2","#ffffff","#e9edf1","#d7dde3","#eaf3ee","#1b232a","#5f6b76","#9aa7b4"},
+        {"#0d1110","#111816","#141b18","#1a2420","#21302a","#10201a","#e8f2ec","#8da397","#718a7d"},
+        {"#171b21","#141a20","#20262f","#28303a","#333b45","#1b2a22","#eef2f6","#9aa7b4","#82909d"},
+        {"#f4f6f8","#eceff2","#ffffff","#e9edf1","#d7dde3","#eaf3ee","#1b232a","#5f6b76","#626b73"},
     };
     // per accent: ACCENT, ACCENT_DARK (text on accent)
     private static final String[][] ACC_PAL = {
         {"#2BD67A","#06261a"}, {"#3B9EFF","#04203b"}, {"#A878FF","#1e0f3b"},
         {"#FB8C00","#3b1e00"}, {"#FF5C8A","#3b0f1d"}, {"#28D3C7","#04302d"},
     };
+
+    // accent as text on light backgrounds, at least 4.6 : 1
+    private static final String[] ACC_ON_LIGHT = {"#187945", "#286caf", "#7956b8", "#9e5800", "#b44161", "#16766f"};
 
     static final String[] MODE_NAMES_AZ = {"Qaranlıq", "Tünd-boz", "Açıq"};
     static final String[] MODE_NAMES_EN = {"Dark", "Dim", "Light"};
@@ -63,12 +68,38 @@ final class Ui {
         TEXT = Color.parseColor(m[6]); MUTED = Color.parseColor(m[7]); GRAY = Color.parseColor(m[8]);
         String[] a = ACC_PAL[accentIndex];
         ACCENT = Color.parseColor(a[0]); ACCENT_DARK = Color.parseColor(a[1]); GREEN = ACCENT;
+        ACCENT_TEXT = themeMode == 2 ? Color.parseColor(ACC_ON_LIGHT[accentIndex]) : ACCENT;
+        ORANGE_TEXT = themeMode == 2 ? Color.parseColor("#9e5800") : ORANGE;
         ACCENT_LINE = (0x55 << 24) | (ACCENT & 0xFFFFFF);   // accent at ~33% alpha
     }
 
     /** Load the saved theme and apply it. Call at the top of every Activity's onCreate. */
     static void loadTheme(Context c) {
         applyTheme(HostPrefs.themeMode(c), HostPrefs.themeAccent(c));
+        if (c instanceof android.app.Activity) bars((android.app.Activity) c, themeMode == 2, BG);
+    }
+
+    /** Android 12+: the system's own start picture (before any code of the app runs) in the colour of the theme, from the next start on. */
+    static void startWindow(android.app.Activity a) {
+        if (android.os.Build.VERSION.SDK_INT < 31) return;
+        try {
+            a.getSplashScreen().setSplashScreenTheme(themeMode == 2 ? R.style.AppThemeLight : themeMode == 1 ? R.style.AppThemeGrey : R.style.AppTheme);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** Status bar and navigation bar in the colour of the page; dark icons on a light one (Android 6 / 8 and newer). */
+    @SuppressWarnings("deprecation")
+    static void bars(android.app.Activity a, boolean light, int color) {
+        android.view.Window w = a.getWindow();
+        int api = android.os.Build.VERSION.SDK_INT, dark = Color.parseColor("#0d1110");
+        w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(color));
+        w.setStatusBarColor(light && api < 23 ? dark : color);
+        w.setNavigationBarColor(light && api < 26 ? dark : color);
+        android.view.View d = w.getDecorView();
+        int f = d.getSystemUiVisibility() & ~(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | (api >= 26 ? android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+        if (light) f |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | (api >= 26 ? android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
+        d.setSystemUiVisibility(f);
     }
 
     private Ui() {}
@@ -94,7 +125,7 @@ final class Ui {
     /** "Samir" white + "Beam" green title. */
     static CharSequence brand() {
         android.text.SpannableString s = new android.text.SpannableString("SamirBeam");
-        s.setSpan(new android.text.style.ForegroundColorSpan(ACCENT), 5, 9, 0);
+        s.setSpan(new android.text.style.ForegroundColorSpan(ACCENT_TEXT), 5, 9, 0);
         return s;
     }
 
@@ -124,12 +155,12 @@ final class Ui {
 
     /** Pop-up windows follow the theme too (in "Light" the text was dark on dark gray). */
     static int dialogTheme() {
-        return themeMode == 2 ? android.R.style.Theme_Material_Light_Dialog_Alert : android.R.style.Theme_Material_Dialog_Alert;
+        return themeMode == 2 ? R.style.DlgLight : themeMode == 1 ? R.style.DlgGrey : R.style.DlgBlack;
     }
 
     /** Check boxes and radio buttons: visible on light and dark windows. */
     static <T extends android.widget.CompoundButton> T tint(T b) {
-        b.setButtonTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT, MUTED}));
+        b.setButtonTintList(new ColorStateList(new int[][]{{android.R.attr.state_checked}, {}}, new int[]{ACCENT_TEXT, MUTED}));
         return b;
     }
 

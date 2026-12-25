@@ -223,7 +223,7 @@ public class SetupActivity extends Activity {
             bar.addView(seg, sl);
         }
         row.addView(bar, new LinearLayout.LayoutParams(0, -2, 1));
-        TextView t = Ui.text(this, ready + " / " + total, 13, ready == total ? Ui.GREEN : Ui.MUTED, true);
+        TextView t = Ui.text(this, ready + " / " + total, 13, ready == total ? Ui.ACCENT_TEXT : Ui.MUTED, true);
         t.setPadding(Ui.dp(this, 8), 0, Ui.dp(this, 4), 0);
         row.addView(t);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
@@ -906,7 +906,7 @@ public class SetupActivity extends Activity {
             extra.remove(q);
         }
         if (!mine.isEmpty()) {
-            list.addView(section(L.t("✋ Bunu özün etməlisən · ", "✋ You need to do this · ") + mine.size(), Ui.ORANGE));
+            list.addView(section(L.t("✋ Bunu özün etməlisən · ", "✋ You need to do this · ") + mine.size(), Ui.ORANGE_TEXT));
             int n = 0;
             for (Req q : mine) {
                 if (autoFailed.contains(q.title) && q.stepTag == null)
@@ -970,7 +970,7 @@ public class SetupActivity extends Activity {
 
         if (ready.length() > 0) {
             boolean open = prefs().getBoolean("wiz_ready_open", false);
-            TextView rd = Ui.text(this, (open ? "▾ " : "▸ ") + "✓ " + L.t("Hazır: ", "Ready: ") + ready, 13, Ui.GREEN, false);
+            TextView rd = Ui.text(this, (open ? "▾ " : "▸ ") + "✓ " + L.t("Hazır: ", "Ready: ") + ready, 13, Ui.ACCENT_TEXT, false);
             rd.setPadding(Ui.dp(this, 4), Ui.dp(this, 8), 0, Ui.dp(this, 4));
             rd.setOnClickListener(v -> {
                 prefs().edit().putBoolean("wiz_ready_open", !open).apply();
@@ -1071,13 +1071,13 @@ public class SetupActivity extends Activity {
 
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        head.addView(Ui.text(this, "●  ", 16, state == MANUAL ? BLUE : Ui.ORANGE, true));
+        head.addView(Ui.text(this, "●  ", 16, state == MANUAL ? BLUE : Ui.ORANGE_TEXT, true));
         head.addView(Ui.text(this, (number > 0 ? number + ". " : "") + q.title, 16, Ui.TEXT, true),
                 new LinearLayout.LayoutParams(0, -2, 1));
         c.addView(head);
 
         if (q.stepTag != null) {
-            TextView st = Ui.text(this, "👉 " + q.stepTag, 12, Ui.ORANGE, true);
+            TextView st = Ui.text(this, "👉 " + q.stepTag, 12, Ui.ORANGE_TEXT, true);
             st.setPadding(0, Ui.dp(this, 4), 0, 0);
             c.addView(st);
         }

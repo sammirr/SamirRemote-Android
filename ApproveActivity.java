@@ -84,7 +84,7 @@ public class ApproveActivity extends Activity {
                 + (HostPrefs.storageGranted(this) ? "\n" + HostService.filesNote() : ""), 15, Ui.MUTED, false);
         sub.setGravity(Gravity.CENTER);
         root.addView(sub);
-        timer = Ui.text(this, "", 14, Ui.ORANGE, false);
+        timer = Ui.text(this, "", 14, Ui.ORANGE_TEXT, false);
         timer.setGravity(Gravity.CENTER);
         timer.setPadding(0, Ui.dp(this, 12), 0, Ui.dp(this, 24));
         root.addView(timer);
@@ -93,7 +93,7 @@ public class ApproveActivity extends Activity {
         trust.setText(L.t("Bu cihaza etibar et (növbəti dəfə şifrəsiz və icazəsiz qoşulsun)",
                 "Trust this device (next time it connects without password or approval)"));
         trust.setTextColor(Ui.TEXT);
-        trust.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        trust.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT_TEXT));
         trust.setTextSize(15);
         trust.setPadding(0, 0, 0, Ui.dp(this, 14));
         trust.setVisibility(android.view.View.GONE);

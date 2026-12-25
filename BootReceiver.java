@@ -25,6 +25,7 @@ public class BootReceiver extends BroadcastReceiver {
         if (!Intent.ACTION_BOOT_COMPLETED.equals(a)
                 && !"android.intent.action.QUICKBOOT_POWERON".equals(a)
                 && !"android.intent.action.LOCKED_BOOT_COMPLETED".equals(a)) return;
+        HostService.unmuteLeftover(c);
         if (!HostPrefs.autoStart(c)) return;
 
         L.load(c);
@@ -50,7 +51,7 @@ public class BootReceiver extends BroadcastReceiver {
 
         Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
                 ? new Notification.Builder(c, CH_BOOT) : new Notification.Builder(c);
-        b.setSmallIcon(android.R.drawable.ic_menu_share)
+        b.setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle("SamirBeam")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))

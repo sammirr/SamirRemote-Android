@@ -107,6 +107,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     @SuppressWarnings("deprecation")
     private void startSharing(Intent intent) {
         if (running) return;
+        unmuteLeftover(this);
         channels();
         Notification n = runNotification(null);
         if (Build.VERSION.SDK_INT >= 29) {
@@ -195,7 +196,9 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     }
 
     static String deviceName(Context c) {
-        String n = null;
+        String n = c.getSharedPreferences("samir_remote", MODE_PRIVATE).getString("client_name", "");     // the name typed in Settings
+        if (n != null && !n.trim().isEmpty()) return n.trim();
+        n = null;
         try {
             if (Build.VERSION.SDK_INT >= 25) n = Settings.Global.getString(c.getContentResolver(), Settings.Global.DEVICE_NAME);
         } catch (Exception ignored) {
@@ -241,7 +244,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
 
     private Notification runNotification(String client) {
         Notification.Builder b = builder(CH_RUN)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat)
                 .setOngoing(true)
                 .setContentIntent(openApp());
         if (client == null) {
@@ -315,7 +318,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         Notification n = nb
                 .setContentIntent(askPi)
                 .setFullScreenIntent(askPi, true)
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(name + L.t(" qoşulmaq istəyir", " wants to connect"))
                 .setContentText(ip + L.t(" — icazə versən, bu telefonu görüb idarə edəcək", " — if you allow, they'll see and control this phone"))
                 .setStyle(new Notification.BigTextStyle().bigText(
@@ -367,7 +370,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         ensureChannels(c);
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CH_ASK) : new Notification.Builder(c);
         if (Build.VERSION.SDK_INT >= 26) nb.setTimeoutAfter(20_000);
-        Notification n = nb.setSmallIcon(R.mipmap.ic_launcher)
+        Notification n = nb.setSmallIcon(R.drawable.ic_stat)
                 .setContentTitle(L.t("SamirBeam — sınaq sorğusu", "SamirBeam — test request"))
                 .setContentText(L.t("Kimsə qoşulanda “İcazə ver” sorğusu belə görünəcək.",
                         "This is how the \"Allow\" request will look when someone connects."))
@@ -503,6 +506,13 @@ public class HostService extends Service implements PhoneHost.Callbacks {
 
     private volatile boolean audioAsked;              // the connected device wants sound
 
+    /** The language was changed while sharing: the notification and the channel names follow at once. */
+    static void languageChanged(Context c) {
+        ensureChannels(c);
+        HostService s = instance;
+        if (s != null) s.updateRun(activeClient);
+    }
+
     /** Settings → Sound was changed: it counts for the running connection too. */
     static void audioSettingChanged() {
         HostService s = instance;
@@ -526,7 +536,29 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     // Android audio forwarding (AudioPlaybackCapture) doesn't mute the phone's speaker itself — TikTok etc. played both on the phone
     // and on the computer. While forwarding we "mute" media volume on the phone (doesn't affect the forwarded audio),
     // and restore the previous state when forwarding stops / the connection ends.
-    private boolean mutedByUs;
+    private static final Object MUTE = new Object();
+    private static volatile boolean mutedByUs;
+    private static boolean wasMuted;                 // it was off before we came → it stays off when we go
+
+    /** The media sound of this phone is off now because SamirBeam switched it off (it is heard on the other side). */
+    static boolean mutedByApp() {
+        return mutedByUs;
+    }
+
+    /** The app was killed while the phone was muted by it: the sound stayed off until somebody pressed volume-up. */
+    static void unmuteLeftover(Context c) {
+        android.content.SharedPreferences p = c.getSharedPreferences("samir_remote", MODE_PRIVATE);
+        synchronized (MUTE) {
+            if (mutedByUs || !p.getBoolean("muted_by_app", false)) return;
+            p.edit().remove("muted_by_app").apply();
+            try {
+                android.media.AudioManager am = (android.media.AudioManager) c.getSystemService(AUDIO_SERVICE);
+                if (am != null && am.isStreamMute(android.media.AudioManager.STREAM_MUSIC))
+                    am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC, android.media.AudioManager.ADJUST_UNMUTE, 0);
+            } catch (Exception ignored) {
+            }
+        }
+    }
 
     @Override
     public void audioMute(boolean mute) {
@@ -535,15 +567,21 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     }
 
     private void applyLocalMute() {
-        boolean want = audioActive && activeClient != null && HostPrefs.muteLocal(this);
-        if (want == mutedByUs) return;
-        try {
-            android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
-            if (am == null || Build.VERSION.SDK_INT < 23) return;
-            am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
-                    want ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, 0);
-            mutedByUs = want;
-        } catch (Exception ignored) {
+        synchronized (MUTE) {
+            boolean want = audioActive && activeClient != null && HostPrefs.muteLocal(this);
+            if (want == mutedByUs) return;
+            try {
+                android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
+                if (am == null || Build.VERSION.SDK_INT < 23) return;
+                android.content.SharedPreferences p = getSharedPreferences("samir_remote", MODE_PRIVATE);
+                if (want) wasMuted = am.isStreamMute(android.media.AudioManager.STREAM_MUSIC);
+                if (want && !wasMuted) p.edit().putBoolean("muted_by_app", true).apply();      // for a start after a kill (unmuteLeftover)
+                if (!wasMuted) am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,
+                        want ? android.media.AudioManager.ADJUST_MUTE : android.media.AudioManager.ADJUST_UNMUTE, 0);
+                mutedByUs = want;
+                if (!want) p.edit().remove("muted_by_app").apply();
+            } catch (Exception ignored) {
+            }
         }
     }
 
@@ -557,7 +595,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             String text = count + L.t(" fayl qəbul edildi → Download/SamirRemote", " files received → Download/SamirRemote")
                     + (errors.isEmpty() ? "" : "  (" + errors.size() + L.t(" xəta)", " errors)"));
             Notification n = builder(CH_RUN)
-                    .setSmallIcon(R.mipmap.ic_launcher)
+                    .setSmallIcon(R.drawable.ic_stat)
                     .setContentTitle(L.t("Fayllar gəldi", "Files received"))
                     .setContentText(text)
                     .setAutoCancel(true)

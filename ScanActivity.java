@@ -38,6 +38,7 @@ public class ScanActivity extends Activity implements SurfaceHolder.Callback, Ca
         super.onCreate(b);
         L.load(this);
         Ui.loadTheme(this);
+        Ui.bars(this, false, 0xFF000000);                // this page is dark in every theme
         hints.put(DecodeHintType.TRY_HARDER, Boolean.TRUE);
         FrameLayout root = new FrameLayout(this);
         SurfaceView sv = new SurfaceView(this);

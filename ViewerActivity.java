@@ -82,6 +82,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         super.onCreate(b);
         L.load(this);
         Ui.loadTheme(this);
+        Ui.bars(this, false, 0xFF000000);                // this page is dark in every theme
         host = getIntent().getStringExtra("host");
         port = getIntent().getIntExtra("port", Proto.DEFAULT_PORT);
         int type = getIntent().getIntExtra("type", getIntent().getBooleanExtra("phone", false) ? 1 : -1);
@@ -863,6 +864,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         DisplayMetrics dm = getResources().getDisplayMetrics();
         int longSide = Math.max(dm.widthPixels, dm.heightPixels);
         sendEvent(Json.obj("t", "cfg", "view", Arrays.asList(longSide, longSide)));
+        if (quality > 0) sendEvent(Json.obj("t", "cfg", "preset", QUALITY[quality][0]));
+        if (monitor >= 0 && p.info.get("monitors") instanceof List && monitor < ((List<?>) p.info.get("monitors")).size())
+            sendEvent(Json.obj("t", "cfg", "monitor", monitor));
         setFull(lastInfoPhone);
         if (Json.bool(p.info.get("phone"))) {
             phoneRow.setVisibility(View.VISIBLE);
@@ -1536,12 +1540,19 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         }
     }
 
+    private int quality;                             // chosen in this visit; sent again after a reconnect (the other side starts with "auto")
+    private int monitor = -1;                        // the same for the monitor; -1 = not chosen, 0 = all screens
+
     private void chooseQuality() {
         String[] labels = new String[QUALITY.length];
         for (int i = 0; i < QUALITY.length; i++) labels[i] = QUALITY[i][1];
         new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Keyfiyyət", "Quality"))
-                .setItems(labels, (d, w) -> sendEvent(Json.obj("t", "cfg", "preset", QUALITY[w][0])))
+                .setSingleChoiceItems(labels, quality, (d, w) -> {
+                    quality = w;
+                    sendEvent(Json.obj("t", "cfg", "preset", QUALITY[w][0]));
+                    d.dismiss();
+                })
                 .show();
     }
 
@@ -1562,7 +1573,10 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         }
         new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle("Monitor")
-                .setItems(labels, (d, w) -> sendEvent(Json.obj("t", "cfg", "monitor", w)))
+                .setItems(labels, (d, w) -> {
+                    monitor = w;
+                    sendEvent(Json.obj("t", "cfg", "monitor", w));
+                })
                 .show();
     }
 

@@ -86,6 +86,7 @@ public class OverlayGuide extends Service {
     private void show() {
         try {
             L.load(this);
+            Ui.loadTheme(this);
             wm = (WindowManager) getSystemService(WINDOW_SERVICE);
             LinearLayout card = new LinearLayout(this);
             card.setOrientation(LinearLayout.VERTICAL);
@@ -224,7 +225,7 @@ public class OverlayGuide extends Service {
             if (watchAcc && RemoteInputService.instance != null) {
                 if (line1 != null) {
                     line1.setText(L.t("✓ İdarə icazəsi açıldı!", "✓ Control permission enabled!"));
-                    line1.setTextColor(Ui.GREEN);
+                    line1.setTextColor(Ui.ACCENT_TEXT);
                     way.setVisibility(View.GONE);
                     line2.setVisibility(View.VISIBLE);
                     line2.setText(L.t("İndi proqrama qayıt və paylaşımı başlat.", "Now go back to the app and start sharing."));

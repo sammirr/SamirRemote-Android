@@ -31,6 +31,7 @@ final class AskPanel {
         final boolean canTrust = trustOk && !HostService.deviceLocked(s);
         try {
             L.load(s);
+            Ui.loadTheme(s);                      // no screen of the app may have been open yet
             LinearLayout root = new LinearLayout(s);
             root.setOrientation(LinearLayout.VERTICAL);
             root.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -54,7 +55,7 @@ final class AskPanel {
             sub.setGravity(Gravity.CENTER);
             sub.setPadding(0, Ui.dp(s, 8), 0, Ui.dp(s, 6));
             texts.addView(sub);
-            TextView timer = Ui.text(s, "", 13, Ui.ORANGE, false);
+            TextView timer = Ui.text(s, "", 13, Ui.ORANGE_TEXT, false);
             timer.setGravity(Gravity.CENTER);
             timer.setPadding(0, 0, 0, Ui.dp(s, 14));
             texts.addView(timer);
@@ -64,7 +65,7 @@ final class AskPanel {
                 trust.setText(L.t("Bu cihaza etibar et (növbəti dəfə şifrəsiz və icazəsiz)",
                         "Trust this device (next time without password or approval)"));
                 trust.setTextColor(Ui.TEXT);
-                trust.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+                trust.setButtonTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT_TEXT));
                 trust.setPadding(0, 0, 0, Ui.dp(s, 10));
                 texts.addView(trust);
             }

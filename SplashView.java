@@ -131,7 +131,7 @@ final class SplashView extends View {
             float lcx = x + wd / 2f;
             float shine = sweepOn ? Math.max(0f, 1f - Math.abs((lcx - (cx - tot / 2f)) - sweep) / (0.12f * tot + 1f)) : 0f;
             if (alpha > 0f) {
-                int base = i < 5 ? Ui.TEXT : Ui.ACCENT;
+                int base = i < 5 ? Ui.TEXT : Ui.ACCENT_TEXT;
                 int col = shine > 0 ? mix(base, 0xFFFFFFFF, shine * 0.85f) : base;
                 text.setColor(col);
                 text.setAlpha((int) (255 * alpha));
@@ -215,7 +215,7 @@ final class SplashView extends View {
         float px = cx - 120 * dp, pcx = cx + 120 * dp;
         boolean srcPhone = phase == 1;
         boolean hiPhone = phase == 2 && act >= 0, hiPc = phase == 1 && act >= 0;
-        int acc = Ui.ACCENT;
+        int acc = Ui.ACCENT_TEXT;
         // phone
         float pw = s * 0.52f, ph = s * 0.92f;
         dev.setPathEffect(null);

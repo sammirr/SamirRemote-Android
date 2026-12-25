@@ -34,15 +34,18 @@ final class Fx {
     }
 
     /** Plays the sound on a background thread; never throws. */
-    static void play(Context ctx, int which) {
+    static void play(Context ctx, int which) { play(ctx, which, -1); }
+
+    /** percent >= 0: a test at this level, whatever is saved. */
+    static void play(Context ctx, int which, int percent) {
         if (ctx == null || which < 0 || which >= FILES.length) return;
         final Context c = ctx.getApplicationContext() != null ? ctx.getApplicationContext() : ctx;
         final float vol;
         try {
-            if (!soundsOn(c)) return;
+            if (percent < 0 && !soundsOn(c)) return;
             AudioManager am = (AudioManager) c.getSystemService(Context.AUDIO_SERVICE);
             if (am != null && am.getRingerMode() != AudioManager.RINGER_MODE_NORMAL) return;
-            vol = volume(c) / 100f;
+            vol = (percent < 0 ? volume(c) : Math.min(100, percent)) / 100f;
         } catch (Exception e) {
             return;
         }

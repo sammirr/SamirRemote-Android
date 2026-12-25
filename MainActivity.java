@@ -46,7 +46,18 @@ public class MainActivity extends Activity {
         if (getIntent() != null) getIntent().removeExtra("autostart");       // only once, not again after a theme change
         mainScroll = buildMainView();
         setContentView(mainPage);
-        if (reopenSettings) { reopenSettings = false; ui.post(this::openSettings); }
+        Ui.startWindow(this);
+        HostService.unmuteLeftover(this);
+        if (b != null && b.getBoolean("settings")) {      // made again by the system (dark mode, letter size…) while Settings was open
+            inSettings = true;
+            setContentView(buildSettingsView());
+        }
+    }
+
+    @Override
+    protected void onSaveInstanceState(Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("settings", inSettings);
     }
 
     private ScrollView buildMainView() {
@@ -203,6 +214,7 @@ public class MainActivity extends Activity {
     private void applyThemeChange() {
         L.load(this);
         Ui.loadTheme(this);                      // re-read the just-saved theme from prefs
+        Ui.startWindow(this);
         mainScroll = buildMainView();            // rebuild the main screen with the new colours/language
         inSettings = true;
         View sv = buildSettingsView();           // fresh settings with the new colours
@@ -262,7 +274,7 @@ public class MainActivity extends Activity {
                     new String[]{"Azərbaycan", "English", "Türkçe", "Русский"},
                     null, sel,
                     i -> {
-                        if (!codes[i].equals(L.lang())) { L.setLang(this, codes[i]); applyThemeChange(); }
+                        if (!codes[i].equals(L.lang())) { L.setLang(this, codes[i]); HostService.languageChanged(this); applyThemeChange(); }
                     });
         }));
 
@@ -275,11 +287,16 @@ public class MainActivity extends Activity {
                             new String[]{L.t("Qarşı tərəf telefonun səsini eşidir", "The other side hears the phone's audio"),
                                     L.t("Səs göndərilmir", "No audio is sent")},
                             HostPrefs.audioEnabled(this) ? 0 : 1,
-                            i -> { HostPrefs.setAudioEnabled(this, i == 0); HostService.audioSettingChanged(); refreshSettings(); })));
+                            i -> {
+                                HostPrefs.setAudioEnabled(this, i == 0);
+                                if (i == 0 && !micGranted()) requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, REQ_MIC);
+                                HostService.audioSettingChanged();
+                                refreshSettings();
+                            })));
         root.addView(settingsRow("🎞", L.t("Video", "Video"), h264Sub = valueText(""), () -> {
             String m = HostPrefs.videoMode(this);
             int cur = HostPrefs.VIDEO_AUTO.equals(m) ? 0 : HostPrefs.VIDEO_H264.equals(m) ? 1 : 2;
-            sheetPick(L.t("Video rejimi", "Video mode"),
+            sheetPick(L.t("Video rejimi", "Video mode") + nextConnection(),
                     new String[]{L.t("Avtomatik", "Automatic"), "H.264", "JPEG"},
                     new String[]{L.t("H.264 sınanır, alınmasa JPEG-ə keçir", "Tries H.264, falls back to JPEG"),
                             L.t("həmişə H.264 — daha keyfiyyətli", "always H.264 — better quality"),
@@ -318,7 +335,7 @@ public class MainActivity extends Activity {
                         },
                         L.t("Şifrəni dəyiş", "Change password"), this::askNewPassword)));
         root.addView(settingsRow("🔒", L.t("Şifrələmə", "Encryption"), tlsSub = valueText(""), () ->
-                sheetPick(L.t("Şifrələmə", "Encryption"),
+                sheetPick(L.t("Şifrələmə", "Encryption") + nextConnection(),
                         new String[]{L.t("Avtomatik", "Automatic"), L.t("Məcburi", "Required")},
                         new String[]{L.t("Yeni proqram şifrəli qoşulur, köhnəyə də icazə var", "New app connects encrypted; older clients allowed too"),
                                 L.t("Yalnız şifrəli (TLS) qoşulma qəbul olunur", "Only encrypted (TLS) connections are accepted")},
@@ -357,11 +374,21 @@ public class MainActivity extends Activity {
         return sv;
     }
 
+    /** Second line of a list's title: the choice doesn't touch a connection that is running. */
+    private static String nextConnection() {
+        return "\n" + L.t("Növbəti qoşulmadan işləyir", "Works from the next connection");
+    }
+
+    private boolean micGranted() {
+        return checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
     private void refreshSettings() {
         if (!inSettings) return;
         if (modeSub != null) setIfNew(modeSub, HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this))
                 ? L.t("şifrə ilə", "password") : L.t("soruş", "ask"));
-        if (soundSub != null) setIfNew(soundSub, HostPrefs.audioEnabled(this) ? L.t("açıq", "on") : L.t("bağlı", "off"));
+        if (soundSub != null) setIfNew(soundSub, !HostPrefs.audioEnabled(this) ? L.t("bağlı", "off")
+                : micGranted() ? L.t("açıq", "on") : L.t("⚠ açıq, amma səs icazəsi verilməyib", "⚠ on, but the audio permission is missing"));
         if (h264Sub != null) {
             String vm = HostPrefs.videoMode(this);
             setIfNew(h264Sub, HostPrefs.VIDEO_AUTO.equals(vm)
@@ -435,7 +462,14 @@ public class MainActivity extends Activity {
         grab.setLayoutParams(glp);
         box.addView(grab);
 
-        TextView tt = Ui.text(this, title, 15, Ui.TEXT, true);
+        android.text.SpannableString ts = new android.text.SpannableString(title);
+        int nl = title.indexOf('\n');
+        if (nl > 0) {                             // the second line is a small note
+            ts.setSpan(new android.text.style.RelativeSizeSpan(0.75f), nl, title.length(), 0);
+            ts.setSpan(new android.text.style.ForegroundColorSpan(Ui.MUTED), nl, title.length(), 0);
+        }
+        TextView tt = Ui.text(this, "", 15, Ui.TEXT, true);
+        tt.setText(ts);
         tt.setPadding(Ui.dp(this, 4), 0, 0, Ui.dp(this, 6));
         box.addView(tt);
 
@@ -461,7 +495,7 @@ public class MainActivity extends Activity {
                 tb.addView(ds);
             }
             opt.addView(tb, new LinearLayout.LayoutParams(0, -2, 1f));
-            if (on) opt.addView(Ui.text(this, "✓", 16, Ui.ACCENT, true));
+            if (on) opt.addView(Ui.text(this, "✓", 16, Ui.ACCENT_TEXT, true));
 
             LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(-1, -2);
             olp.topMargin = Ui.dp(this, 8);
@@ -471,7 +505,7 @@ public class MainActivity extends Activity {
         }
 
         if (footer != null) {
-            TextView f = Ui.text(this, footer, 12.5f, Ui.ACCENT, true);
+            TextView f = Ui.text(this, footer, 12.5f, Ui.ACCENT_TEXT, true);
             f.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(-1, -2);
             flp.topMargin = Ui.dp(this, 12);
@@ -874,7 +908,7 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------ THIS PHONE
-    private static final int REQ_PROJECTION = 7, REQ_NOTIF = 8, REQ_STORAGE = 9, REQ_CAMERA = 10;
+    private static final int REQ_PROJECTION = 7, REQ_NOTIF = 8, REQ_STORAGE = 9, REQ_CAMERA = 10, REQ_MIC = 11;
     private android.widget.Button wizardBtn;
     private TextView modeSub, soundSub, h264Sub, tlsSub, autoSub, trustSub, langVal, storageSub;
     private ScrollView mainScroll;
@@ -884,7 +918,6 @@ public class MainActivity extends Activity {
     private boolean inSettings;
     private int builtMode, builtAccent;
     private boolean builtEn;
-    private static boolean reopenSettings;      // survive recreate() after a theme/language change
     private boolean wizardShown;
     private static long lastUpdateCheck;    // per process: elapsedRealtime of the last automatic check
     private boolean pendingAutoStart;
@@ -928,7 +961,7 @@ public class MainActivity extends Activity {
                 String c = HostService.activeClient;
                 setIfNew(shareState, c != null ? L.t("⚠ ", "⚠ ") + c + L.t(" idarə edir", " is controlling")
                         : L.t("açıqdır — qoşulmaları qəbul edir", "open — accepting connections"));
-                shareState.setTextColor(c != null ? Ui.ORANGE : Ui.GREEN);
+                shareState.setTextColor(c != null ? Ui.ORANGE_TEXT : Ui.ACCENT_TEXT);
             } else {
                 String err = HostService.lastError;
                 setIfNew(shareState, err != null ? err : L.t("qoşulmaları qəbul et", "accept connections"));
@@ -1011,6 +1044,9 @@ public class MainActivity extends Activity {
                             "Audio permission denied — phone sound won't be heard on the computer"));
             }
             askProjection();
+        } else if (code == REQ_MIC) {
+            HostService.audioSettingChanged();
+            refreshSettings();
         } else if (code == REQ_STORAGE) {
             refreshHost();
         } else if (code == REQ_CAMERA) {
@@ -1135,7 +1171,7 @@ public class MainActivity extends Activity {
                                 Devices.update(this, d.host, d.port, x -> x.setPhone(phone));
                             }
                             boolean busy = "busy".equals(st[0]);
-                            dot.setTextColor(busy ? Ui.ORANGE : Ui.GREEN);
+                            dot.setTextColor(busy ? Ui.ORANGE_TEXT : Ui.ACCENT_TEXT);
                             // 13.9: status-colored card edge, same as the Windows DeviceCard
                             cardBg.setStroke(Math.max(2, Ui.dp(this, 1.6f)), busy ? Ui.ORANGE : Ui.GREEN);
                             addr.setText(d.address() + "  ·  " + (busy ? L.t("məşğuldur", "busy") : L.t("onlayn", "online")) + batt);
@@ -1295,6 +1331,8 @@ public class MainActivity extends Activity {
         android.widget.SeekBar vol = new android.widget.SeekBar(this);
         vol.setMax(100);
         vol.setProgress(Fx.volume(this));
+        vol.setProgressTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT_TEXT));      // it stayed green with every accent
+        vol.setThumbTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT_TEXT));
         volLbl.setText(L.t("Səs səviyyəsi: ", "Volume: ") + vol.getProgress() + "%");
         vol.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(android.widget.SeekBar sb, int v, boolean user) {
@@ -1303,8 +1341,7 @@ public class MainActivity extends Activity {
             @Override public void onStartTrackingTouch(android.widget.SeekBar sb) { }
             @Override public void onStopTrackingTouch(android.widget.SeekBar sb) {
                 if (!sounds.isChecked()) return;
-                Fx.save(MainActivity.this, true, Fx.animOn(MainActivity.this), sb.getProgress());   // test: play right away
-                Fx.play(MainActivity.this, Fx.CONNECTED);
+                Fx.play(MainActivity.this, Fx.CONNECTED, sb.getProgress());      // a test; saved only with "Save"
             }
         });
         LinearLayout.LayoutParams gap = new LinearLayout.LayoutParams(-1, -2);
@@ -1314,8 +1351,8 @@ public class MainActivity extends Activity {
         gap2.topMargin = Ui.dp(this, 6);
         box.addView(volLbl, gap2);
         box.addView(vol, new LinearLayout.LayoutParams(-1, -2));
-        TextView note = Ui.text(this, L.t("Telefon səssiz rejimdədirsə səs çalınmır.",
-                "No sound when the phone is on silent."), 11, Ui.GRAY, false);
+        TextView note = Ui.text(this, L.t("Bu səslər telefonun zəng səsinin səviyyəsinə tabedir (media səsinə yox). Telefon səssiz rejimdədirsə çalınmır.",
+                "These sounds follow the phone's ring volume (not the media volume). Nothing plays when the phone is on silent."), 11, Ui.GRAY, false);
         note.setPadding(0, Ui.dp(this, 4), 0, 0);
         box.addView(note);
 
@@ -1390,6 +1427,16 @@ public class MainActivity extends Activity {
         return n == 0 ? L.t("yoxdur", "none") : String.valueOf(n);
     }
 
+    /** "2 hours ago" in the language of the app (the system's own text comes in the phone's language). */
+    private static String ago(long at) {
+        long min = Math.max(0, System.currentTimeMillis() - at) / 60_000L;
+        if (min < 1) return L.t("indicə", "just now");
+        if (min < 60) return L.t("{0} dəq əvvəl", "{0} min ago").replace("{0}", String.valueOf(min));
+        if (min < 1440) return L.t("{0} saat əvvəl", "{0} h ago").replace("{0}", String.valueOf(min / 60));
+        if (min < 43_200) return L.t("{0} gün əvvəl", "{0} days ago").replace("{0}", String.valueOf(min / 1440));
+        return new java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.ROOT).format(new java.util.Date(at));
+    }
+
     private void showTrusted() {
         final Trust.Store store = HostPrefs.trustStore(this);
         ScrollView sc = new ScrollView(this);
@@ -1425,7 +1472,7 @@ public class MainActivity extends Activity {
                 12.5f, Ui.MUTED, false));
         final int[] dayValues = {0, 30, 90};
         android.widget.RadioGroup rg = new android.widget.RadioGroup(this);
-        rg.setOrientation(android.widget.RadioGroup.HORIZONTAL);
+        rg.setOrientation(android.widget.RadioGroup.VERTICAL);      // with big letters the third one didn't fit in a row
         String[] dayNames = {L.t("müddətsiz", "no expiry"), L.t("30 gün", "30 days"), L.t("90 gün", "90 days")};
         int curDays = HostPrefs.trustDays(this);
         for (int i = 0; i < 3; i++) {
@@ -1470,8 +1517,8 @@ public class MainActivity extends Activity {
                     long left = Math.max(1, (d.added + days * 86_400_000L - System.currentTimeMillis() + 86_399_999L) / 86_400_000L);
                     exp = L.t("{0} gün qalıb", "{0} days left").replace("{0}", String.valueOf(left));
                 } else exp = L.t("müddətsiz", "no expiry");
-                String ago = android.text.format.DateUtils.getRelativeTimeSpanString(d.last, System.currentTimeMillis(),
-                        android.text.format.DateUtils.MINUTE_IN_MILLIS).toString();
+                String ago = ago(d.last);
+                col.setPadding(0, 0, rp, 0);         // the text ran into the button
                 col.addView(Ui.text(this, (d.ip.isEmpty() ? "" : d.ip + " · ") + ago + " · " + exp, 11.5f, Ui.MUTED, false));
                 row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
                 android.widget.Button del = Ui.button(this, L.t("Sil", "Remove"), Ui.ACCENT);
@@ -1502,6 +1549,7 @@ public class MainActivity extends Activity {
         syncEnabled.run();
         en.setOnCheckedChangeListener((b, on) -> {
             HostPrefs.setTrustEnabled(this, on);
+            if (!on) HostService.trustRemoved(null);      // like "Remove": a trusted device that is connected now goes too
             syncEnabled.run();
             refreshHost();
         });

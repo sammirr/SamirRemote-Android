@@ -1,13 +1,51 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- the page colours of Ui.MODE_PAL -->
+    <color name="bg_black">#0d1110</color>
+    <color name="bg_grey">#171b21</color>
+    <color name="bg_light">#f4f6f8</color>
+
+    <!-- no android:textColor here: dialogs inherit it, and in the light theme their title and buttons were white on white -->
     <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+        <item name="android:windowBackground">@color/bg_black</item>
         <item name="android:colorBackground">#0d1110</item>
         <item name="android:colorPrimary">#111816</item>
         <item name="android:colorPrimaryDark">#0d1110</item>
         <item name="android:colorAccent">#2BD67A</item>
         <item name="android:statusBarColor">#0d1110</item>
         <item name="android:navigationBarColor">#0d1110</item>
-        <item name="android:textColor">#e8f2ec</item>
+    </style>
+
+    <!-- only for the system's start picture (Ui.startWindow) -->
+    <style name="AppThemeGrey" parent="AppTheme">
+        <item name="android:windowBackground">@color/bg_grey</item>
+    </style>
+    <style name="AppThemeLight" parent="AppTheme">
+        <item name="android:windowBackground">@color/bg_light</item>
+    </style>
+
+    <!-- pop-up windows: one per theme mode (Ui.dialogTheme) -->
+    <style name="DlgButton" parent="android:Widget.Material.Button.Borderless">
+        <item name="android:textColor">?android:attr/textColorPrimary</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:minWidth">64dp</item>
+    </style>
+    <style name="DlgBlack" parent="android:Theme.Material.Dialog.Alert">
+        <item name="android:colorBackground">#141b18</item>
+        <item name="android:colorBackgroundFloating">#141b18</item>
+        <item name="android:textColorPrimary">#e8f2ec</item>
+        <item name="android:colorAccent">#2BD67A</item>
+        <item name="android:buttonBarButtonStyle">@style/DlgButton</item>
+    </style>
+    <style name="DlgGrey" parent="DlgBlack">
+        <item name="android:colorBackground">#20262f</item>
+        <item name="android:colorBackgroundFloating">#20262f</item>
+        <item name="android:textColorPrimary">#eef2f6</item>
+    </style>
+    <style name="DlgLight" parent="android:Theme.Material.Light.Dialog.Alert">
+        <item name="android:textColorPrimary">#1b232a</item>
+        <item name="android:colorAccent">#187945</item>
+        <item name="android:buttonBarButtonStyle">@style/DlgButton</item>
     </style>
 </resources>

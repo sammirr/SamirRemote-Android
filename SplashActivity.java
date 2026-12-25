@@ -35,6 +35,7 @@ public class SplashActivity extends Activity {
         fullWindow();
         film = new SplashView(this, Fx.animOn(this), () -> Fx.play(this, Fx.OPEN), this::go);
         film.setOnClickListener(v -> go());
+        film.setFocusable(false);                  // Android lays a light veil over a focused view when no finger is used (keyboard, mouse)
         setContentView(film);
     }
 

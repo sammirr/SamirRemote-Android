@@ -20,7 +20,7 @@ import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
 /**
- * SamirBeam protocol (v3) — same as the computer app.
+ * port2port protocol (v3) — same as the computer app.
  * Message: 1 byte kind + 4 byte length (big-endian) + payload.
  * No Android dependency.
  */
@@ -248,7 +248,7 @@ public final class Proto {
                 Map<String, Object> d = Json.parseObj(m.data);
                 throw rejected(d);
             }
-            if (m.kind != 'N') throw new ConnectError("proto", L.t("Bu SamirBeam serveri deyil.", "This is not a SamirBeam server."));
+            if (m.kind != 'N') throw new ConnectError("proto", L.t("Bu port2port serveri deyil.", "This is not a port2port server."));
             Map<String, Object> hello;
             try {
                 hello = Json.parseObj(m.data);
@@ -374,18 +374,18 @@ public final class Proto {
         if (!remoteKnown && !(ex instanceof NoRouteToHostException || ex instanceof UnknownHostException)) return explain(ex);
         if (remotePhone) {                              // 6.8: the remote is a phone
             if (ex instanceof ConnectException)
-                return L.t("Port bağlıdır.\n\n• Qarşı telefonda SamirBeam bağlanıb və ya ekran paylaşımı dayandırılıb.",
-                        "Port closed.\n\n• SamirBeam was closed or screen sharing was stopped on the other phone.");
+                return L.t("Port bağlıdır.\n\n• Qarşı telefonda port2port bağlanıb və ya ekran paylaşımı dayandırılıb.",
+                        "Port closed.\n\n• port2port was closed or screen sharing was stopped on the other phone.");
             if (ex instanceof SocketTimeoutException)
-                return L.t("Cavab yoxdur.\n\n• Qarşı telefonun ekranı kilidlənib, interneti kəsilib və ya SamirBeam bağlanıb.\n"
+                return L.t("Cavab yoxdur.\n\n• Qarşı telefonun ekranı kilidlənib, interneti kəsilib və ya port2port bağlanıb.\n"
                         + "• Ünvan səhvdir və ya telefon başqa şəbəkədədir.",
-                        "No reply.\n\n• The other phone's screen is locked, it lost internet, or SamirBeam was closed.\n"
+                        "No reply.\n\n• The other phone's screen is locked, it lost internet, or port2port was closed.\n"
                         + "• The address is wrong or the phone is on another network.");
         }
         if (ex instanceof ConnectException)
-            return L.t("Port bağlıdır.\n\n• Kompüterdə SamirBeam bağlanıb və ya yenidən başlayır.\n"
+            return L.t("Port bağlıdır.\n\n• Kompüterdə port2port bağlanıb və ya yenidən başlayır.\n"
                     + "• \"Uzaqdan girişə icazə\" söndürülüb.",
-                    "Port closed.\n\n• SamirBeam was closed or is restarting on the computer.\n"
+                    "Port closed.\n\n• port2port was closed or is restarting on the computer.\n"
                     + "• \"Allow remote access\" was turned off.");
         if (ex instanceof SocketTimeoutException)
             return L.t("Cavab yoxdur.\n\n• Kompüter sönüb, yuxuya gedib və ya interneti kəsilib.\n"
@@ -404,10 +404,10 @@ public final class Proto {
     public static String explain(Exception ex) {
         if (ex instanceof ConnectError) return ex.getMessage();
         if (!remoteKnown && ex instanceof ConnectException)            // 9.2: type unknown — don't claim "computer"
-            return L.t("Port bağlıdır.\n\n• Qarşı cihazda SamirBeam açıq deyil.\n"
+            return L.t("Port bağlıdır.\n\n• Qarşı cihazda port2port açıq deyil.\n"
                     + "• Telefondursa: orada \"Uzaqdan giriş\" açılmayıb, ekran kilidlənib və ya paylaşım dayanıb.\n"
                     + "• Kompüterdirsə: \"Uzaqdan girişə icazə\" söndürülüb.\n• Port fərqlidir (5900 olmalıdır).",
-                    "Port closed.\n\n• SamirBeam isn't running on the other device.\n"
+                    "Port closed.\n\n• port2port isn't running on the other device.\n"
                     + "• If it's a phone: \"Remote access\" isn't on there, the screen got locked, or sharing stopped.\n"
                     + "• If it's a computer: \"Allow remote access\" is off.\n• The port is different (should be 5900).");
         if (!remoteKnown && ex instanceof SocketTimeoutException)
@@ -419,26 +419,26 @@ public final class Proto {
                     + "• The other device is off, asleep, or offline.");
         if (remotePhone && ex instanceof ConnectException)             // 6.9: the remote is a phone
             return L.t("Port bağlıdır.\n\n• Qarşı telefonda paylaşım dayanıb (telefon kilidlənib və ya \"Paylaşımı dayandır\" basılıb).\n"
-                    + "• Qarşı telefonda SamirBeam bağlanıb və ya \"Uzaqdan girişə icazə ver\" söndürülüb.\n"
+                    + "• Qarşı telefonda port2port bağlanıb və ya \"Uzaqdan girişə icazə ver\" söndürülüb.\n"
                     + "• Port fərqlidir (5900 olmalıdır).",
                     "Port closed.\n\n• Sharing stopped on the other phone (it was locked or \"Stop sharing\" was pressed).\n"
-                    + "• SamirBeam was closed on the other phone or \"Allow remote access\" was turned off.\n"
+                    + "• port2port was closed on the other phone or \"Allow remote access\" was turned off.\n"
                     + "• The port is different (should be 5900).");
         if (ex instanceof ConnectException)
-            return L.t("Port bağlıdır.\n\nQarşıda SamirBeam açıq deyil, \"Uzaqdan girişə icazə\" bağlıdır "
+            return L.t("Port bağlıdır.\n\nQarşıda port2port açıq deyil, \"Uzaqdan girişə icazə\" bağlıdır "
                     + "və ya port fərqlidir (5900 olmalıdır).",
-                    "Port closed.\n\nSamirBeam isn't running on the other side, \"Allow remote access\" is off, "
+                    "Port closed.\n\nport2port isn't running on the other side, \"Allow remote access\" is off, "
                     + "or the port is different (should be 5900).");
         if (remotePhone && ex instanceof SocketTimeoutException)       // 6.8
-            return L.t("Cavab yoxdur.\n\n• Qarşı telefonun ekranı kilidlənib, interneti kəsilib və ya SamirBeam bağlanıb.\n"
+            return L.t("Cavab yoxdur.\n\n• Qarşı telefonun ekranı kilidlənib, interneti kəsilib və ya port2port bağlanıb.\n"
                     + "• Ünvan səhvdir və ya cihazlar fərqli şəbəkədədir.",
-                    "No reply.\n\n• The other phone's screen is locked, it lost internet, or SamirBeam was closed.\n"
+                    "No reply.\n\n• The other phone's screen is locked, it lost internet, or port2port was closed.\n"
                     + "• The address is wrong or the devices are on different networks.");
         if (ex instanceof SocketTimeoutException)
             return L.t("Cavab yoxdur.\n\n• Kompüter sönülü və ya yuxudadır, ya da interneti kəsilib.\n"
-                    + "• Kompüterdə SamirBeam bağlanıb.\n• Ünvan səhvdir və ya cihazlar fərqli şəbəkədədir.",
+                    + "• Kompüterdə port2port bağlanıb.\n• Ünvan səhvdir və ya cihazlar fərqli şəbəkədədir.",
                     "No reply.\n\n• The computer is off or asleep, or lost its internet.\n"
-                    + "• SamirBeam was closed on the computer.\n• The address is wrong or the devices are on different networks.");
+                    + "• port2port was closed on the computer.\n• The address is wrong or the devices are on different networks.");
         if (ex instanceof NoRouteToHostException || ex instanceof UnknownHostException)
             return L.t("Şəbəkə tapılmır.\n\n• Bu telefonda internet yoxdur.\n"
                     + "• Ünvan səhv yazılıb.",

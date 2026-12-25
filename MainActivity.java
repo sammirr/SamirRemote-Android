@@ -82,13 +82,12 @@ public class MainActivity extends Activity {
         // header
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView title = Ui.text(this, "", Ui.soft() ? 26 : 22, Ui.TEXT, true);
-        title.setText(Ui.brand());
+        Ui.Mark title = new Ui.Mark(this, Ui.soft() ? 26 : 22);
         head.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
         Runnable place = () -> {
             if (title.getHeight() == 0) return;
             world.setTitle(head.getTop() + title.getTop() + title.getHeight() / 2f - scroll.getScrollY(),
-                    p + title.getPaint().measureText("SamirBeam") + Ui.dp(this, 12));
+                    p + title.wide() + Ui.dp(this, 12));
         };
         title.addOnLayoutChangeListener((v, a, b, c, d, e, f, g, i) -> ui.post(place));
         scroll.setOnScrollChangeListener((v, x, y, ox, oy) -> place.run());
@@ -987,9 +986,9 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this, Ui.dialogTheme())
                     .setTitle(L.t("Fayllara icazə", "File access"))
                     .setMessage(L.t("Kompüterdən telefona fayl atmaq və telefondan fayl götürmək üçün açılan "
-                            + "pəncərədə \"SamirBeam\" → \"Bütün fayllara girişə icazə ver\" düyməsini aç.",
+                            + "pəncərədə \"port2port\" → \"Bütün fayllara girişə icazə ver\" düyməsini aç.",
                             "To send files to and from the computer, in the window that opens turn on "
-                            + "\"SamirBeam\" → \"Allow access to all files\"."))
+                            + "\"port2port\" → \"Allow access to all files\"."))
                     .setPositiveButton(L.t("Aç", "Open"), (d, w) -> {
                         try {
                             startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
@@ -1031,8 +1030,8 @@ public class MainActivity extends Activity {
         t.setGravity(android.view.Gravity.CENTER);
         t.setPadding(0, Ui.dp(this, 10), 0, 0);
         box.addView(t);
-        TextView n = Ui.text(this, L.t("O biri telefonda SamirBeam → \"QR kodu oxut\"",
-                "On the other phone: SamirBeam → \"Scan QR code\""), 13, Ui.MUTED, false);
+        TextView n = Ui.text(this, L.t("O biri telefonda port2port → \"QR kodu oxut\"",
+                "On the other phone: port2port → \"Scan QR code\""), 13, Ui.MUTED, false);
         n.setGravity(android.view.Gravity.CENTER);
         box.addView(n);
         new AlertDialog.Builder(this, Ui.dialogTheme())
@@ -1100,8 +1099,8 @@ public class MainActivity extends Activity {
     private void refreshHost() {
         List<String> ips = localIps();
         setIfNew(myAddr, RelayId.pretty(Relay.myId(this)));        // the 9-digit id to share for internet connections
-        setIfNew(myAddrNote, L.t("Bu ID-ni qarşı tərəfə de — o, SamirBeam-da yazıb qoşulur.",
-                "Tell the other side this ID — they type it into SamirBeam to connect.")
+        setIfNew(myAddrNote, L.t("Bu ID-ni qarşı tərəfə de — o, port2port-da yazıb qoşulur.",
+                "Tell the other side this ID — they type it into port2port to connect.")
                 + (!ips.isEmpty() ? L.t("\nŞəbəkə IP: ", "\nLAN IP: ") + ips.get(0) : ""));
         if (wizardBtn != null) {
             boolean ready = SetupActivity.complete(this);
@@ -1231,9 +1230,9 @@ public class MainActivity extends Activity {
             new AlertDialog.Builder(this, Ui.dialogTheme())
                     .setTitle(L.t("İdarə icazəsi bağlıdır", "Control is off"))
                     .setMessage(L.t("Qoşulan ekranı görəcək, amma toxuna bilməyəcək. İdarə üçün Əlçatımlılıq-da "
-                            + "\"SamirBeam\"-u aç.",
+                            + "\"port2port\"-u aç.",
                             "The other side will see the screen but can't touch it. To allow control, enable "
-                            + "\"SamirBeam\" in Accessibility."))
+                            + "\"port2port\" in Accessibility."))
                     .setPositiveButton(L.t("İndi aç", "Open now"), (d, w) -> openAccessibility())
                     .setNegativeButton(L.t("Sonra", "Later"), null)
                     .show();
@@ -1566,12 +1565,12 @@ public class MainActivity extends Activity {
                 + "• \"Uzaqdan giriş\" düyməsini aç → \"Bütün ekran\" → Başla.\n"
                 + "• \"Quraşdırma sihirbazı\" idarə icazəsini açmağa kömək edir (bir dəfəlik).\n"
                 + "• Yuxarıdakı ünvanı qarşı tərəfə de. O, kompüterdəki və ya telefondakı "
-                + "SamirBeam-da bu ünvanı yazıb qoşulur.\n"
+                + "port2port-da bu ünvanı yazıb qoşulur.\n"
                 + "• Bildirişdə \"✓ İcazə ver\" basanda idarə başlayır. Sol klik = toxunuş, sağ klik = Geri, "
                 + "təkər = sürüşdürmə, Win düyməsi = Ana ekran, Esc = Geri.\n"
                 + "• İstənilən vaxt bildirişdən \"Bağlantını kəs\".\n\n"
                 + "BAŞQA CİHAZA QOŞULMAQ:\n"
-                + "1) İdarə olunacaq kompüterdə SamirBeam açıq olsun, şifrə təyin edilsin və "
+                + "1) İdarə olunacaq kompüterdə port2port açıq olsun, şifrə təyin edilsin və "
                 + "\"Uzaqdan girişə icazə\" yaşıl olsun.\n\n"
                 + "2) Kompüterdə görünən ünvanı burada yaz və \"Qoşul\" bas.\n\n"
                 + "İDARƏ:\n"
@@ -1586,13 +1585,13 @@ public class MainActivity extends Activity {
                 "LET OTHERS CONTROL THIS PHONE (like AnyDesk):\n"
                 + "• Turn on \"Remote access\" → \"Entire screen\" → Start.\n"
                 + "• The \"Setup wizard\" helps you turn on the control permission (once).\n"
-                + "• Tell the other side the address above. They type it into SamirBeam on their "
+                + "• Tell the other side the address above. They type it into port2port on their "
                 + "computer or phone and connect.\n"
                 + "• When you tap \"✓ Allow\" in the notification, control begins. Left click = tap, right click = Back, "
                 + "wheel = scroll, Win key = Home, Esc = Back.\n"
                 + "• Disconnect anytime from the notification.\n\n"
                 + "CONNECT TO ANOTHER DEVICE:\n"
-                + "1) On the computer to be controlled, keep SamirBeam open, set a password and make "
+                + "1) On the computer to be controlled, keep port2port open, set a password and make "
                 + "\"Allow remote access\" green.\n\n"
                 + "2) Type the address shown on the computer here and tap \"Connect\".\n\n"
                 + "CONTROLS:\n"

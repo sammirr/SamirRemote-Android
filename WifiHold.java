@@ -22,7 +22,7 @@ final class WifiHold {
             if (lock == null) {
                 WifiManager wm = (WifiManager) ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
                 lock = wm.createWifiLock(front && Build.VERSION.SDK_INT >= 29
-                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "SamirBeam:wifi");
+                        ? WifiManager.WIFI_MODE_FULL_LOW_LATENCY : WifiManager.WIFI_MODE_FULL_HIGH_PERF, "port2port:wifi");
                 lock.setReferenceCounted(false);
             }
             if (!lock.isHeld()) lock.acquire();

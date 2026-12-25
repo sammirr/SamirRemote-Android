@@ -17,7 +17,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 
 /**
- * Pointer floating ABOVE Settings: shows the way, saying "find SamirBeam and turn it on"
+ * Pointer floating ABOVE Settings: shows the way, saying "find port2port and turn it on"
  * (like in Auto Clicker). Needs the "Display over other apps" permission.
  * Disappears by itself as soon as the permission is enabled in Accessibility.
  */
@@ -155,14 +155,14 @@ public class OverlayGuide extends Service {
         line2.setVisibility(steps != null && steps.length > 0 && body == null ? View.GONE : View.VISIBLE);
         line1.setTextColor(Ui.TEXT);
         line1.setText(title != null ? title
-                : L.t("👇  Siyahıda “SamirBeam”-u tap", "👇  Find “SamirBeam” in the list"));
+                : L.t("👇  Siyahıda “port2port”-u tap", "👇  Find “port2port” in the list"));
         line2.setText(body != null ? body
                 : L.t("sonra açarı aç. “Məhdudlaşdırılmış ayar” çıxsa — OK bas və proqrama qayıt, sihirbaz növbəti addımı göstərəcək.",
                 "then turn the switch on. If “Restricted setting” appears — tap OK and go back to the app, "
                         + "the wizard will show the next step."));
     }
 
-    /** Numbered way: ① section → ② SamirBeam → ③ switch, joined by a line. */
+    /** Numbered way: ① section → ② port2port → ③ switch, joined by a line. */
     private void drawWay() {
         way.removeAllViews();
         int n = steps == null ? 0 : steps.length;

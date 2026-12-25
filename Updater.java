@@ -35,7 +35,7 @@ public final class Updater {
         try {
             HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
             c.setRequestProperty("Accept", "application/vnd.github+json");
-            c.setRequestProperty("User-Agent", "SamirRemote");
+            c.setRequestProperty("User-Agent", "port2port");
             c.setRequestProperty("Cache-Control", "no-cache");
             c.setUseCaches(false);
             c.setConnectTimeout(8000);
@@ -56,7 +56,7 @@ public final class Updater {
         try {
             HttpURLConnection c = (HttpURLConnection) new URL("https://github.com/" + REPO + "/releases/latest").openConnection();
             c.setInstanceFollowRedirects(false);
-            c.setRequestProperty("User-Agent", "SamirRemote");
+            c.setRequestProperty("User-Agent", "port2port");
             c.setUseCaches(false);
             c.setConnectTimeout(8000);
             c.setReadTimeout(8000);
@@ -137,7 +137,7 @@ public final class Updater {
                         String msg;
                         if (rc == 404 || rc == 200)
                             msg = L.t("GitHub-da APK olan Release tapılmadı ({0}). Actions-da workflow-un sonuna qədər (yaşıl) bitdiyini yoxla.",
-                                      "No release with an APK found on GitHub ({0}). Check the Actions workflow finished (green).").replace("{0}", REPO);
+                                      "No release with an APK found on GitHub ({0}). Check the Actions workflow finished (green).").replace("{0}", "port2port");
                         else if (rc == -1)
                             msg = L.t("İnternet yoxdur və ya GitHub açılmır.", "No internet or GitHub unreachable.");
                         else if (rc == 403 || rc == 429)
@@ -210,7 +210,7 @@ public final class Updater {
                 c.setInstanceFollowRedirects(true);
                 c.setConnectTimeout(15000);
                 c.setReadTimeout(60000);                 // more patient for slow mobile/VPN
-                c.setRequestProperty("User-Agent", "SamirRemote");
+                c.setRequestProperty("User-Agent", "port2port");
                 int total = c.getContentLength();
                 File out = new File(act.getExternalFilesDir(null), "update.apk");
                 long got = 0;

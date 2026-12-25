@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * Live pointer for the setup wizard. Once the control permission (Accessibility) is on, SamirBeam reads
+ * Live pointer for the setup wizard. Once the control permission (Accessibility) is on, port2port reads
  * the Settings screen that is open, looks for the right row and draws a path to it: a label with the app's
  * icon and name, a line with moving dots, and a pulsing frame around the row. When the step is done
  * (switch turned on / permission granted) it shows "✓ Done" and takes you back to the wizard by itself.
@@ -43,11 +43,11 @@ final class Pointer {
     private static final long LIFE_MS = 150_000, TICK_MS = 350, SETTLE_MS = 650,
             AUTO_STEP_MS = 25_000;
     private static final int MAX_NODES = 2500;
-    /** Key: "the only switch on SamirBeam's own page" — needs no words at all. */
+    /** Key: "the only switch on port2port's own page" — needs no words at all. */
     static final String SOLE_SWITCH = "*switch";
-    /** Marker: SamirBeam's own App info is opened → its name there is a title, never a row to tap. */
+    /** Marker: port2port's own App info is opened → its name there is a title, never a row to tap. */
     static final String OWN_PAGE = "!own";
-    /** Marker: the page was opened FOR SamirBeam (package in the intent) → "@" words count at once, its name is a header. */
+    /** Marker: the page was opened FOR port2port (package in the intent) → "@" words count at once, its name is a header. */
     static final String MINE = "!mine";
 
     private static Pointer cur;
@@ -60,8 +60,8 @@ final class Pointer {
     private final AccessibilityService svc;
     private final Context app;
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private final List<String> keys;      // lower-case, priority order (step words first, "samirbeam" last)
-    private final boolean[] scoped;       // "@word": valid only on SamirBeam's own page (its name is on screen)
+    private final List<String> keys;      // lower-case, priority order (step words first, "port2port" last)
+    private final boolean[] scoped;       // "@word": valid only on port2port's own page (its name is on screen)
     private final boolean[] later;        // "?word": an answer ("Always allow") — counts only after the real row was found; other rows show the same words
     private boolean led;                  // the real row was framed
     private final String hint;
@@ -82,7 +82,7 @@ final class Pointer {
     private String firstFor = "";
     private boolean finishing, typedFirst;
     private boolean mine;                 // MINE marker
-    private boolean appSeen;              // SamirBeam's name was on this page (it may have scrolled away since)
+    private boolean appSeen;              // port2port's name was on this page (it may have scrolled away since)
     private boolean swipe;                // no usable scroll action here → a finger moves the list
     private final java.util.Set<String> deadLists = new java.util.HashSet<>(), skip = new java.util.HashSet<>();
     private List<String> beforeScroll;
@@ -142,7 +142,7 @@ final class Pointer {
             if (bare.length() >= (cjk(bare) ? 2 : 3) && !k.contains(x)) k.add(x);     // 允许, 허용 = whole words
         }
         boolean mine = k.remove(MINE);
-        if (!k.remove(OWN_PAGE) && !k.contains("samirbeam")) k.add("samirbeam");
+        if (!k.remove(OWN_PAGE) && !k.contains("port2port")) k.add("port2port");
         if (k.isEmpty()) return false;
         cur = new Pointer(s, c, k, hint, done, doneKey);
         cur.typeFirst = typeFirst;
@@ -200,7 +200,7 @@ final class Pointer {
         }
         AccessibilityNodeInfo root = settingsRoot();
         away = root == null;
-        if (root == null) {                      // back in SamirBeam (or nothing readable)
+        if (root == null) {                      // back in port2port (or nothing readable)
             hide();
             return;
         }
@@ -233,7 +233,7 @@ final class Pointer {
                 if (r.bottom <= headBottom) head.append(t).append('|');
                 else rows.add(t.isEmpty() ? d : t);           // some lists have descriptions only
                 String nt = norm(t + " " + d);
-                if (nt.contains("samirbeam")) nameNow = true;
+                if (nt.contains("port2port")) nameNow = true;
                 if (nt.contains(svc.getPackageName()) || id.contains("entity_header")) ownPage = true;
                 if (r.top >= topLimit) hits.add(n);
             } else if (!edit && !id.isEmpty() && r.top >= topLimit) hits.add(n);   // "#id" keys
@@ -313,7 +313,7 @@ final class Pointer {
         for (AccessibilityNodeInfo n : hits) {
             int[] m = match(n, ownPage);
             if (m == null || later[m[0]] && !led || m[0] * 10 + m[1] >= bestScore || (scoped[m[0]] && !appSeen && !mine)) continue;
-            boolean name = keys.get(m[0]).equals("samirbeam");
+            boolean name = keys.get(m[0]).equals("port2port");
             n.getBoundsInScreen(r);
             boolean inList = scrollerRect == null || scrollerRect.contains(r.centerX(), r.centerY());   // not the page title
             Row w = rowOf(n, sh, dm.density, inList && ((name && m[1] == 0) || controls == 0));
@@ -327,10 +327,10 @@ final class Pointer {
             bestRow = w;
         }
 
-        // no words matched, but this is SamirBeam's own page with exactly one switch, still off → that's it
+        // no words matched, but this is port2port's own page with exactly one switch, still off → that's it
         int sole = keys.indexOf(SOLE_SWITCH);
         if (sole >= 0 && (appSeen || mine) && searchBox == null && switches == 1 && !soleSwitch.isChecked()
-                && (bestRow == null || keys.get(bestRank).equals("samirbeam"))) {
+                && (bestRow == null || keys.get(bestRank).equals("port2port"))) {
             Row w = rowOf(soleSwitch, sh, dm.density, true);
             if (w != null && !skip.contains(sign(w, sole))) {
                 bestRow = w;
@@ -353,7 +353,7 @@ final class Pointer {
             boolean typeHere = searchBox != null && typeFirst == null && (!appSeen || search.filtering());
             switch (search.next(rows, scroller != null || swipe, up, down, typeHere, spinner || rows.size() < 2, now)) {
                 case TYPE:
-                    typeInto(searchBox, "SamirBeam");
+                    typeInto(searchBox, "port2port");
                     progress();
                     break;
                 case CLEAR:
@@ -459,7 +459,7 @@ final class Pointer {
     private List<String> pageRows = new ArrayList<>();
     private boolean pageOwn;
 
-    /** For the report: which page it was. Its texts only when it is SamirBeam's own page (a list would name other apps). */
+    /** For the report: which page it was. Its texts only when it is port2port's own page (a list would name other apps). */
     private void logPage(String what) {
         StringBuilder b = new StringBuilder("pointer: ").append(what).append(" on ").append(page).append(", rows ").append(pageRows.size());
         if (pageOwn) for (int i = 0; i < Math.min(25, pageRows.size()); i++)
@@ -476,8 +476,8 @@ final class Pointer {
             finish(L.t("Bu addımı avtomatik edə bilmədim — sihirbaza qayıdıram", "Couldn't do this step automatically — back to the wizard"));
             return;
         }
-        showMessage(L.t("Bu səhifədə lazım olan yeri tapa bilmədim. Kartdakı 📍 yolla get və ya siyahıda SamirBeam-ı özün tap.",
-                "I couldn't find the right place on this page. Follow the 📍 path on the card or find SamirBeam yourself."));
+        showMessage(L.t("Bu səhifədə lazım olan yeri tapa bilmədim. Kartdakı 📍 yolla get və ya siyahıda port2port-u özün tap.",
+                "I couldn't find the right place on this page. Follow the 📍 path on the card or find port2port yourself."));
     }
 
     /** The switch is there but Android keeps it greyed out. */
@@ -494,7 +494,7 @@ final class Pointer {
     }
 
     private static boolean countdown(AccessibilityNodeInfo b) {
-        return str(b.getText()).matches(".*\\d.*");
+        return norm(str(b.getText())).replace("port2port", "").matches(".*\\d.*");     // the digit of the name is no countdown
     }
 
     /** The pointer itself went back to the wizard (not the person with "Back"). */
@@ -547,8 +547,8 @@ final class Pointer {
 
     /**
      * {index of the first matching key, 0 equal / 1 starts with / 2 contains}, or null.
-     * The app's own name must stand ALONE ("My SamirBeam Notes" is another app); only on SamirBeam's own page
-     * a longer text with the name counts ("All SamirBeam notifications", in any language).
+     * The app's own name must stand ALONE ("My port2port Notes" is another app); only on port2port's own page
+     * a longer text with the name counts ("All port2port notifications", in any language).
      */
     private int[] match(AccessibilityNodeInfo n, boolean ownPage) {
         String vid = n.getViewIdResourceName();              // system buttons: same id in every language
@@ -566,7 +566,7 @@ final class Pointer {
         for (String x : PhoneSkin.denyWords(app)) no |= s.contains(x);   // …in the phone's language
         for (int i = 0; i < keys.size(); i++) {
             String k = keys.get(i);
-            if (k.equals("samirbeam")) {
+            if (k.equals("port2port")) {
                 boolean alone = s.equals(k) || s.startsWith(k) && ",\n،、;|".indexOf(s.charAt(k.length())) >= 0;
                 if (alone && !ownPage) return new int[]{i, 0};
                 if (!alone && ownPage && s.contains(k)) return new int[]{i, 2};
@@ -819,7 +819,7 @@ final class Pointer {
     /** Buttons that say NO in several languages — the pointer must never frame these. */
     private static final String[] NEGATIVE = {"don't", "don’t", "do not", "deny", "not allow", "icazə vermə",
             "icazə verməyin", "не разреш", "запрет", "izin verme", "reddet", "cancel", "ləğv", "отмена", "iptal",
-            // phone-wide power savers — turning these ON is the opposite of what SamirBeam needs
+            // phone-wide power savers — turning these ON is the opposite of what port2port needs
             "super battery", "super power", "ultra battery", "ultra power", "extreme battery", "power saving mode",
             "battery saver mode", "low power mode", "энергосбережени", "ультра", "süper pil", "aşırı pil"};
 
@@ -839,7 +839,7 @@ final class Pointer {
         return b.toString();
     }
 
-    /** Root of the top app window if it is a system page; null in SamirBeam and in every other app. */
+    /** Root of the top app window if it is a system page; null in port2port and in every other app. */
     private AccessibilityNodeInfo settingsRoot() {
         List<AccessibilityWindowInfo> ws = svc.getWindows();
         if (ws != null) {
@@ -931,7 +931,7 @@ final class Pointer {
      * running to the row, and a pulsing frame around the row.
      */
     private static final class Frame extends View {
-        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG), name = new Paint(Paint.ANTI_ALIAS_FLAG),
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG),
                 body = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF at = new RectF(), card = new RectF();
         private final Rect target = new Rect();
@@ -950,9 +950,6 @@ final class Pointer {
             super(c);
             dp = c.getResources().getDisplayMetrics().density;
             anim = Fx.animOn(c);
-            name.setColor(Ui.TEXT);
-            name.setTextSize(16 * dp);
-            name.setFakeBoldText(true);
             body.setTextSize(14 * dp);
             body.setFakeBoldText(true);
             tapText = L.t("👉 Bura toxun", "👉 Tap here") + (hint == null || hint.isEmpty() ? "" : " — " + hint);
@@ -1062,7 +1059,7 @@ final class Pointer {
                 icon.draw(c);
             }
             float tx = cx + in + ic + 12 * dp, ty = cy + in + 15 * dp;
-            c.drawText("SamirBeam", tx, ty, name);
+            Ui.drawMark(c, getContext(), tx, ty, 16 * dp);
             body.setColor(hasTarget || doneMode ? Ui.ACCENT : Ui.MUTED);
             for (int i = 0; i < lines.size(); i++) c.drawText(lines.get(i), tx, ty + (i + 1) * lh, body);
 

@@ -25,7 +25,7 @@ final class WizLog {
     }
 
     static String report(Context c, String steps) {
-        StringBuilder b = new StringBuilder("SamirBeam setup report\n");
+        StringBuilder b = new StringBuilder("port2port setup report\n");
         b.append("app ").append(version(c, c.getPackageName())).append('\n');
         b.append("phone ").append(Build.MANUFACTURER).append(" / ").append(Build.BRAND).append(" / ").append(Build.MODEL).append(" / ").append(Build.DEVICE).append('\n');
         b.append("android ").append(Build.VERSION.RELEASE).append(" sdk ").append(Build.VERSION.SDK_INT).append(" build ").append(Build.DISPLAY).append('\n');

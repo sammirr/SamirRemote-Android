@@ -18,7 +18,7 @@ import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 
 /**
- * Captures the phone screen (for JPEG mode) — SamirBeam 5.2.
+ * Captures the phone screen (for JPEG mode) — port2port 5.2.
  *
  * borrow()/giveBack(): Android 14+ allows only ONE VirtualDisplay per MediaProjection, so the H.264 encoder (VideoEncoder) doesn't make a second
  * one; this one draws for it meanwhile (setSurface).
@@ -61,7 +61,7 @@ final class ScreenCapture implements PhoneHost.Screen {
         mp.registerCallback(cb, handler);
         computeSize();
         reader = newReader();
-        vd = mp.createVirtualDisplay("SamirRemote", cw, ch, dpi, 16 /* AUTO_MIRROR */,
+        vd = mp.createVirtualDisplay("port2port", cw, ch, dpi, 16 /* AUTO_MIRROR */,
                 reader.getSurface(), null, handler);
         size = new int[]{cw, ch};
         setActive(false);

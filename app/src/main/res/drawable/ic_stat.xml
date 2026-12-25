@@ -1,5 +1,8 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
     <!-- white shape on nothing: the system paints it (a full-colour picture turns into a white square) -->
-    <path android:fillColor="#FFFFFFFF" android:pathData="M3,4h11a2,2 0,0 1,2 2v2.5h-2V6H3v9h7v2H9v2h1v1.5H4V19h2v-2H3a2,2 0,0 1,-2 -2V6a2,2 0,0 1,2 -2z"/>
-    <path android:fillColor="#FFFFFFFF" android:pathData="M14,10h6a2,2 0,0 1,2 2v8a2,2 0,0 1,-2 2h-6a2,2 0,0 1,-2 -2v-8a2,2 0,0 1,2 -2zM14,12v7h6v-7z"/>
+    <group android:translateX="-2.96" android:translateY="-1.02" android:scaleX="0.0542" android:scaleY="0.0542">
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="35" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M138,142C146,70 350,56 350,180C350,264 238,306 206,378Q196,408 226,408H456"/>
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="35" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M118,142H158Q178,142 178,162V252Q178,272 158,272H118Q98,272 98,252V162Q98,142 118,142Z"/>
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="35" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M336,302H420Q434,302 434,316V368Q434,382 420,382H336Q322,382 322,368V316Q322,302 336,302Z"/>
+    </group>
 </vector>

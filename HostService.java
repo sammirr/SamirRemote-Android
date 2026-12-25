@@ -248,7 +248,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .setOngoing(true)
                 .setContentIntent(openApp());
         if (client == null) {
-            b.setContentTitle(L.t("SamirBeam — uzaqdan girişə açıqdır", "SamirBeam — open to remote access"))
+            b.setContentTitle(L.t("port2port — uzaqdan girişə açıqdır", "port2port — open to remote access"))
                     .setContentText(L.t("Qoşulmaq istəyən olsa, icazə soruşulacaq", "You'll be asked for permission if someone wants to connect"))
                     .addAction(new Notification.Action.Builder(null, L.t("Dayandır", "Stop"), act(ACT_STOP, 0)).build());
         } else {
@@ -338,7 +338,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             if (Build.VERSION.SDK_INT >= 23)
                 for (android.service.notification.StatusBarNotification sb : nm.getActiveNotifications())
                     if (sb.getId() == NOTIF_ASK) posted = true;
-            if (!nm.areNotificationsEnabled()) diag(this, L.t("  bildiriş: SamirBeam bildirişləri bağlıdır!", "  notification: SamirBeam notifications are OFF!"));
+            if (!nm.areNotificationsEnabled()) diag(this, L.t("  bildiriş: port2port bildirişləri bağlıdır!", "  notification: port2port notifications are OFF!"));
             else diag(this, posted ? L.t("  bildiriş göndərildi", "  notification posted")
                     : L.t("  bildiriş göstərilmədi", "  notification not shown"));
         } catch (Throwable ignored) {
@@ -371,7 +371,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         Notification.Builder nb = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(c, CH_ASK) : new Notification.Builder(c);
         if (Build.VERSION.SDK_INT >= 26) nb.setTimeoutAfter(20_000);
         Notification n = nb.setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle(L.t("SamirBeam — sınaq sorğusu", "SamirBeam — test request"))
+                .setContentTitle(L.t("port2port — sınaq sorğusu", "port2port — test request"))
                 .setContentText(L.t("Kimsə qoşulanda “İcazə ver” sorğusu belə görünəcək.",
                         "This is how the \"Allow\" request will look when someone connects."))
                 .setPriority(Notification.PRIORITY_MAX)
@@ -540,7 +540,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     private static volatile boolean mutedByUs;
     private static boolean wasMuted;                 // it was off before we came → it stays off when we go
 
-    /** The media sound of this phone is off now because SamirBeam switched it off (it is heard on the other side). */
+    /** The media sound of this phone is off now because port2port switched it off (it is heard on the other side). */
     static boolean mutedByApp() {
         return mutedByUs;
     }
@@ -592,7 +592,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         } catch (Exception ignored) {
         }
         main.post(() -> {
-            String text = count + L.t(" fayl qəbul edildi → Download/SamirRemote", " files received → Download/SamirRemote")
+            String text = count + L.t(" fayl qəbul edildi → Download/port2port", " files received → Download/port2port")
                     + (errors.isEmpty() ? "" : "  (" + errors.size() + L.t(" xəta)", " errors)"));
             Notification n = builder(CH_RUN)
                     .setSmallIcon(R.drawable.ic_stat)
@@ -774,7 +774,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         if (!explicit && input != null && text.equals(input.lastRemoteClip())) return false;   // don't send back what came from the computer
         if (!explicit && text.equals(lastSentClip)) return false;
         lastSentClip = text;
-        // never on the main thread: Android refuses network there — "Share → SamirBeam" crashed and copied text never arrived
+        // never on the main thread: Android refuses network there — "Share → port2port" crashed and copied text never arrived
         try {
             clipSender.execute(() -> {
                 if (!h.sendClipboard(text)) lastSentClip = null;   // not sent → the same text may be tried again

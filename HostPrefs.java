@@ -212,21 +212,65 @@ final class HostPrefs {
         return c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
+    /** Received files are in Download/port2port. Up to 17.0 it was Download/SamirRemote: that folder gets the new name once.
+     *  Nothing is ever deleted; if the new name can't be given, or both exist, the old folder stays in the list. */
+    static synchronized File inbox(File downloads, java.util.function.BiConsumer<File, File> moved) {
+        File now = new File(downloads, "port2port"), old = oldInbox(downloads);
+        if (!now.exists() && old.isDirectory() && old.renameTo(now) && moved != null) moved.accept(old, now);
+        return now;
+    }
+
+    static File oldInbox(File downloads) { return new File(downloads, "SamirRemote"); }
+
+    private static File downloads() { return new File(Environment.getExternalStorageDirectory(), "Download"); }
+
+    /** Android 10 and older don't notice a renamed folder: the gallery gets the new places of the pictures. */
+    private static void tellGallery(Context c, File old, File now) {
+        if (Build.VERSION.SDK_INT >= 30) return;
+        new Thread(() -> {
+            try {
+                List<String> all = new ArrayList<>();
+                walk(now, all);
+                android.net.Uri files = android.provider.MediaStore.Files.getContentUri("external");
+                for (String p : all) {
+                    android.content.ContentValues v = new android.content.ContentValues();
+                    v.put("_data", p);
+                    try {
+                        c.getContentResolver().update(files, v, "_data=?", new String[]{old.getPath() + p.substring(now.getPath().length())});
+                    } catch (Exception ignored) {
+                    }
+                }
+                android.media.MediaScannerConnection.scanFile(c, all.toArray(new String[0]), null, null);
+            } catch (Exception ignored) {
+            }
+        }, "inbox-moved").start();
+    }
+
+    private static void walk(File d, List<String> out) {
+        File[] fs = d.listFiles();
+        if (fs != null) for (File f : fs) {
+            if (out.size() >= 5000) return;
+            if (f.isDirectory()) walk(f, out);
+            else out.add(f.getPath());
+        }
+    }
+
     static PhoneHost.Storage storage(Context c) {
         final Context app = c.getApplicationContext();
         return new PhoneHost.Storage() {
             @Override
             public String deniedReason() {
                 return storageGranted(app) ? null
-                        : L.t("Telefonda fayllara icazə verilməyib. Telefonda SamirBeam → Ayarlar → \"Fayllar (icazə)\" bas.",
-                        "File access isn't allowed on the phone. On the phone open SamirBeam → Settings → \"Files (access)\".");
+                        : L.t("Telefonda fayllara icazə verilməyib. Telefonda port2port → Ayarlar → \"Fayllar (icazə)\" bas.",
+                        "File access isn't allowed on the phone. On the phone open port2port → Settings → \"Files (access)\".");
             }
 
             @Override
             public List<String[]> roots() {
                 File ext = Environment.getExternalStorageDirectory();
                 List<String[]> r = new ArrayList<>();
-                r.add(new String[]{L.t("📥 SamirBeam (qəbul olunanlar)", "📥 SamirBeam (received)"), inbox().getPath()});
+                r.add(new String[]{L.t("📥 port2port (qəbul olunanlar)", "📥 port2port (received)"), inbox().getPath()});
+                r.add(new String[]{L.t("📥 Əvvəl qəbul olunanlar", "📥 Received earlier"), oldInbox(downloads()).getPath()});      // shown only if it is there
                 r.add(new String[]{L.t("📷 Kamera", "📷 Camera"), new File(ext, "DCIM/Camera").getPath()});
                 r.add(new String[]{L.t("🖼 Ekran şəkilləri", "🖼 Screenshots"), new File(ext, "DCIM/Screenshots").getPath()});
                 r.add(new String[]{L.t("🖼 Ekran şəkilləri", "🖼 Screenshots"), new File(ext, "Pictures/Screenshots").getPath()});
@@ -243,7 +287,7 @@ final class HostPrefs {
 
             @Override
             public File inbox() {
-                return new File(Environment.getExternalStorageDirectory(), "Download/SamirRemote");
+                return HostPrefs.inbox(downloads(), (old, now) -> tellGallery(app, old, now));
             }
         };
     }

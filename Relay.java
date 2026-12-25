@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /**
- * Relay transport: lets devices reach each other over the internet through the SamirBeam
+ * Relay transport: lets devices reach each other over the internet through the port2port
  * relay server, with no port-forwarding. The relay only pairs two sockets that share the
  * same 9-digit room id and then pipes bytes; the v3/TLS handshake stays end-to-end, so the
  * relay never sees plaintext. Direct IP connections keep working unchanged.

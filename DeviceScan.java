@@ -19,7 +19,7 @@ import java.util.Locale;
  * (brand security apps, Android's own pages). The wizard then shows only the steps this phone has, and
  * each button goes the way that works here:
  *   DIRECT   – the brand's own screen for that switch exists → open it;
- *   APP_INFO – this brand keeps the switch on SamirBeam's App info page → open that;
+ *   APP_INFO – this brand keeps the switch on port2port's App info page → open that;
  *   SEARCH   – the setting exists on this brand but no screen can be opened directly → Settings search
  *              (the live pointer types the word and frames the result);
  *   NONE     – this phone has no such setting → the step is not shown at all.
@@ -35,7 +35,7 @@ final class DeviceScan {
     }
 
     final Item autostart, popup, battery;
-    final boolean accDetails;     // Android 13+: opens SamirBeam's own Accessibility switch directly
+    final boolean accDetails;     // Android 13+: opens port2port's own Accessibility switch directly
     final boolean overlayPage, allFilesPage, fullScreenPage, notifPage, batteryDialog, settingsSearch;
     final int checked;            // how many things were checked (shown in the report)
 
@@ -96,7 +96,7 @@ final class DeviceScan {
         if (onAppInfo) {
             it.how = How.APP_INFO;
             it.intent = PhoneSkin.appDetails(c);
-            it.found = L.t("SamirBeam tətbiq məlumatı", "SamirBeam App info");
+            it.found = L.t("port2port tətbiq məlumatı", "port2port App info");
             return it;
         }
         if (settingsSearch) {
@@ -107,7 +107,7 @@ final class DeviceScan {
         }
         it.how = How.APP_INFO;                                    // last resort: still somewhere near the app
         it.intent = PhoneSkin.appDetails(c);
-        it.found = L.t("SamirBeam tətbiq məlumatı", "SamirBeam App info");
+        it.found = L.t("port2port tətbiq məlumatı", "port2port App info");
         return it;
     }
 

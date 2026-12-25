@@ -181,7 +181,7 @@ public class SetupActivity extends Activity {
             rebuild();
             return;
         }
-        // Android ≤ 10 opens SamirBeam's own "over other apps" switch: with it the floating guide shows the way above Settings.
+        // Android ≤ 10 opens port2port's own "over other apps" switch: with it the floating guide shows the way above Settings.
         // (Newer ones open a list of all apps — a bad first page for a beginner; the picture on the card does the job there.)
         if (Build.VERSION.SDK_INT < 30 && scan.overlayPage && !OverlayGuide.canDraw(this) && flowTried.add("overlay")) {
             overlayFlow();
@@ -474,9 +474,9 @@ public class SetupActivity extends Activity {
         if (overlayForAsk) {
             r.add(req(L.t("“İcazə ver” pəncərəsi", "The \"Allow\" window"),
                     L.t("Kimsə qoşulanda “İcazə ver” pəncərəsi başqa proqramın üstündə açılsın deyə: "
-                                    + "“Digər tətbiqlərin üstündə göstər” → SamirBeam → aç. (Ekranı da oyaq saxlayır.)",
+                                    + "“Digər tətbiqlərin üstündə göstər” → port2port → aç. (Ekranı da oyaq saxlayır.)",
                             "So the \"Allow\" window opens over other apps when someone connects: "
-                                    + "\"Display over other apps\" → SamirBeam → on. (Also keeps the screen awake.)"),
+                                    + "\"Display over other apps\" → port2port → on. (Also keeps the screen awake.)"),
                     L.t("İcazə pəncərəsi", "Allow window"), () -> OverlayGuide.canDraw(this) ? READY : NEEDED,
                     L.t("İcazə ver", "Allow"), this::overlayFlow, false));
             r.get(r.size() - 1).id = "overlay";
@@ -540,10 +540,10 @@ public class SetupActivity extends Activity {
         }
         if (skin.family == PhoneSkin.Family.SAMSUNG && Build.VERSION.SDK_INT >= 30) {
             Req sl = manual("neversleep", L.t("Heç vaxt yatmayan tətbiqlər", "Never sleeping apps"),
-                    L.t("Samsung az işlənən tətbiqləri “yatızdırır”. Əlaqə günlər sonra itməsin deyə SamirBeam-ı bu siyahıya əlavə et.",
-                            "Samsung puts rarely used apps to sleep. Add SamirBeam to this list so it can still be reached after days."),
-                    L.t("Ayarlar → Batareya → Arxa fon istifadə limitləri → Heç vaxt yatmayan tətbiqlər → + → SamirBeam",
-                            "Settings → Battery → Background usage limits → Never sleeping apps → + → SamirBeam"),
+                    L.t("Samsung az işlənən tətbiqləri “yatızdırır”. Əlaqə günlər sonra itməsin deyə port2port-u bu siyahıya əlavə et.",
+                            "Samsung puts rarely used apps to sleep. Add port2port to this list so it can still be reached after days."),
+                    L.t("Ayarlar → Batareya → Arxa fon istifadə limitləri → Heç vaxt yatmayan tətbiqlər → + → port2port",
+                            "Settings → Battery → Background usage limits → Never sleeping apps → + → port2port"),
                     L.t("Yatmasın", "No sleep"), L.t("Aç", "Open"), () -> {
                         List<Intent> l = new ArrayList<>();
                         l.add(new Intent("com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY").setPackage("com.samsung.android.lool").putExtra("activity_type", 2));
@@ -561,7 +561,7 @@ public class SetupActivity extends Activity {
         return pm != null && pm.isIgnoringBatteryOptimizations(getPackageName()) && !backgroundBlocked(this);
     }
 
-    /** "Restricted" in the app's battery page: Android then stops SamirBeam as soon as it isn't on the screen. */
+    /** "Restricted" in the app's battery page: Android then stops port2port as soon as it isn't on the screen. */
     private static boolean backgroundBlocked(Context c) {
         if (Build.VERSION.SDK_INT < 28) return false;
         android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(ACTIVITY_SERVICE);
@@ -571,9 +571,9 @@ public class SetupActivity extends Activity {
     /** Battery: like before — one button, Android's own window, one tap on "Allow". Checked automatically. */
     private Req batteryCard() {
         return req(L.t("Batareya məhdudiyyətini söndür", "Turn off battery optimization"),
-                L.t("Telefon SamirBeam-ı arxa fonda bağlamasın, qoşulma qırılmasın. "
+                L.t("Telefon port2port-u arxa fonda bağlamasın, qoşulma qırılmasın. "
                                 + "Düyməyə bas → açılan pəncərədə “İcazə ver”.",
-                        "So the phone doesn't close SamirBeam in the background and the connection doesn't drop. "
+                        "So the phone doesn't close port2port in the background and the connection doesn't drop. "
                                 + "Tap the button → “Allow” in the window."),
                 L.t("Batareya", "Battery"), () -> batteryOk() ? READY : NEEDED,
                 L.t("Söndür", "Turn off"), this::batteryFlow, false);
@@ -637,16 +637,16 @@ public class SetupActivity extends Activity {
         String allow = PhoneSkin.allowRestrictedLive(this);
         if (dead) {
             q.stepTag = L.t("Açıqdır, amma işləmir", "It is on, but not running");
-            q.desc = L.t("Telefon SamirBeam-ın idarə xidmətini dayandırıb. Açarı SÖNDÜR, sonra yenidən YANDIR.",
-                    "Your phone stopped SamirBeam's control service. Turn the switch OFF and then ON again.");
+            q.desc = L.t("Telefon port2port-un idarə xidmətini dayandırıb. Açarı SÖNDÜR, sonra yenidən YANDIR.",
+                    "Your phone stopped port2port's control service. Turn the switch OFF and then ON again.");
         } else if (st == 1) {
             q.stepTag = L.t("Addım 2/3: kilidi götür", "Step 2/3: lift the lock");
-            q.desc = L.t("Android fayldan qurulan tətbiqlərin bu açarını kilidləyir. SamirBeam-ın səhifəsi açılacaq:",
-                    "Android locks this switch for apps installed from a file. SamirBeam's page will open:");
+            q.desc = L.t("Android fayldan qurulan tətbiqlərin bu açarını kilidləyir. port2port-un səhifəsi açılacaq:",
+                    "Android locks this switch for apps installed from a file. port2port's page will open:");
             q.steps.add(new String[]{"⋮", skin.restrictedWhere()});
             q.steps.add(new String[]{allow, L.t("buna toxun, PIN və ya barmaq izi ilə təsdiqlə", "tap it, confirm with your PIN or fingerprint")});
-            q.steps.add(new String[]{"↩ SamirBeam", L.t("sonra bura qayıt", "then come back here")});
-            q.actionLabel = L.t("SamirBeam səhifəsini aç", "Open SamirBeam's page");
+            q.steps.add(new String[]{"↩ port2port", L.t("sonra bura qayıt", "then come back here")});
+            q.actionLabel = L.t("port2port səhifəsini aç", "Open port2port's page");
             q.action = this::openLockPage;
             q.action2Label = L.t("⋮ yoxdur? Tətbiqlər siyahısından aç", "No ⋮? Open it from the app list");
             q.action2 = this::openAppListForRestricted;
@@ -658,9 +658,9 @@ public class SetupActivity extends Activity {
         }
         if (skin.family == PhoneSkin.Family.HUAWEI || skin.family == PhoneSkin.Family.HONOR)
             q.steps.add(new String[]{accName, L.t("siyahıda varsa, əvvəl buna toxun", "if it is in the list, tap this first")});
-        q.steps.add(new String[]{section, L.t("aşağı sürüşdür, tap və toxun (bəzi telefonlarda SamirBeam elə birinci səhifədədir)",
-                "scroll down, find it and tap it (on some phones SamirBeam is already on the first page)")});
-        q.steps.add(new String[]{"SamirBeam", st == 0 && rs != PhoneSkin.Restrict.NONE
+        q.steps.add(new String[]{section, L.t("aşağı sürüşdür, tap və toxun (bəzi telefonlarda port2port elə birinci səhifədədir)",
+                "scroll down, find it and tap it (on some phones port2port is already on the first page)")});
+        q.steps.add(new String[]{"port2port", st == 0 && rs != PhoneSkin.Restrict.NONE
                 ? L.t("boz görünsə də, toxun. “Məhdudlaşdırılmış ayar” yazısı çıxsa, OK bas və bura qayıt",
                         "tap it even if it looks grey. If “Restricted setting” appears, tap OK and come back here")
                 : L.t("adına toxun", "tap the name")});
@@ -674,9 +674,9 @@ public class SetupActivity extends Activity {
     }
 
     private Req addHelp(Req q) {
-        q.more = L.t("💻 Kompüterdə SamirBeam varsa: telefonu kabel ilə qoş → ☰ → “Telefonu avtomatik qur (USB)”. Bu, adətən bütün icazələri özü verir. "
+        q.more = L.t("💻 Kompüterdə port2port varsa: telefonu kabel ilə qoş → ☰ → “Telefonu avtomatik qur (USB)”. Bu, adətən bütün icazələri özü verir. "
                         + "Xiaomi-də əvvəlcə Developer ayarlarında “USB debugging (Security settings)” də açılmalıdır.",
-                "💻 If SamirBeam is on a computer: connect the phone by cable → ☰ → “Set up the phone automatically (USB)”. It usually grants every permission by itself. "
+                "💻 If port2port is on a computer: connect the phone by cable → ☰ → “Set up the phone automatically (USB)”. It usually grants every permission by itself. "
                         + "On Xiaomi “USB debugging (Security settings)” in Developer options must be on too.");
         return q;
     }
@@ -708,20 +708,20 @@ public class SetupActivity extends Activity {
         List<String> t = new ArrayList<>();
         List<Runnable> r = new ArrayList<>();
         if (Build.VERSION.SDK_INT >= 33) {
-            t.add(L.t("🔒 “Məhdudlaşdırılmış ayar” yazısı çıxdı, ya da SamirBeam boz idi", "🔒 “Restricted setting” appeared, or SamirBeam was grey"));
+            t.add(L.t("🔒 “Məhdudlaşdırılmış ayar” yazısı çıxdı, ya da port2port boz idi", "🔒 “Restricted setting” appeared, or port2port was grey"));
             r.add(() -> {
                 setStage(1);
                 rebuild();
                 openLockPage();
             });
         }
-        t.add(L.t("🔍 SamirBeam-ı tapmadım", "🔍 I couldn't find SamirBeam"));
+        t.add(L.t("🔍 port2port-u tapmadım", "🔍 I couldn't find port2port"));
         r.add(() -> new android.app.AlertDialog.Builder(this, Ui.dialogTheme())
-                .setTitle(L.t("SamirBeam-ı tapmaq", "Finding SamirBeam"))
+                .setTitle(L.t("port2port-u tapmaq", "Finding port2port"))
                 .setMessage("📍 " + skin.accessibilityPath(this) + "\n\n" + L.t("Əlçatımlılıq səhifəsini sona qədər sürüşdür. Bölmənin adı telefona görə dəyişir: “Endirilmiş tətbiqlər”, "
-                                + "“Quraşdırılmış tətbiqlər”, “Endirilmiş xidmətlər”, “Digər xidmətlər”. Yuxarıda tablar varsa, “Ümumi” tabını seç. Tapmasan, Ayarlarda axtarışa “SamirBeam” yaz.",
+                                + "“Quraşdırılmış tətbiqlər”, “Endirilmiş xidmətlər”, “Digər xidmətlər”. Yuxarıda tablar varsa, “Ümumi” tabını seç. Tapmasan, Ayarlarda axtarışa “port2port” yaz.",
                         "Scroll the Accessibility page to the end. The section's name depends on the phone: “Downloaded apps”, “Installed apps”, “Downloaded services”, "
-                                + "“More services”. If there are tabs at the top, choose “General”. Still not there? Type “SamirBeam” in the Settings search."))
+                                + "“More services”. If there are tabs at the top, choose “General”. Still not there? Type “port2port” in the Settings search."))
                 .setPositiveButton(L.t("Yenidən aç", "Open again"), (d, w) -> openAccessibilityGuided())
                 .setNeutralButton(L.t("Ayarları aç", "Open Settings"), (d, w) -> {
                     prefs().edit().putString("ctl_back", "acc").apply();
@@ -758,7 +758,7 @@ public class SetupActivity extends Activity {
     private void help(Req q) {
         List<String> t = new ArrayList<>();
         List<Runnable> r = new ArrayList<>();
-        t.add(L.t("Başqa yolla: SamirBeam-ın tətbiq səhifəsi", "Another way: SamirBeam's app page"));
+        t.add(L.t("Başqa yolla: port2port-un tətbiq səhifəsi", "Another way: port2port's app page"));
         r.add(() -> PhoneSkin.startFirst(this, single(PhoneSkin.appDetails(this))));
         t.add(L.t("Telefonun ayarlarını aç", "Open the phone's Settings"));
         r.add(() -> PhoneSkin.startFirst(this, single(new Intent(Settings.ACTION_SETTINGS))));
@@ -1041,7 +1041,7 @@ public class SetupActivity extends Activity {
             b.append(L.t("• Şifrə rejimi: “İcazə ver” sorğusu yoxdur, şifrə ilə qoşulur", "• Password mode: no \"Allow\" request, connects with the password")).append('\n');
         }
         b.append(batteryOk() ? L.t("✓ Batareya: məhdudiyyətsiz", "✓ Battery: unrestricted")
-                : L.t("✕ Batareya məhdudiyyəti var — telefon SamirBeam-ı dondura bilər", "✕ Battery is restricted — the phone may freeze SamirBeam")).append('\n');
+                : L.t("✕ Batareya məhdudiyyəti var — telefon port2port-u dondura bilər", "✕ Battery is restricted — the phone may freeze port2port")).append('\n');
         if (Build.VERSION.SDK_INT >= 28) {
             try {
                 android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
@@ -1201,9 +1201,9 @@ public class SetupActivity extends Activity {
         else {
             Context a = getApplicationContext();
             watch(() -> OverlayGuide.canDraw(a) ? READY : NEEDED);
-            if (!Pointer.start(this, PhoneSkin.overlayWords(this), L.t("SamirBeam → açarı aç", "SamirBeam → turn on"),
+            if (!Pointer.start(this, PhoneSkin.overlayWords(this), L.t("port2port → açarı aç", "port2port → turn on"),
                     () -> OverlayGuide.canDraw(a), null))
-                toast(L.t("SamirBeam → “İcazə ver” açarını aç", "SamirBeam → turn on “Allow”"));
+                toast(L.t("port2port → “İcazə ver” açarını aç", "port2port → turn on “Allow”"));
         }
     }
 
@@ -1403,14 +1403,14 @@ public class SetupActivity extends Activity {
                 L.t("açarı aç", "turn on"), () -> fullScreenOk(a), null);
     }
 
-    /** Opens Accessibility (SamirBeam row highlighted where supported) + the floating pointer. */
+    /** Opens Accessibility (port2port row highlighted where supported) + the floating pointer. */
     private void openAccessibilityGuided() {
         onSince = 0;
         prefs().edit().putString("ctl_back", "acc")
                 .putLong("wiz_return_until", System.currentTimeMillis() + 10 * 60_000L).apply();
         String comp = getPackageName() + "/" + RemoteInputService.class.getName();
         List<Intent> l = new ArrayList<>();
-        if (scan.accDetails) {                        // Android 13+: straight to SamirBeam's own switch
+        if (scan.accDetails) {                        // Android 13+: straight to port2port's own switch
             l.add(new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS")
                     .putExtra(Intent.EXTRA_COMPONENT_NAME, comp));
         }
@@ -1429,28 +1429,28 @@ public class SetupActivity extends Activity {
         String sec = skin.accessibilitySectionLive(this);
         // the texts follow the page that really opened, not the one we hoped for
         boolean direct = PhoneSkin.opened != null && "android.settings.ACCESSIBILITY_DETAILS_SETTINGS".equals(PhoneSkin.opened.getAction());
-        String hint = direct ? L.t("👇 SamirBeam açarını aç", "👇 Turn on the SamirBeam switch")
-                : "👇 " + sec + " → SamirBeam";
+        String hint = direct ? L.t("👇 port2port açarını aç", "👇 Turn on the port2port switch")
+                : "👇 " + sec + " → port2port";
         String sw = L.t("Açarı aç", "Turn the switch on");
         if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, L.t("İdarə icazəsini aç", "Turn on the control permission"),
                 L.t("“Məhdudlaşdırılmış ayar” çıxsa — OK bas və proqrama qayıt.", "If “Restricted setting” appears — tap OK and go back to the app."), true,
-                direct ? new String[]{sw} : new String[]{sec.replaceAll("[“”]", ""), "SamirBeam", sw});
+                direct ? new String[]{sw} : new String[]{sec.replaceAll("[“”]", ""), "port2port", sw});
         else toast(hint.replace("👇 ", ""));
     }
 
     /** Step ②: the system app list, so App info is opened by Settings (only then Android shows the option). */
     private void openAppListForRestricted() {
         if (!PhoneSkin.startFirst(this, PhoneSkin.appListIntents())) {
-            toast(L.t("Ayarlar → Tətbiqlər → SamirBeam", "Settings → Apps → SamirBeam"));
+            toast(L.t("Ayarlar → Tətbiqlər → port2port", "Settings → Apps → port2port"));
             return;
         }
         prefs().edit().putString("ctl_back", "lock").apply();
-        String t = L.t("👇 Siyahıda SamirBeam-a toxun", "👇 Tap SamirBeam in the list");
+        String t = L.t("👇 Siyahıda port2port-a toxun", "👇 Tap port2port in the list");
         String live = PhoneSkin.allowRestrictedLive(this);
         String where = live.isEmpty() ? skin.restrictedWhere()
                 : skin.restrictedWhere() + L.t("\nBu telefonda adı: “", "\nOn this phone it is called: “") + live + "”";
         if (OverlayGuide.canDraw(this)) OverlayGuide.start(this, L.t("Məhdudiyyəti götür", "Lift the restriction"), null, false,
-                "SamirBeam", where, L.t("Təsdiqlə və proqrama qayıt", "Confirm and go back to the app"));
+                "port2port", where, L.t("Təsdiqlə və proqrama qayıt", "Confirm and go back to the app"));
         else toast(t);
     }
 

@@ -16,7 +16,7 @@ import java.util.Map;
 /**
  * 10.2: Trusted devices ("Etibarlı cihazlar") — the same rules and wire format as Trust.cs on Windows.
  *
- * Every SamirBeam has its own key pair (ECDSA P-256); the private key never leaves the device
+ * Every port2port has its own key pair (ECDSA P-256); the private key never leaves the device
  * (Android Keystore here, see DeviceKey.java). No Android dependency in this file (tested on a computer too).
  *
  *   N (host → client):  "trust": true, "hid": "&lt;host device id&gt;"

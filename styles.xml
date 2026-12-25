@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- the page colours of Ui.MODE_PAL -->
     <color name="bg_black">#0d1110</color>
-    <color name="bg_grey">#171b21</color>
-    <color name="bg_light">#ecf1f9</color>
+    <!-- the first frame (and the edges) of the opening video: also in SplashView.BACK -->
+    <color name="splash_bg">#020908</color>
 
     <!-- no android:textColor here: dialogs inherit it, and in the light theme their title and buttons were white on white -->
-    <style name="AppTheme" parent="android:Theme.Material.NoActionBar">
+    <style name="PageTheme" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/bg_black</item>
         <item name="android:colorBackground">#0d1110</item>
         <item name="android:colorPrimary">#111816</item>
@@ -16,12 +15,12 @@
         <item name="android:navigationBarColor">#0d1110</item>
     </style>
 
-    <!-- only for the system's start picture (Ui.startWindow) -->
-    <style name="AppThemeGrey" parent="AppTheme">
-        <item name="android:windowBackground">@color/bg_grey</item>
-    </style>
-    <style name="AppThemeLight" parent="AppTheme">
-        <item name="android:windowBackground">@color/bg_light</item>
+    <!-- the opening: the system's start picture has the colour of its first frame (Android 12+: values-v31/splash.xml) -->
+    <style name="SplashTheme" parent="PageTheme">
+        <item name="android:windowBackground">@color/splash_bg</item>
+        <item name="android:colorBackground">@color/splash_bg</item>
+        <item name="android:statusBarColor">@color/splash_bg</item>
+        <item name="android:navigationBarColor">@color/splash_bg</item>
     </style>
 
     <!-- pop-up windows: one per theme mode (Ui.dialogTheme) -->

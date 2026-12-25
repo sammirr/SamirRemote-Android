@@ -117,11 +117,12 @@ final class Ui {
         if (c instanceof android.app.Activity) bars((android.app.Activity) c, themeMode == 2, BG);
     }
 
-    /** Android 12+: the system's own start picture (before any code of the app runs) in the colour of the theme, from the next start on. */
+    /** Android 12+: the system's own start picture (before any code of the app runs) is the one of the manifest again — the colour of
+     *  the opening's first frame. Up to 17.0 it had the colour of the theme and Android remembers that: a light one would flash before the film. */
     static void startWindow(android.app.Activity a) {
         if (android.os.Build.VERSION.SDK_INT < 31) return;
         try {
-            a.getSplashScreen().setSplashScreenTheme(themeMode == 2 ? R.style.AppThemeLight : themeMode == 1 ? R.style.AppThemeGrey : R.style.AppTheme);
+            a.getSplashScreen().setSplashScreenTheme(android.content.res.Resources.ID_NULL);
         } catch (Exception ignored) {
         }
     }
@@ -160,11 +161,52 @@ final class Ui {
         return g;
     }
 
-    /** "Samir" white + "Beam" green title. */
-    static CharSequence brand() {
-        android.text.SpannableString s = new android.text.SpannableString("SamirBeam");
-        s.setSpan(new android.text.style.ForegroundColorSpan(ACCENT_TEXT), 5, 9, 0);
-        return s;
+    // ---- the name as in the logo (drawable-nodpi/wordmark_*, 1412 x 304): its small letters are as high as those of bold text of the same size
+    private static final float MARK_H = 0.98f, MARK_BASE = 221f / 304;    // height per text size; where the letters stand
+    private static android.graphics.Bitmap mark;
+    private static int markKey;
+
+    static float markWidth(float textPx) { return Math.round(textPx * MARK_H) * 1412f / 304; }
+
+    /** Draws it like text: x = left edge, y = the line the letters stand on. */
+    static void drawMark(android.graphics.Canvas c, Context x, float left, float y, float textPx) {
+        int h = Math.max(4, Math.round(textPx * MARK_H)), w = Math.round(markWidth(textPx)), key = h * 2 + (soft() ? 1 : 0);
+        if (mark == null || markKey != key) {
+            android.graphics.BitmapFactory.Options o = new android.graphics.BitmapFactory.Options();
+            o.inScaled = false;
+            android.graphics.Bitmap b = android.graphics.BitmapFactory.decodeResource(x.getResources(), soft() ? R.drawable.wordmark_light : R.drawable.wordmark_dark, o);
+            while (b.getHeight() >= 2 * h) b = android.graphics.Bitmap.createScaledBitmap(b, (b.getWidth() + 1) / 2, (b.getHeight() + 1) / 2, true);   // halves: sharp and smooth
+            mark = android.graphics.Bitmap.createScaledBitmap(b, w, h, true);
+            mark.setDensity(android.graphics.Bitmap.DENSITY_NONE);
+            markKey = key;
+        }
+        c.drawBitmap(mark, Math.round(left), Math.round(y - h * MARK_BASE), null);
+    }
+
+    /** The name as a title; takes the same place as a line of bold text. */
+    static final class Mark extends android.view.View {
+        private final android.graphics.Paint.FontMetricsInt fm;
+        private final float px;
+
+        Mark(Context c, float sp) {
+            super(c);
+            px = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sp, c.getResources().getDisplayMetrics());
+            android.graphics.Paint p = new android.graphics.Paint();
+            p.setTypeface(Typeface.DEFAULT_BOLD);
+            p.setTextSize(px);
+            fm = p.getFontMetricsInt();
+            setContentDescription("port2port");
+        }
+
+        float wide() { return markWidth(px); }
+
+        @Override
+        protected void onMeasure(int w, int h) {
+            setMeasuredDimension(resolveSize(Math.round(wide()), w), resolveSize(fm.bottom - fm.top, h));
+        }
+
+        @Override
+        protected void onDraw(android.graphics.Canvas c) { drawMark(c, getContext(), 0, -fm.top, px); }
     }
 
     static TextView text(Context c, String s, float sp, int color, boolean bold) {

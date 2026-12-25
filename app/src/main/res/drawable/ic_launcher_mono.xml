@@ -1,0 +1,8 @@
+<!-- Android 13+: themed icons (one colour). The simple shape of the logo inside the safe zone. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="22" android:translateY="25.8" android:scaleX="0.119" android:scaleY="0.119">
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="38" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M138,142C146,70 350,56 350,180C350,264 238,306 206,378Q196,408 226,408H456"/>
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="38" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M118,142H158Q178,142 178,162V252Q178,272 158,272H118Q98,272 98,252V162Q98,142 118,142Z"/>
+        <path android:strokeColor="#FFFFFFFF" android:strokeWidth="38" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M336,302H420Q434,302 434,316V368Q434,382 420,382H336Q322,382 322,368V316Q322,302 336,302Z"/>
+    </group>
+</vector>

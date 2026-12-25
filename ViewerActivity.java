@@ -694,12 +694,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 if (kicked) faultNote = "";
                 else if (!ok) faultNote = L.t("⚠ Problem bu telefondadır: internet bağlantısı yoxdur.",
                         "⚠ The problem is on this phone: no internet connection.");
-                else if (!typeKnown) faultNote = L.t("⚠ Problem qarşı cihazdadır və ya ünvan səhvdir: orada SamirBeam paylaşımı açıq deyil və ya ünvan fərqlidir.",
-                        "⚠ The problem is on the other device or the address is wrong: SamirBeam sharing isn't on there or the address is different.");
-                else if (remotePhone) faultNote = L.t("⚠ Problem qarşı telefondadır: ekran kilidlənib və ya ekran paylaşımı dayandı, internet kəsilib, SamirBeam bağlanıb.",
-                        "⚠ The problem is on the other phone: the screen was locked or screen sharing stopped, the internet dropped, or SamirBeam was closed.");
-                else faultNote = L.t("⚠ Problem kompüterdədir: kompüter sönülü və ya yuxudadır, SamirBeam bağlanıb və ya internet kəsilib.",
-                        "⚠ The problem is on the computer: it's off or asleep, SamirBeam was closed, or the internet dropped.");
+                else if (!typeKnown) faultNote = L.t("⚠ Problem qarşı cihazdadır və ya ünvan səhvdir: orada port2port paylaşımı açıq deyil və ya ünvan fərqlidir.",
+                        "⚠ The problem is on the other device or the address is wrong: port2port sharing isn't on there or the address is different.");
+                else if (remotePhone) faultNote = L.t("⚠ Problem qarşı telefondadır: ekran kilidlənib və ya ekran paylaşımı dayandı, internet kəsilib, port2port bağlanıb.",
+                        "⚠ The problem is on the other phone: the screen was locked or screen sharing stopped, the internet dropped, or port2port was closed.");
+                else faultNote = L.t("⚠ Problem kompüterdədir: kompüter sönülü və ya yuxudadır, port2port bağlanıb və ya internet kəsilib.",
+                        "⚠ The problem is on the computer: it's off or asleep, port2port was closed, or the internet dropped.");
                 setLostText(lostBase);
             });
         }, "diagnose").start();
@@ -812,7 +812,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     /** Twice within a minute: start again with a new key frame. The third time: JPEG for this connection. If the decoder never gave a
      *  single picture, it is no good on this phone → JPEG also next time. */
     private void videoFailed(Exception e) {
-        android.util.Log.w("SamirBeam", "H.264: " + e.getMessage());
+        android.util.Log.w("port2port", "H.264: " + e.getMessage());
         videoErrorAt = android.os.SystemClock.elapsedRealtime();
         if (++videoErrors < 3) {
             askWholePicture();
@@ -890,7 +890,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             try {
                 lastClipFromPc = text;
                 ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(ClipData.newPlainText("SamirBeam", text));
+                cm.setPrimaryClip(ClipData.newPlainText("port2port", text));
             } catch (Exception ignored) {
             }
         });
@@ -1149,15 +1149,15 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     void taskManager() {
         new AlertDialog.Builder(this, Ui.dialogTheme())
                 .setTitle(L.t("Tapşırıq meneceri (Task Manager)", "Task Manager"))
-                .setMessage(L.t("Task Manager kompüterdə ADMİN hüququ ilə açılır. SamirBeam kompüterdə adi rejimdə "
+                .setMessage(L.t("Task Manager kompüterdə ADMİN hüququ ilə açılır. port2port kompüterdə adi rejimdə "
                         + "işləyirsə, onu görəcəksən, amma klikləyə bilməyəcəksən (Windows qadağası).\n\n"
-                        + "İdarə etmək üçün kompüterdə Administrator rejimi açıq olmalıdır: SamirBeam qurulanda "
-                        + "\"Administrator rejimi\" seçimi, və ya SamirBeam → ⚙ Ayarlar → \"Administrator rejimi\" (bir dəfəlik).\n\n"
+                        + "İdarə etmək üçün kompüterdə Administrator rejimi açıq olmalıdır: port2port qurulanda "
+                        + "\"Administrator rejimi\" seçimi, və ya port2port → ⚙ Ayarlar → \"Administrator rejimi\" (bir dəfəlik).\n\n"
                         + "Açım?",
-                        "Task Manager runs with ADMIN rights on the computer. If SamirBeam runs in normal mode there, "
+                        "Task Manager runs with ADMIN rights on the computer. If port2port runs in normal mode there, "
                         + "you'll see it but won't be able to click it (a Windows restriction).\n\n"
                         + "To control it, Administrator mode must be on on the computer: the \"Administrator mode\" option "
-                        + "when installing SamirBeam, or SamirBeam → ⚙ Settings → \"Administrator mode\" (once).\n\n"
+                        + "when installing port2port, or port2port → ⚙ Settings → \"Administrator mode\" (once).\n\n"
                         + "Open it?"))
                 .setPositiveButton(L.t("Aç", "Open"), (d, w) -> sendTaskManager())
                 .setNegativeButton(L.t("Ləğv et", "Cancel"), null)

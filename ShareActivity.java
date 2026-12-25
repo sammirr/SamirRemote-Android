@@ -5,7 +5,7 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.widget.Toast;
 
-/** "Share → SamirBeam": sends text to the clipboard of the controlling computer. */
+/** "Share → port2port": sends text to the clipboard of the controlling computer. */
 public class ShareActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {

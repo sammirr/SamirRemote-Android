@@ -128,7 +128,7 @@ final class PhoneInput implements PhoneHost.Input {
             if (pm == null || pm.isInteractive()) return;
             PowerManager.WakeLock w = pm.newWakeLock(
                     PowerManager.FULL_WAKE_LOCK | PowerManager.ACQUIRE_CAUSES_WAKEUP
-                            | PowerManager.ON_AFTER_RELEASE, "SamirBeam:wake");
+                            | PowerManager.ON_AFTER_RELEASE, "port2port:wake");
             w.acquire(4000);                 // turns the screen on, released by itself after 4 s
         } catch (Exception ignored) {
         }
@@ -143,7 +143,7 @@ final class PhoneInput implements PhoneHost.Input {
             if (keepOn == null) {
                 keepOn = pm.newWakeLock(
                         PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE,
-                        "SamirBeam:keep");
+                        "port2port:keep");
                 keepOn.setReferenceCounted(false);
             }
             if (!keepOn.isHeld()) keepOn.acquire(60 * 60 * 1000L);   // at most 1 hour
@@ -224,7 +224,7 @@ final class PhoneInput implements PhoneHost.Input {
             if (keepOn == null) {
                 keepOn = pm.newWakeLock(
                         PowerManager.SCREEN_BRIGHT_WAKE_LOCK | PowerManager.ON_AFTER_RELEASE,
-                        "SamirBeam:keep");
+                        "port2port:keep");
                 keepOn.setReferenceCounted(false);
             }
             if (wakeUp && !pm.isInteractive()) wakeOneShot();
@@ -822,7 +822,7 @@ final class PhoneInput implements PhoneHost.Input {
         main.post(() -> {
             try {
                 ClipboardManager cm = (ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
-                cm.setPrimaryClip(ClipData.newPlainText("SamirBeam", text));
+                cm.setPrimaryClip(ClipData.newPlainText("port2port", text));
             } catch (Exception ignored) {
             }
         });

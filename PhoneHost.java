@@ -28,7 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * The phone's "server" side — same protocol (v3) as host.py on the computer + phone extras.
- * SamirBeam on the computer and on phones connects to it like to a normal computer.
+ * port2port on the computer and on phones connects to it like to a normal computer.
  *   • "ask" mode: "Allow" is pressed on the phone for every connection
  *   • "password" mode (trusted devices): accepted automatically with the correct password
  * No Android dependency (so it can be tested on a computer).
@@ -651,7 +651,7 @@ public final class PhoneHost {
             if (client.length() > 64) client = client.substring(0, 64);
             if (Json.num(req.get("v"), 2) < PROTO_VERSION) {
                 ch.sendJson('X', Json.obj("code", "old_client",
-                        "msg", L.t("Sənin SamirBeam-un köhnədir. Öz proqramını yenilə.", "Your SamirBeam is outdated. Update it.")));
+                        "msg", L.t("Sənin port2port-un köhnədir. Öz proqramını yenilə.", "Your port2port is outdated. Update it.")));
                 return;
             }
             Trust.Check trust = trustOn ? Trust.Check.evaluate(req, Proto.hex(nonce), hid, tstore, cb.trustDays()) : new Trust.Check();

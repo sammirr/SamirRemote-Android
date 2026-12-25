@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="acc_desc">SamirBeam: icazə verdiyin kompüter və ya telefon bu telefona toxuna və yaza bilsin deyə lazımdır. Yalnız "Uzaqdan giriş" açıq olanda işləyir; hər qoşulmaya sən "İcazə ver" deyirsən, yaxud şifrə və ya etibarlı cihaz təyin edirsən.\n\n(EN) Needed so a computer or phone you allow can touch and type on this phone. Works only while "Remote access" is on; you allow every connection yourself, or set a password or trusted devices.</string>
+    <string name="acc_desc">port2port: icazə verdiyin kompüter və ya telefon bu telefona toxuna və yaza bilsin deyə lazımdır. Yalnız "Uzaqdan giriş" açıq olanda işləyir; hər qoşulmaya sən "İcazə ver" deyirsən, yaxud şifrə və ya etibarlı cihaz təyin edirsən.\n\n(EN) Needed so a computer or phone you allow can touch and type on this phone. Works only while "Remote access" is on; you allow every connection yourself, or set a password or trusted devices.</string>
 </resources>

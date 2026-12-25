@@ -16,7 +16,7 @@ import java.util.Locale;
 
 /**
  * Recognises the phone (brand, system skin and version) and knows, for each brand, where the
- * settings SamirBeam needs are hidden: Accessibility, "Allow restricted settings", Autostart,
+ * settings port2port needs are hidden: Accessibility, "Allow restricted settings", Autostart,
  * background pop-ups and battery. Used by the setup wizard to show only the steps that apply
  * to THIS phone, with the exact menu path in AZ/EN.
  */
@@ -225,7 +225,7 @@ final class PhoneSkin {
 
     // ------------------------------------------------------------ restricted settings
     /**
-     * Is SamirBeam's switch probably locked ("Restricted setting")? Android doesn't let an app read the real state, so this
+     * Is port2port's switch probably locked ("Restricted setting")? Android doesn't let an app read the real state, so this
      * is a forecast from how the app was installed: from a file → locked, from a store → not. Android 15+ also decides by
      * the installer → unknown. The wizard then asks the person what they saw.
      */
@@ -254,7 +254,7 @@ final class PhoneSkin {
         return v.isEmpty() ? L.t("Əlçatımlılıq", "Accessibility") : v;
     }
 
-    /** Where the SamirBeam switch lives in Accessibility on this phone. */
+    /** Where the port2port switch lives in Accessibility on this phone. */
     String accessibilityPath(Context c) {
         String a = accessibilityName(c), way;
         switch (family) {
@@ -273,7 +273,7 @@ final class PhoneSkin {
                 way = a;
                 break;
         }
-        return L.t("Ayarlar", "Settings") + " → " + way + " → " + accessibilitySectionLive(c) + " → SamirBeam";
+        return L.t("Ayarlar", "Settings") + " → " + way + " → " + accessibilitySectionLive(c) + " → port2port";
     }
 
     /** Short section name shown in the floating pointer above Settings. */
@@ -300,33 +300,33 @@ final class PhoneSkin {
     String autostartPath() {
         switch (family) {
             case XIAOMI:
-                return L.t("Ayarlar → Tətbiqlər → Tətbiqləri idarə et → SamirBeam → “Avtomatik başlatma” → AÇ",
-                        "Settings → Apps → Manage apps → SamirBeam → “Autostart” → ON");
+                return L.t("Ayarlar → Tətbiqlər → Tətbiqləri idarə et → port2port → “Avtomatik başlatma” → AÇ",
+                        "Settings → Apps → Manage apps → port2port → “Autostart” → ON");
             case VIVO:
-                return L.t("Ayarlar → Tətbiqlər → Avtomatik başlatma (və ya i Manager → Tətbiq idarəsi → Avtostart) → SamirBeam → AÇ",
-                        "Settings → Apps → Autostart (or i Manager → App manager → Autostart) → SamirBeam → ON");
+                return L.t("Ayarlar → Tətbiqlər → Avtomatik başlatma (və ya i Manager → Tətbiq idarəsi → Avtostart) → port2port → AÇ",
+                        "Settings → Apps → Autostart (or i Manager → App manager → Autostart) → port2port → ON");
             case OPPO:
-                return L.t("Ayarlar → Tətbiqlər → Tətbiq idarəsi → SamirBeam → “Avtomatik başlatmaya icazə ver” → AÇ",
-                        "Settings → Apps → App management → SamirBeam → “Allow auto launch” → ON");
+                return L.t("Ayarlar → Tətbiqlər → Tətbiq idarəsi → port2port → “Avtomatik başlatmaya icazə ver” → AÇ",
+                        "Settings → Apps → App management → port2port → “Allow auto launch” → ON");
             case HUAWEI:
             case HONOR:
-                return L.t("Ayarlar → Batareya (və ya Tətbiqlər) → Tətbiq başlatma → SamirBeam: açarı SÖNDÜR (“Avtomatik idarə”) → açılan pəncərədə 3 açarın hamısı AÇIQ",
-                        "Settings → Battery (or Apps) → App launch → SamirBeam: turn the switch OFF (“Manage automatically”) → in the window turn all 3 switches ON");
+                return L.t("Ayarlar → Batareya (və ya Tətbiqlər) → Tətbiq başlatma → port2port: açarı SÖNDÜR (“Avtomatik idarə”) → açılan pəncərədə 3 açarın hamısı AÇIQ",
+                        "Settings → Battery (or Apps) → App launch → port2port: turn the switch OFF (“Manage automatically”) → in the window turn all 3 switches ON");
             case TRANSSION:
-                return L.t("Phone Master → Tətbiq idarəsi → Avtomatik başlatma → SamirBeam → AÇ",
-                        "Phone Master → App management → Auto-start → SamirBeam → ON");
+                return L.t("Phone Master → Tətbiq idarəsi → Avtomatik başlatma → port2port → AÇ",
+                        "Phone Master → App management → Auto-start → port2port → ON");
             case ASUS:
-                return L.t("Mobile Manager → Avtomatik başlatma meneceri → SamirBeam → AÇ",
-                        "Mobile Manager → Auto-start Manager → SamirBeam → ON");
+                return L.t("Mobile Manager → Avtomatik başlatma meneceri → port2port → AÇ",
+                        "Mobile Manager → Auto-start Manager → port2port → ON");
             case MEIZU:
-                return L.t("Təhlükəsizlik → İcazələr → Arxa fonda işləmə (Avtostart) → SamirBeam → AÇ",
-                        "Security → Permissions → Background running (Auto-start) → SamirBeam → ON");
+                return L.t("Təhlükəsizlik → İcazələr → Arxa fonda işləmə (Avtostart) → port2port → AÇ",
+                        "Security → Permissions → Background running (Auto-start) → port2port → ON");
             case ZTE:
-                return L.t("Ayarlar → Tətbiqlər → Avtomatik başlatma → SamirBeam → AÇ",
-                        "Settings → Apps → Auto-start → SamirBeam → ON");
+                return L.t("Ayarlar → Tətbiqlər → Avtomatik başlatma → port2port → AÇ",
+                        "Settings → Apps → Auto-start → port2port → ON");
             case LENOVO:
-                return L.t("Ayarlar → Tətbiqlər → Arxa fon idarəsi → SamirBeam → İcazə ver",
-                        "Settings → Apps → Background management → SamirBeam → Allow");
+                return L.t("Ayarlar → Tətbiqlər → Arxa fon idarəsi → port2port → İcazə ver",
+                        "Settings → Apps → Background management → port2port → Allow");
             default:
                 return null;
         }
@@ -336,16 +336,16 @@ final class PhoneSkin {
     String popupPath() {
         switch (family) {
             case XIAOMI:
-                return L.t("SamirBeam → Digər icazələr → “{0}” → Həmişə icazə ver. Eyni yerdə: “Kilid ekranında göstər”",
-                        "SamirBeam → Other permissions → “{0}” → Always allow. In the same place: “Show on Lock screen”");
+                return L.t("port2port → Digər icazələr → “{0}” → Həmişə icazə ver. Eyni yerdə: “Kilid ekranında göstər”",
+                        "port2port → Other permissions → “{0}” → Always allow. In the same place: “Show on Lock screen”");
             case VIVO:
-                return L.t("i Manager → Tətbiq idarəsi → İcazələr → SamirBeam → “Arxa fonda açılan pəncərələr” "
+                return L.t("i Manager → Tətbiq idarəsi → İcazələr → port2port → “Arxa fonda açılan pəncərələr” "
                                 + "və “Kilid ekranında göstər” → İcazə ver",
-                        "i Manager → App manager → Permissions → SamirBeam → “Background pop-ups” "
+                        "i Manager → App manager → Permissions → port2port → “Background pop-ups” "
                                 + "and “Display on lock screen” → Allow");
             case MEIZU:
-                return L.t("Təhlükəsizlik → İcazələr → SamirBeam → “Arxa fonda açılan pəncərə” → İcazə ver",
-                        "Security → Permissions → SamirBeam → “Background pop-up” → Allow");
+                return L.t("Təhlükəsizlik → İcazələr → port2port → “Arxa fonda açılan pəncərə” → İcazə ver",
+                        "Security → Permissions → port2port → “Background pop-up” → Allow");
             default:
                 return null;      // everyone else: Android's own "Display over other apps" opens the window
         }
@@ -381,20 +381,20 @@ final class PhoneSkin {
     String batteryPath() {
         switch (family) {
             case XIAOMI:
-                return L.t("SamirBeam → Batareya qənaəti → “Məhdudiyyət yoxdur”",
-                        "SamirBeam → Battery saver → “No restrictions”");
+                return L.t("port2port → Batareya qənaəti → “Məhdudiyyət yoxdur”",
+                        "port2port → Battery saver → “No restrictions”");
             // Samsung: its "Unrestricted" IS Android's battery optimization switch (own card already) → no extra step
             case VIVO:
-                return L.t("Ayarlar → Batareya → Arxa fon enerji istifadəsi → SamirBeam → “Arxa fonda yüksək "
+                return L.t("Ayarlar → Batareya → Arxa fon enerji istifadəsi → port2port → “Arxa fonda yüksək "
                                 + "enerji istifadəsinə icazə ver”",
-                        "Settings → Battery → Background power consumption management → SamirBeam → "
+                        "Settings → Battery → Background power consumption management → port2port → "
                                 + "“Allow high background power consumption”");
             case OPPO:
-                return L.t("SamirBeam → Batareya istifadəsi → “Arxa fon fəaliyyətinə icazə ver” AÇ",
-                        "SamirBeam → Battery usage → “Allow background activity” ON");
+                return L.t("port2port → Batareya istifadəsi → “Arxa fon fəaliyyətinə icazə ver” AÇ",
+                        "port2port → Battery usage → “Allow background activity” ON");
             case TRANSSION:
-                return L.t("SamirBeam → Batareya → “Məhdudiyyətsiz”; Phone Master-də SamirBeam-ı ağ siyahıya əlavə et",
-                        "SamirBeam → Battery → “Unrestricted”; add SamirBeam to Phone Master's whitelist");
+                return L.t("port2port → Batareya → “Məhdudiyyətsiz”; Phone Master-də port2port-u ağ siyahıya əlavə et",
+                        "port2port → Battery → “Unrestricted”; add port2port to Phone Master's whitelist");
             default:
                 return null;
         }
@@ -409,12 +409,12 @@ final class PhoneSkin {
 
     String recentsLockHow() {
         if (family == Family.XIAOMI)
-            return L.t("Son tətbiqlər düyməsi → SamirBeam kartını basıb saxla (və ya aşağı çək) → 🔒 Kilidlə. "
+            return L.t("Son tətbiqlər düyməsi → port2port kartını basıb saxla (və ya aşağı çək) → 🔒 Kilidlə. "
                             + "HyperOS təmizlədikdə Əlçatanlıq özü söndürülə bilər — kilid bunu dayandırır.",
-                    "Recents button → long-press (or pull down) the SamirBeam card → 🔒 Lock. "
+                    "Recents button → long-press (or pull down) the port2port card → 🔒 Lock. "
                             + "When HyperOS clears it, Accessibility can be switched off by itself — the lock stops that.");
-        return L.t("Son tətbiqlər düyməsi → SamirBeam kartını basıb saxla (və ya aşağı çək) → 🔒 Kilidlə.",
-                "Recents button → long-press (or pull down) the SamirBeam card → 🔒 Lock.");
+        return L.t("Son tətbiqlər düyməsi → port2port kartını basıb saxla (və ya aşağı çək) → 🔒 Kilidlə.",
+                "Recents button → long-press (or pull down) the port2port card → 🔒 Lock.");
     }
 
     // ------------------------------------------------------------ the phone's own words
@@ -483,7 +483,7 @@ final class PhoneSkin {
     }
 
     List<String> popupWords(Context c) {
-        // "@" = only meaningful on SamirBeam's own permission page
+        // "@" = only meaningful on port2port's own permission page
         if (family == Family.XIAOMI) {
             // NOT "display pop-up windows": that row is another permission (over other apps) on the same page
             return words(Pointer.MINE, xiaomiPopupName(c), "open new windows while", "while running in the background", "arxa planda işləyərkən", "arxa fonda işləyərkən",
@@ -509,7 +509,7 @@ final class PhoneSkin {
 
     /**
      * Words for the brand's own "don't kill this app" setting. Generic ones ("battery saver") carry "@":
-     * the pointer uses them only on SamirBeam's own page, never on the phone-wide battery page where the
+     * the pointer uses them only on port2port's own page, never on the phone-wide battery page where the
      * same words mean a power-saving MODE (turning that on would do the opposite).
      */
     List<String> batteryWords(Context c) {
@@ -566,7 +566,7 @@ final class PhoneSkin {
 
     static List<String> notificationWords(Context c) {
         return words(sysLabel(c, "app_notifications_switch_label", "allow_notifications"),
-                "allow notifications", "show notifications", "all samirbeam notifications", "bildirişlərə icazə",
+                "allow notifications", "show notifications", "all port2port notifications", "bildirişlərə icazə",
                 "bildirişləri göstər", "разрешить уведомления", "показывать уведомления", "bildirimlere izin");
     }
 
@@ -722,7 +722,7 @@ final class PhoneSkin {
         if (family == Family.XIAOMI) {
             Intent a = cmp("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity");
             a.putExtra("package_name", c.getPackageName());
-            a.putExtra("package_label", "SamirBeam");
+            a.putExtra("package_label", "port2port");
             l.add(a);
             Intent b = cmp("com.miui.securitycenter", "com.miui.powercenter.legacypowerrank.PowerDetailActivity");      // newer HyperOS
             b.putExtra("package_name", c.getPackageName()).putExtra("iconPackage", c.getPackageName())
@@ -736,14 +736,14 @@ final class PhoneSkin {
         return l;
     }
 
-    /** App info of SamirBeam (opened BY US — fine for battery/permissions, but NOT for the restricted ⋮). */
+    /** App info of port2port (opened BY US — fine for battery/permissions, but NOT for the restricted ⋮). */
     static Intent appDetails(Context c) {
         return new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + c.getPackageName()));
     }
 
     /**
      * The system list of all apps. Android hides “Allow restricted settings” when App info is opened
-     * by the app itself, so for that step the user must tap SamirBeam in this list.
+     * by the app itself, so for that step the user must tap port2port in this list.
      */
     static List<Intent> appListIntents() {
         List<Intent> l = new ArrayList<>();

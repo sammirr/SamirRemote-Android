@@ -332,7 +332,7 @@ final class WorldView extends View {
             if (!light) drawTitleLight(cv, getWidth());           // 16.7: the title of the light theme stands on a plain page
             drawGlobe(cv);
         } catch (RuntimeException e) {                            // a decoration must never close the app
-            android.util.Log.e("SamirBeam", "world", e);
+            android.util.Log.e("port2port", "world", e);
         }
         cost += ((System.nanoTime() - t0) / 1e6f - cost) * 0.1f;
     }

@@ -52,7 +52,7 @@ public class BootReceiver extends BroadcastReceiver {
         Notification.Builder b = (Build.VERSION.SDK_INT >= 26)
                 ? new Notification.Builder(c, CH_BOOT) : new Notification.Builder(c);
         b.setSmallIcon(R.drawable.ic_stat)
-                .setContentTitle("SamirBeam")
+                .setContentTitle("port2port")
                 .setContentText(text)
                 .setStyle(new Notification.BigTextStyle().bigText(text))
                 .setAutoCancel(true)

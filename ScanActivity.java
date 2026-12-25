@@ -23,7 +23,7 @@ import com.google.zxing.qrcode.QRCodeReader;
 import java.util.EnumMap;
 import java.util.Map;
 
-/** Reads a SamirBeam QR code with the camera and connects right away. */
+/** Reads a port2port QR code with the camera and connects right away. */
 @SuppressWarnings("deprecation")
 public class ScanActivity extends Activity implements SurfaceHolder.Callback, Camera.PreviewCallback {
     private final Handler ui = new Handler(Looper.getMainLooper());

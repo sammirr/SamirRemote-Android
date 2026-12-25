@@ -20,8 +20,9 @@ import java.util.Map;
  * (Android Keystore here, see DeviceKey.java). No Android dependency in this file (tested on a computer too).
  *
  *   N (host → client):  "trust": true, "hid": "&lt;host device id&gt;"
- *   A (client → host):  "dpub": hex(SPKI DER public key), "dsig": hex(DER signature), "dkind": "phone"|"pc",
- *                       "trust_req": true   ("remember this device" ticked in the password window)
+ *   A (client → host):  "dpub": hex(SPKI DER public key), "dsig": hex(DER signature), "dkind": "phone"|"pc"
+ *                       (up to 16.7 also "trust_req": the visitor asked to be trusted. Never sent and never obeyed since 16.8:
+ *                       only the owner of the controlled device decides, in its "Allow" window)
  *       signed text:    "SamirBeam-trust-v1\n" + nonce hex + "\n" + hid
  *   H (host → client):  "trusted": true
  *   X code "trust_revoked": "trusted, no password" tried, but the host doesn't trust it (any more).
@@ -88,6 +89,7 @@ final class Trust {
     static final class Device {
         String id, pub, name, kind, ip;
         long added, last;            // ms
+        boolean owner;               // 16.8: added by the owner; false = from an older version, where the visitor could add itself
     }
 
     static final class Store {
@@ -113,6 +115,7 @@ final class Trust {
                         d.ip = Json.text(m.get("ip"), "");
                         d.added = Json.num(m.get("added"), 0);
                         d.last = Json.num(m.get("last"), 0);
+                        d.owner = Json.bool(m.get("owner"));
                         byte[] pb = unhexOrNull(d.pub);
                         if (pb != null && idOf(pb).equals(d.id)) items.add(d);   // a broken entry is dropped
                     }
@@ -128,7 +131,7 @@ final class Trust {
         private void save() {
             List<Object> arr = new ArrayList<>();
             for (Device d : items)
-                arr.add(Json.obj("id", d.id, "pub", d.pub, "name", d.name, "kind", d.kind, "ip", d.ip, "added", d.added, "last", d.last));
+                arr.add(Json.obj("id", d.id, "pub", d.pub, "name", d.name, "kind", d.kind, "ip", d.ip, "added", d.added, "last", d.last, "owner", d.owner));
             try {
                 persist.save(Json.str(arr));
             } catch (Exception ignored) {
@@ -144,7 +147,7 @@ final class Trust {
             List<Device> out = new ArrayList<>();
             for (Device d : items) {
                 Device c = new Device();
-                c.id = d.id; c.pub = d.pub; c.name = d.name; c.kind = d.kind; c.ip = d.ip; c.added = d.added; c.last = d.last;
+                c.id = d.id; c.pub = d.pub; c.name = d.name; c.kind = d.kind; c.ip = d.ip; c.added = d.added; c.last = d.last; c.owner = d.owner;
                 out.add(c);
             }
             return out;
@@ -152,6 +155,21 @@ final class Trust {
 
         synchronized int count() {
             return items.size();
+        }
+
+        /** Devices from older versions that the owner hasn't looked at yet. */
+        synchronized int unchecked() {
+            int n = 0;
+            for (Device d : items) if (!d.owner) n++;
+            return n;
+        }
+
+        /** The owner saw these devices in the list and kept them. */
+        synchronized void keep(java.util.Collection<String> ids) {
+            boolean any = false;
+            for (Device d : items)
+                if (!d.owner && ids.contains(d.id)) any = d.owner = true;
+            if (any) save();
         }
 
         /** Same id AND same key, not expired. An expired entry is removed. */
@@ -187,6 +205,7 @@ final class Trust {
                 d.ip = ip == null ? "" : ip;
                 d.added = now;
                 d.last = now;
+                d.owner = true;
                 items.add(0, d);
                 while (items.size() > MAX_ENTRIES) {           // drop the one used longest ago
                     Device oldest = items.get(0);
@@ -255,7 +274,6 @@ final class Trust {
         boolean valid;            // the signature is right
         boolean trusted;          // valid AND on the list
         boolean triedTrustOnly;   // signed, no password
-        boolean requested;        // trust_req
         String kind = "pc";
 
         static Check evaluate(Map<String, Object> req, String nonceHex, String hid, Store store, int days) {
@@ -263,7 +281,6 @@ final class Trust {
             String pubHex = Json.text(req.get("dpub"), null), sigHex = Json.text(req.get("dsig"), null);
             if (pubHex == null || pubHex.isEmpty() || sigHex == null || sigHex.isEmpty()) return t;
             t.triedTrustOnly = Json.text(req.get("mac"), "").isEmpty();
-            t.requested = Json.bool(req.get("trust_req"));
             t.kind = "phone".equals(req.get("dkind")) ? "phone" : "pc";
             byte[] pub = unhexOrNull(pubHex), sig = unhexOrNull(sigHex);
             if (pub == null || sig == null || !verify(pub, sig, message(nonceHex, hid))) return t;
@@ -275,8 +292,8 @@ final class Trust {
         }
     }
 
-    /** The client's part of "A": adds dpub/dsig/dkind/trust_req when the host supports trust. false = no key. */
-    static boolean addToAuth(Map<String, Object> a, Map<String, Object> hello, Signer me, boolean request) {
+    /** The client's part of "A": adds dpub/dsig/dkind when the host supports trust. false = no key. */
+    static boolean addToAuth(Map<String, Object> a, Map<String, Object> hello, Signer me) {
         if (me == null || !Json.bool(hello.get("trust"))) return false;
         String hid = Json.text(hello.get("hid"), "");
         if (hid.isEmpty()) return false;
@@ -286,7 +303,6 @@ final class Trust {
             a.put("dpub", Proto.hex(pub));
             a.put("dsig", Proto.hex(sig));
             a.put("dkind", "phone");
-            if (request) a.put("trust_req", true);
             return true;
         } catch (Exception e) {
             return false;

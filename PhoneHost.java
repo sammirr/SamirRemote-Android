@@ -655,7 +655,6 @@ public final class PhoneHost {
                 return;
             }
             Trust.Check trust = trustOn ? Trust.Check.evaluate(req, Proto.hex(nonce), hid, tstore, cb.trustDays()) : new Trust.Check();
-            boolean pwChecked = false;
             if (pw && !trust.trusted && trust.triedTrustOnly) {
                 // "I'm trusted" without a password, but this phone doesn't trust it (removed / expired / off)
                 cb.log(L.t("Etibarlı cihaz deyil (artıq): ", "Not a trusted device (any more): ") + client + " (" + ip + ")");
@@ -664,7 +663,6 @@ public final class PhoneHost {
                 return;
             }
             if (pw && !trust.trusted) {
-                pwChecked = true;
                 String mac = Json.text(req.get("mac"), "");
                 String good = Proto.hex(Proto.hmac(a.key, nonce));
                 boolean locked, right = false;
@@ -719,8 +717,9 @@ public final class PhoneHost {
                 }
                 trustNow = trustOut[0];
             }
-            // 10.2: remember the device — ticked in "Allow", or asked by the client AND the password was right
-            if (trust.valid && !trust.trusted && (trustNow || (trust.requested && pwChecked))) {
+            // 16.8: only the person holding THIS phone can trust a device (the box in the "Allow" window). Up to 16.7 the visitor
+            // could ask for it with the password ("trust_req") and trusted itself — that wish is ignored now
+            if (trust.valid && !trust.trusted && trustNow) {
                 tstore.add(trust.devId, trust.pubHex, client, trust.kind, ip);
                 trust.trusted = true;
                 cb.log(L.t("Etibarlı cihaz əlavə edildi: ", "Trusted device added: ") + client + " (" + ip + ")");

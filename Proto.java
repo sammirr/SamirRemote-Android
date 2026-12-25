@@ -46,8 +46,6 @@ public final class Proto {
     public static final class TrustOpts {
         Trust.Signer me;                     // this phone's key (null = none)
         boolean first;                       // trusted there → try without the password first
-        volatile boolean offered;            // set by connect(): the host supports trust (show the "trust" box)
-        volatile boolean request;            // set by the password window: "remember this device"
         private Socket open;
         private boolean cancelled;
 
@@ -268,7 +266,6 @@ public final class Proto {
             boolean hostTrust = trust != null && trust.me != null && Json.bool(hello.get("trust"))
                     && !Json.text(hello.get("hid"), "").isEmpty();
             boolean trustOnly = hostTrust && trust.first;          // 10.2: trusted there → no password window
-            if (trust != null) trust.offered = hostTrust;
             if (Json.bool(hello.get("need_pw")) && !trustOnly) {
                 s.setSoTimeout(0);
                 byte[] key = keys.getKey(unhex(Json.text(hello.get("salt"), "")),
@@ -280,7 +277,7 @@ public final class Proto {
             Map<String, Object> auth = Json.obj("mac", mac, "name", clientName, "v", PROTO_VERSION);
             // 15.9: H.264 for a computer's screen; 16.5: for a phone's too (up to 16.4 phones had an unfinished encoder)
             if (canH264 && (!remotePhone || Json.num(hello.get("h264v"), 0) >= 2)) auth.put("dec", java.util.Arrays.asList("jpeg", "h264"));
-            if (hostTrust && !Trust.addToAuth(auth, hello, trust.me, trust.request) && trustOnly)
+            if (hostTrust && !Trust.addToAuth(auth, hello, trust.me) && trustOnly)
                 throw new ConnectError("trust_revoked", L.t("Cihaz açarı oxunmadı — şifrə ilə qoşul.", "The device key couldn't be read — connect with the password."));
             p.send('A', Json.bytes(auth));
             m = p.recv();

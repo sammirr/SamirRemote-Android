@@ -600,7 +600,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
     // ------------------------------------------------------------ connecting
     private volatile Proto.TrustOpts dialing;    // the attempt that is running now (onDestroy hangs up)
-    private volatile Object[] typed;             // B11: {salt, key, remember, trust} — typed so slowly that the other side had hung up
+    private volatile Object[] typed;             // B11: {salt, key, remember} — typed so slowly that the other side had hung up
     private volatile boolean connecting;         // 5.5: only one connection attempt at a time
 
     private void connect(boolean useSaved) {
@@ -609,7 +609,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         hideLostButtons();                            // a new attempt is starting — drop the terminal UI
         hideLostChip();
-        if (infoBox != null) infoBox.setVisibility(View.GONE);
+        // while it tries again the note stays: it went and came back with every try, and the animation above it jumped up and down
+        if (infoBox != null && autoRetries == 0) infoBox.setVisibility(View.GONE);
         waitBox.setVisibility(View.VISIBLE);
         if (autoRetries == 0) {
             waitBox.animate().cancel();
@@ -659,14 +660,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                         pendingSalt[0] = saltHex;
                         pendingKey[0] = (byte[]) ty[1];
                         remember[0] = (Boolean) ty[2];
-                        topts.request = (Boolean) ty[3];
                         return (byte[]) ty[1];
                     }
                     long asked = android.os.SystemClock.elapsedRealtime();
-                    String[] pw = askPassword(name, topts.offered);
+                    String[] pw = askPassword(name);
                     if (pw == null) return null;
                     slow[0] = android.os.SystemClock.elapsedRealtime() - asked > 100_000;
-                    topts.request = pw.length > 2 && pw[2] != null;
                     ui.post(() -> waitText.setText(L.t("Şifrə yoxlanılır…", "Checking password…")));
                     byte[] key = Proto.deriveKey(pw[0], salt);
                     pendingSalt[0] = saltHex;
@@ -736,7 +735,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 connecting = false;
                 if (slow[0] && pendingKey[0] != null && !finishing && !userClosed) {
                     // the other side waits 2 minutes for a password; typed later → connect again with it, don't ask twice
-                    typed = new Object[]{pendingSalt[0], pendingKey[0], remember[0], topts.request};
+                    typed = new Object[]{pendingSalt[0], pendingKey[0], remember[0]};
                     ui.post(() -> connect(false));
                 } else if (autoRetries > 0 && !finishing && !userClosed) {
                     lastCloseReason = Proto.explainRetry(e);
@@ -775,7 +774,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     }
 
     /** Called from the network thread, waits until the user answers. {password, remember?null} */
-    private String[] askPassword(String pcName, boolean canTrust) throws InterruptedException {
+    private String[] askPassword(String pcName) throws InterruptedException {
         final String[][] result = {null};
         CountDownLatch latch = new CountDownLatch(1);
         ui.post(() -> {
@@ -795,18 +794,12 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             cb.setTextColor(Ui.TEXT);
             cb.setChecked(true);
             box.addView(cb);
-            CheckBox tr = Ui.tint(new CheckBox(this));                     // 10.2: trusted devices
-            tr.setText(L.t("Bu cihaza etibar etsin (növbəti dəfə şifrəsiz qoşul)",
-                    "Trust this device there (connect without a password next time)"));
-            tr.setTextColor(Ui.TEXT);
-            tr.setChecked(false);
-            if (canTrust) box.addView(tr);
+            // no "trust this device" here: only the person at the controlled device decides that, in its "Allow" window (16.8)
             AlertDialog dlg = new AlertDialog.Builder(this, Ui.dialogTheme())
                     .setTitle((pcName == null || pcName.isEmpty() ? host : pcName) + L.t(" — şifrə", " — password"))
                     .setView(box)
                     .setPositiveButton(L.t("Qoşul", "Connect"), (d, w) -> {
-                        result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null,
-                                canTrust && tr.isChecked() ? "1" : null};
+                        result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null};
                         latch.countDown();
                     })
                     .setNegativeButton(L.t("Ləğv et", "Cancel"), (d, w) -> latch.countDown())
@@ -817,8 +810,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             e.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
             e.setOnEditorActionListener((v, actionId, ev) -> {      // keyboard "✓/Enter" = Connect
                 if (e.getText().length() == 0) return true;
-                result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null,
-                        canTrust && tr.isChecked() ? "1" : null};
+                result[0] = new String[]{e.getText().toString(), cb.isChecked() ? "1" : null};
                 latch.countDown();
                 try { dlg.dismiss(); } catch (Exception ignored) {}
                 return true;

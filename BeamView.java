@@ -32,6 +32,10 @@ final class BeamView extends View {
     private int mode = IDLE;
     private long start;
     private boolean anim = true;
+    /** 16.8: animations are off, but this one tells what is going on now (connecting, lost, trying again): one still picture
+     *  of it looked as if the app had frozen. It goes on moving, 20 times per second (this small view only). */
+    private boolean calm;
+    private final Runnable again = this::invalidate;
     private Runnable onDone;
     private boolean doneFired;
 
@@ -56,6 +60,8 @@ final class BeamView extends View {
         doneFired = false;
         start = SystemClock.uptimeMillis();
         anim = Fx.animOn(getContext());
+        calm = !anim && (m == LOST || m == CONNECTING || m == RETRY);
+        removeCallbacks(again);
         if (!anim && done != null && (m == OPEN || m == CONNECTED || m == LOST || m == LINK)) {
             doneFired = true;
             post(done);                      // animations disabled — continue right away
@@ -92,6 +98,7 @@ final class BeamView extends View {
     protected void onDetachedFromWindow() {
         mode = IDLE;
         onDone = null;
+        removeCallbacks(again);
         super.onDetachedFromWindow();
     }
 
@@ -103,14 +110,14 @@ final class BeamView extends View {
         if (w <= 0 || h <= 0) return;
         long t = SystemClock.uptimeMillis() - start;
         long dur = duration(mode);
-        if (!anim) t = dur > 0 ? dur : 600;
+        if (!anim && !calm) t = dur > 0 ? dur : 600;
         float cy = h / 2f, cx = w / 2f;
         float size = Math.min(46 * dp, h * 0.45f);
         float pad = 18 * dp;
         float lx = pad + size, rx = w - pad - size;     // beam end points
 
         float shake = 0;
-        if (mode == LOST && t < 380) shake = (float) (Math.sin(t / 22.0) * 6 * dp * (1 - t / 380f));
+        if (mode == LOST && t < 380 && !calm) shake = (float) (Math.sin(t / 22.0) * 6 * dp * (1 - t / 380f));
         c.save();
         c.translate(shake, 0);
 
@@ -223,6 +230,10 @@ final class BeamView extends View {
             if (mode != LOST) return;                       // LOST keeps flowing (dots); other one-shots hold the last frame
         }
         if (anim) postInvalidateOnAnimation();
+        else if (calm) {
+            removeCallbacks(again);                         // one picture is waiting at most, however often something else redraws this view
+            postDelayed(again, 50);
+        }
     }
 
     // ------------------------------------------------------------ 5.9: whose side is the problem on?

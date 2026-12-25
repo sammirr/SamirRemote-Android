@@ -862,6 +862,9 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(cardTicker);
         ui.postDelayed(cardTicker, 1500);                // first re-probe soon (clears "busy" left after returning from a session)
         ui.postDelayed(this::pushClipboardToController, 400);
+        resumed = true;
+        ui.removeCallbacks(trustCheck);
+        ui.postDelayed(trustCheck, 1200);
         if (pendingAutoStart) {                  // opened from the boot notification → start sharing
             pendingAutoStart = false;
             if (!HostService.running) ui.postDelayed(this::toggleSharing, 300);
@@ -1051,6 +1054,8 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         super.onPause();
+        resumed = false;
+        ui.removeCallbacks(trustCheck);
         generation++;
         pool.shutdownNow();
         ui.removeCallbacks(hostTicker);
@@ -1623,6 +1628,32 @@ public class MainActivity extends Activity {
         return new java.text.SimpleDateFormat("dd.MM.yyyy", java.util.Locale.ROOT).format(new java.util.Date(at));
     }
 
+    private static boolean trustOffered;                     // once per start of the app
+    private boolean resumed;
+    private final Runnable trustCheck = this::offerTrustCheck;
+
+    /** 16.8: up to 16.7 a visitor who knew the password could put itself on the list of trusted devices. As long as there are such
+     *  devices that the owner hasn't seen in the list, say so when the app is opened. */
+    private void offerTrustCheck() {
+        if (trustOffered || !resumed || isFinishing() || isDestroyed() || !HostPrefs.trustEnabled(this)) return;
+        int n = HostPrefs.trustStore(this).unchecked();
+        if (n == 0) return;
+        if (!hasWindowFocus()) {                              // another message is open (an update, a permission) → after it
+            ui.removeCallbacks(trustCheck);
+            ui.postDelayed(trustCheck, 1000);
+            return;
+        }
+        trustOffered = true;
+        new AlertDialog.Builder(this, Ui.dialogTheme())
+                .setTitle(L.t("Etibarlı cihazları yoxla", "Check the trusted devices"))
+                .setMessage(L.t("{0} cihaz bu telefona şifrəsiz qoşula bilir və köhnə versiyada əlavə olunub. O vaxt qarşı tərəf özünü özü əlavə edə bilərdi — tanımadığını sil.",
+                        "{0} device(s) can connect to this phone without the password and were added in an older version. Back then the other side could add itself — remove the ones you don't know.")
+                        .replace("{0}", String.valueOf(n)))
+                .setPositiveButton(L.t("Siyahıya bax", "Open the list"), (d, w) -> showTrusted())
+                .setNegativeButton(L.t("Sonra", "Later"), null)
+                .show();
+    }
+
     private void showTrusted() {
         final Trust.Store store = HostPrefs.trustStore(this);
         ScrollView sc = new ScrollView(this);
@@ -1632,12 +1663,12 @@ public class MainActivity extends Activity {
         box.setPadding(p, Ui.dp(this, 8), p, Ui.dp(this, 4));
         sc.addView(box);
 
-        TextView info = Ui.text(this, L.t("Etibarlı cihaz bu telefona şifrəsiz qoşulur. Cihaz siyahıya düşür: \"İcazə ver\" "
-                        + "pəncərəsində \"Bu cihaza etibar et\" işarələnəndə, və ya qarşı tərəf şifrəni düz yazıb "
-                        + "\"Bu cihaza etibar etsin\" seçəndə. Şifrə saxlanmır — hər cihazın öz gizli açarı var.",
-                "A trusted device connects to this phone without the password. A device gets on the list when "
-                        + "\"Trust this device\" is ticked in the \"Allow\" window, or when the other side types the right "
-                        + "password and chooses \"Trust this device\". No password is stored — every device has its own secret key."),
+        TextView info = Ui.text(this, L.t("Etibarlı cihaz bu telefona şifrəsiz qoşulur. Bunu yalnız sən seçirsən: \"İcazə ver\" "
+                        + "pəncərəsində \"Bu cihaza etibar et\" işarələ. Qarşı tərəf özünü əlavə edə bilməz. Qəbul rejimi "
+                        + "\"Şifrə ilə\" olanda bu pəncərə çıxmır — etibar etmək üçün \"Soruş\" seç. Şifrə saxlanmır — hər cihazın öz gizli açarı var.",
+                "A trusted device connects to this phone without the password. Only you decide that: "
+                        + "tick \"Trust this device\" in the \"Allow\" window. The other side can't add itself. In the accept mode "
+                        + "\"With password\" that window doesn't appear — choose \"Ask\" to trust a device. No password is stored — every device has its own secret key."),
                 12.5f, Ui.MUTED, false);
         box.addView(info);
 
@@ -1679,10 +1710,12 @@ public class MainActivity extends Activity {
         list.setOrientation(LinearLayout.VERTICAL);
         box.addView(list);
 
+        final java.util.Set<String> seen = new java.util.HashSet<>();      // the devices this window has shown
         final Runnable[] fill = new Runnable[1];
         fill[0] = () -> {
             list.removeAllViews();
             List<Trust.Device> items = store.list();
+            for (Trust.Device d : items) seen.add(d.id);
             int days = HostPrefs.trustDays(this);
             if (items.isEmpty()) {
                 list.addView(Ui.text(this, L.t("Hələ etibarlı cihaz yoxdur.", "No trusted devices yet."), 13, Ui.MUTED, false));
@@ -1706,6 +1739,8 @@ public class MainActivity extends Activity {
                 String ago = ago(d.last);
                 col.setPadding(0, 0, rp, 0);         // the text ran into the button
                 col.addView(Ui.text(this, (d.ip.isEmpty() ? "" : d.ip + " · ") + ago + " · " + exp, 11.5f, Ui.MUTED, false));
+                if (!d.owner)
+                    col.addView(Ui.text(this, L.t("⚠ Köhnə versiyada əlavə olunub — tanımırsansa, sil", "⚠ Added in an older version — remove it if you don't know it"), 11.5f, Ui.ORANGE_TEXT, false));
                 row.addView(col, new LinearLayout.LayoutParams(0, -2, 1f));
                 android.widget.Button del = Ui.button(this, L.t("Sil", "Remove"), Ui.ACCENT);
                 final String id = d.id, nm = d.name;
@@ -1757,7 +1792,10 @@ public class MainActivity extends Activity {
                 .setPositiveButton(L.t("Bağla", "Close"), null)
                 .setNeutralButton(L.t("Hamısını sil", "Remove all"), null)
                 .create();
-        dlg.setOnDismissListener(d -> store.onChange = null);
+        dlg.setOnDismissListener(d -> {
+            store.onChange = null;
+            store.keep(seen);                              // looked at and not removed
+        });
         dlg.setOnShowListener(d -> dlg.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
             if (store.count() == 0) return;
             new AlertDialog.Builder(this, Ui.dialogTheme())

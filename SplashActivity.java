@@ -33,6 +33,8 @@ public class SplashActivity extends Activity {
         android.content.Context app = getApplicationContext();
         new Thread(() -> DeviceKey.get(app), "device-key").start();      // slow on some phones → ready before the main screen asks for the ID
         fullWindow();
+        // Android 12+: the system slides the first page up when it takes its start picture away; the film must stand still
+        if (Build.VERSION.SDK_INT >= 31) getSplashScreen().setOnExitAnimationListener(v -> v.remove());
         film = new SplashView(this, Fx.animOn(this), () -> Fx.play(this, Fx.OPEN), this::go);
         film.setOnClickListener(v -> go());
         film.setFocusable(false);                  // Android lays a light veil over a focused view when no finger is used (keyboard, mouse)

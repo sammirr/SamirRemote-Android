@@ -1,4 +1,4 @@
-name: Build APK
+name: Build port2port APK
 on:
   push:
   workflow_dispatch:

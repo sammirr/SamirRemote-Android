@@ -23,8 +23,9 @@ import java.security.spec.X509EncodedKeySpec;
  * If a phone's Keystore is broken, a key kept in the app's private storage is used instead.
  */
 final class DeviceKey implements Trust.Signer {
-    private static final String ALIAS = "samirbeam_device_v1";
-    private static final String PREFS = "samirbeam_devkey";
+    private static final String ALIAS = "port2port_device_v1";
+    /** Up to 18.0. A key can't be renamed, and another key would be another ID: a phone that has this one keeps it. */
+    private static final String OLD_ALIAS = "samirbeam_device_v1";
     private static DeviceKey instance;
 
     private PrivateKey priv;
@@ -44,7 +45,7 @@ final class DeviceKey implements Trust.Signer {
     private void load(Context c) {
         // 1) Android Keystore. It can fail for a moment (busy right after a restart); another key would mean another ID and
         //    lost trust → ask a few times before the fallback, and never make a new key while there should be one.
-        SharedPreferences mark = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        SharedPreferences mark = Prefs.devkey(c);
         for (int i = 0; i < 3; i++) {
             if (keystore(mark, i == 2)) return;
             try {
@@ -60,16 +61,17 @@ final class DeviceKey implements Trust.Signer {
         try {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
             ks.load(null);
-            if (!ks.containsAlias(ALIAS)) {
+            String alias = ks.containsAlias(OLD_ALIAS) ? OLD_ALIAS : ALIAS;
+            if (!ks.containsAlias(alias)) {
                 if (!last && mark.getBoolean("ks", false)) return false;
                 KeyPairGenerator g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");
-                g.initialize(new KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_SIGN)
+                g.initialize(new KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
                         .setAlgorithmParameterSpec(new ECGenParameterSpec("secp256r1"))
                         .setDigests(KeyProperties.DIGEST_SHA256)
                         .build());
                 g.generateKeyPair();
             }
-            KeyStore.Entry e = ks.getEntry(ALIAS, null);
+            KeyStore.Entry e = ks.getEntry(alias, null);
             if (e instanceof KeyStore.PrivateKeyEntry) {
                 PrivateKey p = ((KeyStore.PrivateKeyEntry) e).getPrivateKey();
                 byte[] pb = ((KeyStore.PrivateKeyEntry) e).getCertificate().getPublicKey().getEncoded();
@@ -88,7 +90,7 @@ final class DeviceKey implements Trust.Signer {
     private void software(Context c) {
         // 2) fallback: a software key in the app's private storage
         try {
-            SharedPreferences sp = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+            SharedPreferences sp = Prefs.devkey(c);
             String ps = sp.getString("priv", null), pbs = sp.getString("pub", null);
             if (ps != null && pbs != null) {
                 KeyFactory kf = KeyFactory.getInstance("EC");

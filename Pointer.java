@@ -800,7 +800,7 @@ final class Pointer {
         ui.removeCallbacksAndMessages(null);
         if (doneKey != null && !giveUp) {
             try {
-                app.getSharedPreferences("samir_remote", Context.MODE_PRIVATE).edit()
+                Prefs.app(app).edit()
                         .putBoolean("wizard_done_" + doneKey, true).apply();
             } catch (Throwable ignored) {
             }

@@ -33,7 +33,7 @@ import java.util.List;
  */
 public class SetupActivity extends Activity {
     private static final int REQ_NOTIF = 21, REQ_AUDIO = 22, REQ_STORAGE = 23;
-    private static final String PREFS = "samir_remote", DONE = "wizard_done_";
+    private static final String DONE = "wizard_done_";
 
     // card states
     private static final int READY = 0, NEEDED = 1, MANUAL = 3;
@@ -370,7 +370,7 @@ public class SetupActivity extends Activity {
     /** Called when the control permission switches on: if the user went there from the wizard, go back. */
     static void returnIfWaiting(Context c, String what) {
         try {
-            SharedPreferences p = c.getSharedPreferences(PREFS, MODE_PRIVATE);
+            SharedPreferences p = Prefs.app(c);
             if (System.currentTimeMillis() < p.getLong("wiz_return_until", 0)) {
                 p.edit().remove("wiz_return_until").apply();
                 new android.os.Handler(android.os.Looper.getMainLooper()).postDelayed(() -> Pointer.goHome(c.getApplicationContext()), 900);
@@ -828,7 +828,7 @@ public class SetupActivity extends Activity {
     }
 
     private SharedPreferences prefs() {
-        return getSharedPreferences(PREFS, MODE_PRIVATE);
+        return Prefs.app(this);
     }
 
     // ------------------------------------------------------------ screen
@@ -1522,15 +1522,15 @@ public class SetupActivity extends Activity {
     /** The must-haves (control + the "Allow" prompt). Used to open the wizard automatically. */
     static boolean allReady(Context c) {
         boolean notif = Build.VERSION.SDK_INT < 33 || !askMode(c) || granted(c, "android.permission.POST_NOTIFICATIONS")
-                || c.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("wiz_skip_notif", false);
+                || Prefs.app(c).getBoolean("wiz_skip_notif", false);
         return RemoteInputService.isEnabled(c) && !serviceDead(c) && notif;
     }
 
     /** Everything the wizard lists as required for this phone is done (main screen's "Setup complete"). */
     static boolean complete(Context c) {
         PowerManager pm = (PowerManager) c.getSystemService(POWER_SERVICE);       // looked at now, not when the wizard was last open
-        boolean battery = pm == null || pm.isIgnoringBatteryOptimizations(c.getPackageName()) || c.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("wiz_skip_battery", false);
-        boolean ask = !askMode(c) || askChannelOk(c) || c.getSharedPreferences(PREFS, MODE_PRIVATE).getBoolean("wiz_skip_channel", false);
-        return allReady(c) && battery && ask && c.getSharedPreferences(PREFS, MODE_PRIVATE).getInt("wiz_left", 1) == 0;
+        boolean battery = pm == null || pm.isIgnoringBatteryOptimizations(c.getPackageName()) || Prefs.app(c).getBoolean("wiz_skip_battery", false);
+        boolean ask = !askMode(c) || askChannelOk(c) || Prefs.app(c).getBoolean("wiz_skip_channel", false);
+        return allReady(c) && battery && ask && Prefs.app(c).getInt("wiz_left", 1) == 0;
     }
 }

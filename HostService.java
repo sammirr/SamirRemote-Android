@@ -196,7 +196,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     }
 
     static String deviceName(Context c) {
-        String n = c.getSharedPreferences("samir_remote", MODE_PRIVATE).getString("client_name", "");     // the name typed in Settings
+        String n = Prefs.app(c).getString("client_name", "");     // the name typed in Settings
         if (n != null && !n.trim().isEmpty()) return n.trim();
         n = null;
         try {
@@ -457,7 +457,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     /** Last connection events, kept for the wizard's "Recent connection attempts" (what really happened). */
     static void diag(Context c, String msg) {
         try {
-            android.content.SharedPreferences p = c.getSharedPreferences("samir_remote", MODE_PRIVATE);
+            android.content.SharedPreferences p = Prefs.app(c);
             String time = new java.text.SimpleDateFormat("HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date());
             String old = p.getString("diag_log", "");
             String all = time + "  " + msg + (old.isEmpty() ? "" : "\n" + old);
@@ -547,7 +547,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
 
     /** The app was killed while the phone was muted by it: the sound stayed off until somebody pressed volume-up. */
     static void unmuteLeftover(Context c) {
-        android.content.SharedPreferences p = c.getSharedPreferences("samir_remote", MODE_PRIVATE);
+        android.content.SharedPreferences p = Prefs.app(c);
         synchronized (MUTE) {
             if (mutedByUs || !p.getBoolean("muted_by_app", false)) return;
             p.edit().remove("muted_by_app").apply();
@@ -573,7 +573,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             try {
                 android.media.AudioManager am = (android.media.AudioManager) getSystemService(AUDIO_SERVICE);
                 if (am == null || Build.VERSION.SDK_INT < 23) return;
-                android.content.SharedPreferences p = getSharedPreferences("samir_remote", MODE_PRIVATE);
+                android.content.SharedPreferences p = Prefs.app(this);
                 if (want) wasMuted = am.isStreamMute(android.media.AudioManager.STREAM_MUSIC);
                 if (want && !wasMuted) p.edit().putBoolean("muted_by_app", true).apply();      // for a start after a kill (unmuteLeftover)
                 if (!wasMuted) am.adjustStreamVolume(android.media.AudioManager.STREAM_MUSIC,

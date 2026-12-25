@@ -869,9 +869,9 @@ public class MainActivity extends Activity {
             if (!HostService.running) ui.postDelayed(this::toggleSharing, 300);
         }
         if (!wizardShown && !SetupActivity.allReady(this)
-                && getSharedPreferences("samir_remote", MODE_PRIVATE).getBoolean("wizard_auto", true)) {
+                && Prefs.app(this).getBoolean("wizard_auto", true)) {
             wizardShown = true;
-            getSharedPreferences("samir_remote", MODE_PRIVATE).edit().putBoolean("wizard_auto", false).apply();
+            Prefs.app(this).edit().putBoolean("wizard_auto", false).apply();
             ui.postDelayed(() -> startActivity(new Intent(this, SetupActivity.class)), 500);
         }
     }
@@ -1011,7 +1011,7 @@ public class MainActivity extends Activity {
             toast(L.t("İnternet yoxdur", "No internet"));
             return;
         }
-        String content = "samirremote://" + ip + ":" + Proto.DEFAULT_PORT + "?t=phone";   // 9.2: the scanner knows it is a phone
+        String content = "port2port://" + ip + ":" + Proto.DEFAULT_PORT + "?t=phone";   // 9.2: the scanner knows it is a phone
         android.graphics.Bitmap bmp;
         try {
             bmp = Qr.bitmap(content, Ui.dp(this, 260));

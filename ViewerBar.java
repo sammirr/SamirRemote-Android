@@ -96,7 +96,7 @@ final class ViewerBar {
     // ------------------------------------------------------------------------------------------------ small helpers
     private int dp(float v) { return Ui.dp(a, v); }
 
-    private SharedPreferences prefs() { return a.getSharedPreferences("samir_remote", android.content.Context.MODE_PRIVATE); }
+    private SharedPreferences prefs() { return Prefs.app(a); }
 
     private boolean moving() { return Fx.animOn(a); }
 

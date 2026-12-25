@@ -53,7 +53,7 @@ public final class Devices {
     }
 
     private static SharedPreferences prefs(Context c) {
-        return c.getSharedPreferences("samir_remote", Context.MODE_PRIVATE);
+        return Prefs.app(c);
     }
 
     @SuppressWarnings("unchecked")

@@ -29,11 +29,12 @@ final class Qr {
         return b;
     }
 
-    /** "samirremote://100.1.2.3:5900", "100.1.2.3:5900" or "100.1.2.3" → {host, port}; null if invalid. */
+    /** "port2port://100.1.2.3:5900", "100.1.2.3:5900" or "100.1.2.3" → {host, port}; null if invalid. */
     static Object[] parse(String text) {
         if (text == null) return null;
         String t = text.trim();
-        if (t.startsWith("samirremote://")) t = t.substring("samirremote://".length());
+        int s = t.indexOf("://");                        // whatever stands before the address (it was another word up to 18.0)
+        if (s >= 0) t = t.substring(s + 3);
         int type = -1;                                   // 9.2: {host, port, type}  type: 1 phone, 0 pc, -1 unknown
         int q = t.indexOf('?');
         if (q >= 0) {

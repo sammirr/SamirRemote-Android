@@ -631,6 +631,7 @@ public final class PhoneHost {
             if (trustOn) {                                         // 10.2: trusted devices — old clients ignore it
                 hello.put("trust", true);
                 hello.put("hid", hid);
+                hello.put("sig", 2);
             }
             hello.put("h264v", 2);                                 // 16.5: this phone's H.264 can be used (older ones have an unfinished one)
             ch.sendJson('N', hello);

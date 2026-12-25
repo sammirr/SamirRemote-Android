@@ -19,7 +19,7 @@ final class HostPrefs {
     private HostPrefs() {}
 
     private static SharedPreferences p(Context c) {
-        return c.getSharedPreferences("samir_host", Context.MODE_PRIVATE);
+        return Prefs.host(c);
     }
 
     static String mode(Context c) {
@@ -194,12 +194,12 @@ final class HostPrefs {
             final Context app = c.getApplicationContext();
             trustStore = new Trust.Store(new Trust.Persist() {
                 @Override public String load() {
-                    return app.getSharedPreferences("samir_trust", Context.MODE_PRIVATE).getString("list", "");
+                    return Prefs.trust(app).getString("list", "");
                 }
 
                 @Override public void save(String json) {
                     // commit(): written before the connection goes on (a kill right after must not lose it)
-                    app.getSharedPreferences("samir_trust", Context.MODE_PRIVATE).edit().putString("list", json).commit();
+                    Prefs.trust(app).edit().putString("list", json).commit();
                 }
             });
         }

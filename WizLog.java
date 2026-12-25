@@ -14,7 +14,7 @@ final class WizLog {
 
     static synchronized void add(Context c, String line) {
         try {
-            android.content.SharedPreferences p = c.getSharedPreferences("samir_wizard", Context.MODE_PRIVATE);
+            android.content.SharedPreferences p = Prefs.wizard(c);
             String[] old = p.getString("log", "").split("\n");
             StringBuilder b = new StringBuilder();
             for (int i = Math.max(0, old.length - LINES + 1); i < old.length; i++) if (!old[i].isEmpty()) b.append(old[i]).append('\n');
@@ -37,7 +37,7 @@ final class WizLog {
             if (!v.isEmpty()) b.append(p).append(' ').append(v).append('\n');
         }
         b.append("installed from ").append(PhoneSkin.packageSource(c)).append('\n').append(steps).append('\n');
-        return b.append(c.getSharedPreferences("samir_wizard", Context.MODE_PRIVATE).getString("log", "")).toString();
+        return b.append(Prefs.wizard(c).getString("log", "")).toString();
     }
 
     private static String version(Context c, String pkg) {

@@ -182,7 +182,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
 
         root.addView(stage, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        view.setTouchpad(getSharedPreferences("samir_remote", MODE_PRIVATE).getBoolean("touchpad", false));
+        view.setTouchpad(Prefs.app(this).getBoolean("touchpad", false));
 
         outer = new FrameLayout(this);
         outer.setBackgroundColor(Color.BLACK);
@@ -259,13 +259,13 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
     void toggleTouchpad() {
         boolean on = !view.isTouchpad();
         view.setTouchpad(on);
-        getSharedPreferences("samir_remote", MODE_PRIVATE).edit().putBoolean("touchpad", on).apply();
+        Prefs.app(this).edit().putBoolean("touchpad", on).apply();
         if (!on) {
             Toast.makeText(this, L.t("Toxunuş rejimi: barmaq toxunduğun yerə klik edir", "Touch mode: your finger clicks where you touch"),
                     Toast.LENGTH_LONG).show();
             return;
         }
-        android.content.SharedPreferences sp = getSharedPreferences("samir_remote", MODE_PRIVATE);
+        android.content.SharedPreferences sp = Prefs.app(this);
         if (sp.getBoolean("tp_hint", false)) return;              // explained once, the button itself says on / off
         sp.edit().putBoolean("tp_hint", true).apply();
         new AlertDialog.Builder(this, Ui.dialogTheme())           // too long for a toast: Android shows only two lines

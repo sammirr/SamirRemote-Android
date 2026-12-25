@@ -21,7 +21,7 @@ final class Fx {
     private Fx() {}
 
     private static SharedPreferences prefs(Context c) {
-        return c.getSharedPreferences("samir_fx", Context.MODE_PRIVATE);
+        return Prefs.fx(c);
     }
 
     static boolean soundsOn(Context c) { return prefs(c).getBoolean("sounds", true); }

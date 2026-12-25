@@ -24,7 +24,7 @@ import java.util.Map;
  * hands it to the installer. No AndroidX, so the APK is served via our own ApkProvider.
  */
 public final class Updater {
-    static final String REPO = "sammirr/SamirRemote-Android";
+    static final String REPO = "sammirr/port2port-Android";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String LIST = "https://api.github.com/repos/" + REPO + "/releases?per_page=15";
 
@@ -50,7 +50,7 @@ public final class Updater {
     }
 
     /** 9.3: without the GitHub API (no 60-per-hour limit): github.com/…/releases/latest redirects to
-     *  …/releases/tag/&lt;version&gt;; the workflow names the file SamirBeam-&lt;version&gt;.apk.
+     *  …/releases/tag/&lt;version&gt;; the workflow names the file port2port-&lt;version&gt;.apk.
      *  {version, apkUrl, apkName} or null. */
     private static String[] webLatest() {
         try {
@@ -71,7 +71,7 @@ public final class Updater {
             if (q >= 0) tag = tag.substring(0, q);
             String ver = tag.replaceFirst("^[vV]", "");
             if (ver.isEmpty() || !ver.matches("[0-9][0-9.]*")) return null;
-            String name = "SamirBeam-" + ver + ".apk";
+            String name = "port2port-" + ver + ".apk";
             return new String[]{ver, "https://github.com/" + REPO + "/releases/download/" + Uri.encode(tag) + "/" + name, name};
         } catch (Exception e) {
             return null;

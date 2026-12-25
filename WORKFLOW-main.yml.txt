@@ -15,7 +15,7 @@ jobs:
           set -e
           J=app/src/main/java/az/samir/remote
           mkdir -p $J app/src/main/res/values app/src/main/res/mipmap-xxhdpi app/src/main/res/xml
-          # 6.0: files may be in the repo root or in a subfolder (e.g. "SamirBeam APK/").
+          # 6.0: files may be in the repo root or in a subfolder (e.g. "port2port APK/").
           # Root files are copied first, then subfolder files — the subfolder copy (newly uploaded) wins.
           put() { # $1 = file, $2 = target folder
             mkdir -p "$2"; cp -f "$1" "$2/"; echo "  $1 -> $2/"; }
@@ -51,7 +51,7 @@ jobs:
           dependencyResolutionManagement {
               repositories { google(); mavenCentral() }
           }
-          rootProject.name = "SamirRemote"
+          rootProject.name = "port2port"
           include ':app'
           EOF
           cat > gradle.properties <<'EOF'
@@ -111,19 +111,19 @@ jobs:
       - name: Build the APK
         run: gradle assembleRelease --no-daemon --stacktrace
 
-      - run: cp app/build/outputs/apk/release/app-release.apk SamirBeam-${{ env.APK_VN }}.apk
+      - run: cp app/build/outputs/apk/release/app-release.apk port2port-${{ env.APK_VN }}.apk
 
       - uses: actions/upload-artifact@v4
         with:
-          name: SamirBeam-APK
-          path: SamirBeam-${{ env.APK_VN }}.apk
+          name: port2port-APK
+          path: port2port-${{ env.APK_VN }}.apk
 
       - name: Create release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.APK_VN }}
-          name: SamirBeam ${{ env.APK_VN }}
-          files: SamirBeam-${{ env.APK_VN }}.apk
+          name: port2port ${{ env.APK_VN }}
+          files: port2port-${{ env.APK_VN }}.apk
           make_latest: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

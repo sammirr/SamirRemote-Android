@@ -230,6 +230,7 @@ final class ScreenCapture implements PhoneHost.Screen {
     }
 
     private synchronized void onRotated() {
+        android.util.Log.i("SBTEST", "ROTATED " + System.currentTimeMillis() + " real " + realSize() + " had " + realW + "x" + realH);
         try {
             Point p = realSize();
             if (vd == null || p.x == realW && p.y == realH) return;      // another change of the display, or already done
@@ -262,6 +263,7 @@ final class ScreenCapture implements PhoneHost.Screen {
     }
 
     private synchronized void onImage(ImageReader r) {
+        android.util.Log.i("SBTEST", "LATE? " + System.currentTimeMillis() + " " + (r != reader) + " " + (borrower != null) + " " + r.getWidth() + "x" + r.getHeight());
         if (r != reader || borrower != null) return;      // late, from before the turn or before H.264: its size would be taken for the present one
         Image img = null;
         try {
@@ -272,6 +274,7 @@ final class ScreenCapture implements PhoneHost.Screen {
             int rs = plane.getRowStride();
             int bw = rs / ps;
             int iw = img.getWidth(), ih = img.getHeight();
+            android.util.Log.i("SBTEST", "IMAGE " + System.currentTimeMillis() + " " + iw + "x" + ih);
             ByteBuffer buf = plane.getBuffer();
             synchronized (lock) {
                 if (latest == null || latest.getWidth() != bw || latest.getHeight() != ih) {

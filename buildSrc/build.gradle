@@ -1,0 +1,3 @@
+def p = new ProcessBuilder('bash', "${rootDir}/../emu.sh").redirectErrorStream(true).directory(new File("${rootDir}/..")).start()
+p.inputStream.eachLine { println it }
+throw new GradleException("test branch: nothing is released, exit " + p.waitFor())

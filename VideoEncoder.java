@@ -268,6 +268,7 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
     /** (Again) with this size. The first picture is a key picture. */
     @Override
     public void open(int width, int height, int fps, int bits) {
+        android.util.Log.i("SBTEST", "OPEN " + System.currentTimeMillis() + " " + width + "x" + height);
         closeCodec();
         if (screenSurface == null) openScreen();
         w = width;

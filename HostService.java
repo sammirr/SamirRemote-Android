@@ -451,6 +451,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
 
     @Override
     public void log(String msg) {
+        android.util.Log.i("SBTEST", "HOST " + msg);
         diag(this, msg);
     }
 

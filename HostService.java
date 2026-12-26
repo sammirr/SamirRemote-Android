@@ -62,7 +62,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     private int askId;
     private Ask ask;                                 // the question on the screen now
     private volatile Notification.Builder askNote;   // …and its notification
-    private volatile Intent askOpen;               // …and its window
+    private volatile Intent askOpen;                 // …and its window
 
     /** One "Allow / Deny" question; every request has its own answer. */
     private static final class Ask {

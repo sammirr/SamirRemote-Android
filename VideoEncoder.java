@@ -61,7 +61,7 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
     private int texW, texH;                                          // size of the screen's pictures
     private volatile int before;                                     // pictures still waiting from before the screen turned
     private volatile long turnedAt;                                  // 0 = the picture has the size of the screen
-    private volatile boolean newer;                                         // one has come since the screen turned
+    private volatile boolean newer;                                  // one has come since the screen turned
 
     // encoder
     private MediaCodec codec;

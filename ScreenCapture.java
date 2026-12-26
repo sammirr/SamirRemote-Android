@@ -261,7 +261,8 @@ final class ScreenCapture implements PhoneHost.Screen {
         return r;
     }
 
-    private void onImage(ImageReader r) {
+    private synchronized void onImage(ImageReader r) {
+        if (r != reader || borrower != null) return;      // late, from before the turn or before H.264: its size would be taken for the present one
         Image img = null;
         try {
             img = r.acquireLatestImage();

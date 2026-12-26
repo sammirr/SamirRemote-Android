@@ -27,7 +27,7 @@ public class SplashActivity extends Activity {
             finish();
             return;
         }
-        splashShown = true;
+        splashShown = true; android.util.Log.i("SBTEST", "splash");
         L.load(this);
         Ui.loadTheme(this);
         android.content.Context app = getApplicationContext();

@@ -421,7 +421,7 @@ public class SetupActivity extends Activity {
         // 1. control — the one thing without which nothing works
         r.add(controlCard());
 
-        // 2. the "Allow" prompt (only in "ask" mode — with a password nobody needs to tap Allow)
+        // 2. the "Allow" prompt (not in "password only" mode — there nobody needs to tap Allow)
         if (Build.VERSION.SDK_INT >= 33) {
             r.add(req(L.t("Bildiriş icazəsi", "Notification permission"),
                     ask ? L.t("Kimsə qoşulanda “İcazə ver” sorğusu buradan gəlir.",
@@ -779,7 +779,7 @@ public class SetupActivity extends Activity {
 
     /** Nothing is sent by itself: the person sees the whole text first and chooses where it goes. */
     private void sendReport() {
-        StringBuilder b = new StringBuilder("mode ").append(askMode(this) ? "ask" : "password").append(", control on=").append(RemoteInputService.isEnabled(this))
+        StringBuilder b = new StringBuilder("mode ").append(HostPrefs.mode(this)).append(", control on=").append(RemoteInputService.isEnabled(this))
                 .append(" running=").append(RemoteInputService.instance != null).append(" stage=").append(stage()).append('\n');
         for (Req q : requirements()) {
             int st;

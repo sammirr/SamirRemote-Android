@@ -358,23 +358,21 @@ public class MainActivity extends Activity {
         root.addView(sectionLabel(L.t("TƏHLÜKƏSİZLİK", "SECURITY")));
         root.addView(settingsRow("🤝", L.t("Qəbul rejimi", "Accept mode"), modeSub = valueText(""), () ->
                 sheetPick(L.t("Qəbul rejimi", "Accept mode"),
-                        new String[]{L.t("Soruş", "Ask"), L.t("Şifrə ilə", "With password")},
-                        new String[]{L.t("Hər qoşulmada icazə soruşulur", "Permission is asked on every connection"),
-                                L.t("Etibarlı cihaz şifrə ilə avtomatik qoşulur", "A trusted device connects automatically with a password")},
-                        HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this)) ? 1 : 0,
+                        new String[]{L.t("Soruş", "Ask"), L.t("Şifrə + icazə", "Password + Allow"), L.t("Yalnız şifrə", "Password only")},
+                        new String[]{L.t("Şifrə yoxdur, hər qoşulmada icazə soruşulur", "No password, permission is asked on every connection"),
+                                L.t("Düzgün şifrədən sonra telefon səndən soruşur. Etibarlı cihaz birbaşa qoşulur", "After the right password the phone asks you. A trusted device connects directly"),
+                                L.t("Şifrəni bilən hər cihaz soruşulmadan qoşulur", "Every device that knows the password connects without asking")},
+                        java.util.Arrays.asList(MODES).indexOf(HostPrefs.mode(this)),
                         i -> {
-                            if (i == 0) {
-                                HostPrefs.setMode(this, HostPrefs.MODE_ASK);
-                                refreshHost();
-                            } else if (HostPrefs.hasPassword(this)) {
-                                HostPrefs.setMode(this, HostPrefs.MODE_PASSWORD);
-                                refreshHost();
-                                toast(L.t("Şifrəni bilən cihaz icazəsiz qoşulacaq. Bildiriş yenə görünəcək.",
-                                        "A device that knows the password connects without asking. You'll still see a notification."));
-                            } else {
-                                askNewPassword();
+                            if (i > 0 && !HostPrefs.hasPassword(this)) {
+                                askNewPassword(MODES[i]);
+                                return;
                             }
-                            refreshSettings();
+                            HostPrefs.setMode(this, MODES[i]);
+                            HostService.modeChanged();
+                            refreshHost();
+                            if (i == 2) toast(L.t("Şifrəni bilən cihaz icazəsiz qoşulacaq. Bildiriş yenə görünəcək.",
+                                    "A device that knows the password connects without asking. You'll still see a notification."));
                         },
                         L.t("Şifrəni dəyiş", "Change password"), this::askNewPassword)));
         root.addView(settingsRow("🔒", L.t("Şifrələmə", "Encryption"), tlsSub = valueText(""), () ->
@@ -418,6 +416,8 @@ public class MainActivity extends Activity {
         return sv;
     }
 
+    private static final String[] MODES = {HostPrefs.MODE_ASK, HostPrefs.MODE_BOTH, HostPrefs.MODE_PASSWORD};
+
     /** Second line of a list's title: the choice doesn't touch a connection that is running. */
     private static String nextConnection() {
         return "\n" + L.t("Növbəti qoşulmadan işləyir", "Works from the next connection");
@@ -429,8 +429,11 @@ public class MainActivity extends Activity {
 
     private void refreshSettings() {
         if (!inSettings) return;
-        if (modeSub != null) setIfNew(modeSub, HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this))
-                ? L.t("şifrə ilə", "password") : L.t("soruş", "ask"));
+        if (modeSub != null) {
+            String am = HostPrefs.mode(this);
+            setIfNew(modeSub, HostPrefs.MODE_PASSWORD.equals(am) ? L.t("yalnız şifrə", "password only")
+                    : HostPrefs.MODE_BOTH.equals(am) ? L.t("şifrə + icazə", "password + Allow") : L.t("soruş", "ask"));
+        }
         if (soundSub != null) setIfNew(soundSub, !HostPrefs.audioEnabled(this) ? L.t("bağlı", "off")
                 : micGranted() ? L.t("açıq", "on") : L.t("⚠ açıq, amma səs icazəsi verilməyib", "⚠ on, but the audio permission is missing"));
         if (h264Sub != null) {
@@ -892,7 +895,13 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------ accept rules / files / QR
+    /** "Change password": the mode stays; from "ask" it becomes password + Allow. */
     private void askNewPassword() {
+        askNewPassword(HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this)) ? HostPrefs.MODE_PASSWORD : HostPrefs.MODE_BOTH);
+    }
+
+    private void askNewPassword(String mode) {
+        final boolean only = HostPrefs.MODE_PASSWORD.equals(mode);
         LinearLayout box = new LinearLayout(this);
         box.setOrientation(LinearLayout.VERTICAL);
         int p = Ui.dp(this, 20);
@@ -905,7 +914,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(-1, -2);
         bl.topMargin = Ui.dp(this, 8);
         box.addView(b, bl);
-        TextView note = Ui.text(this, L.t("Bu şifrəni yalnız öz kompüterinə yaz. Şifrəni bilən cihaz telefonda "
+        TextView note = Ui.text(this, !only
+                ? L.t("Şifrəni yazan cihaz dərhal qoşulmur: bu telefon səndən icazə soruşur. Orada \"Bu cihaza etibar et\" seçsən, "
+                        + "həmin cihaz növbəti dəfə şifrəsiz və icazəsiz qoşulur.",
+                        "A device that types the password isn't connected at once: this phone asks you first. If you tick \"Trust this device\" "
+                        + "there, that device connects without password or approval next time.")
+                : L.t("Bu şifrəni yalnız öz kompüterinə yaz. Şifrəni bilən cihaz telefonda "
                 + "\"İcazə ver\" gözləmədən qoşulur (paylaşım açıq olanda).",
                 "Enter this password only on your own computer. A device that knows it connects without waiting for "
                 + "\"Allow\" (while sharing is on)."), 12, Ui.MUTED, false);
@@ -940,11 +954,12 @@ public class MainActivity extends Activity {
             new Thread(() -> {
                 try {
                     HostPrefs.setPassword(this, x);
-                    HostPrefs.setMode(this, HostPrefs.MODE_PASSWORD);
+                    HostPrefs.setMode(this, mode);
+                    HostService.modeChanged();
                     ui.post(() -> {
                         refreshHost();
-                        toast(L.t("Şifrə saxlandı — qəbul: şifrə ilə avtomatik",
-                                "Password saved — mode: auto-accept with password"));
+                        toast(only ? L.t("Şifrə saxlandı — qəbul: yalnız şifrə", "Password saved — mode: password only")
+                                : L.t("Şifrə saxlandı — qəbul: şifrə + icazə", "Password saved — mode: password + Allow"));
                         askForgetTrusted();
                     });
                 } catch (Exception e) {
@@ -1664,10 +1679,10 @@ public class MainActivity extends Activity {
 
         TextView info = Ui.text(this, L.t("Etibarlı cihaz bu telefona şifrəsiz qoşulur. Bunu yalnız sən seçirsən: \"İcazə ver\" "
                         + "pəncərəsində \"Bu cihaza etibar et\" işarələ. Qarşı tərəf özünü əlavə edə bilməz. Qəbul rejimi "
-                        + "\"Şifrə ilə\" olanda bu pəncərə çıxmır — etibar etmək üçün \"Soruş\" seç. Şifrə saxlanmır — hər cihazın öz gizli açarı var.",
+                        + "\"Yalnız şifrə\" olanda bu pəncərə çıxmır — etibar etmək üçün \"Şifrə + icazə\" və ya \"Soruş\" seç. Şifrə saxlanmır — hər cihazın öz gizli açarı var.",
                 "A trusted device connects to this phone without the password. Only you decide that: "
                         + "tick \"Trust this device\" in the \"Allow\" window. The other side can't add itself. In the accept mode "
-                        + "\"With password\" that window doesn't appear — choose \"Ask\" to trust a device. No password is stored — every device has its own secret key."),
+                        + "\"Password only\" that window doesn't appear — choose \"Password + Allow\" or \"Ask\" to trust a device. No password is stored — every device has its own secret key."),
                 12.5f, Ui.MUTED, false);
         box.addView(info);
 

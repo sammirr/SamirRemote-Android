@@ -61,6 +61,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     private final Object askLock = new Object();
     private int askId;
     private Ask ask;                                 // the question on the screen now
+    private volatile Notification.Builder askNote;   // …and its notification
 
     /** One "Allow / Deny" question; every request has its own answer. */
     private static final class Ask {
@@ -249,7 +250,9 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .setContentIntent(openApp());
         if (client == null) {
             b.setContentTitle(L.t("port2port — uzaqdan girişə açıqdır", "port2port — open to remote access"))
-                    .setContentText(L.t("Qoşulmaq istəyən olsa, icazə soruşulacaq", "You'll be asked for permission if someone wants to connect"))
+                    .setContentText(HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this))
+                            ? L.t("Şifrəni bilən cihaz soruşulmadan qoşulur", "A device that knows the password connects without asking")
+                            : L.t("Qoşulmaq istəyən olsa, icazə soruşulacaq", "You'll be asked for permission if someone wants to connect"))
                     .addAction(new Notification.Action.Builder(null, L.t("Dayandır", "Stop"), act(ACT_STOP, 0)).build());
         } else {
             b.setContentTitle("⚠ " + client + L.t(" bu telefonu idarə edir", " is controlling this phone"))
@@ -322,7 +325,8 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .setContentTitle(name + L.t(" qoşulmaq istəyir", " wants to connect"))
                 .setContentText(ip + L.t(" — icazə versən, bu telefonu görüb idarə edəcək", " — if you allow, they'll see and control this phone"))
                 .setStyle(new Notification.BigTextStyle().bigText(
-                        name + " (" + ip + ")" + L.t(" bu telefonu görmək və idarə etmək istəyir. 30 saniyə ərzində cavab ver.", " wants to see and control this phone. Answer within 30 seconds.") + note))
+                        name + " (" + ip + ")" + L.t(" bu telefonu görmək və idarə etmək istəyir. 30 saniyə ərzində cavab ver.", " wants to see and control this phone. Answer within 30 seconds.")
+                                + (canTrust ? L.t("\nBu cihaza etibar etmək üçün bildirişin özünə toxun.", "\nTo trust this device, tap the notification itself.") : "") + note))
                 .setPriority(Notification.PRIORITY_MAX)
                 .setCategory(Notification.CATEGORY_CALL)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -332,6 +336,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .setDeleteIntent(act(ACT_DENY, id))
                 .build();
         NotificationManager nm = getSystemService(NotificationManager.class);
+        askNote = nb;
         nm.notify(NOTIF_ASK, n);
         try {                                            // did the system really accept the notification?
             boolean posted = false;
@@ -469,6 +474,20 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         }
     }
 
+    /** 18.3: the notification lay over the "Allow" window, and its "Allow" knows nothing of the box "Trust this device" there. It goes
+     *  a moment after the window has opened (its sound is heard) and comes back when the window is left without an answer. */
+    static void askWindow(int id, boolean open) {
+        HostService s = instance;
+        if (s == null) return;
+        s.main.postDelayed(() -> {
+            Notification.Builder nb = s.askNote;
+            if (pendingAskId != id || nb == null || ApproveActivity.visible != open) return;
+            NotificationManager nm = s.getSystemService(NotificationManager.class);
+            if (open) nm.cancel(NOTIF_ASK);
+            else nm.notify(NOTIF_ASK, nb.setFullScreenIntent(null, false).build());       // not once more over everything by itself
+        }, open ? 1500 : 300);
+    }
+
     /** "Allow / Deny" from the accessibility panel. */
     void answerFromPanel(int id, boolean allow, boolean trust) {
         answer(id, allow, trust);
@@ -509,6 +528,12 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     /** The language was changed while sharing: the notification and the channel names follow at once. */
     static void languageChanged(Context c) {
         ensureChannels(c);
+        HostService s = instance;
+        if (s != null) s.updateRun(activeClient);
+    }
+
+    /** Settings → Accept mode was changed: the notification says what happens when somebody connects. */
+    static void modeChanged() {
         HostService s = instance;
         if (s != null) s.updateRun(activeClient);
     }

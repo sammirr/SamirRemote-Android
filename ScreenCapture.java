@@ -4,6 +4,7 @@ import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.PixelFormat;
 import android.graphics.Point;
+import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.Image;
 import android.media.ImageReader;
@@ -11,6 +12,7 @@ import android.media.projection.MediaProjection;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.util.DisplayMetrics;
+import android.view.Display;
 import android.view.Surface;
 import android.view.WindowManager;
 
@@ -44,6 +46,24 @@ final class ScreenCapture implements PhoneHost.Screen {
     private int realW, realH;
     private Target borrower;                  // the VirtualDisplay currently draws for the H.264 encoder
 
+    /** Turned: known at once. Asking for the size now and then (checkRotation) was up to a second late, with a tall picture of a sideways game. */
+    private final Runnable look = this::onRotated;
+    private final DisplayManager.DisplayListener turned = new DisplayManager.DisplayListener() {
+        @Override
+        public void onDisplayChanged(int id) {
+            if (id != Display.DEFAULT_DISPLAY || !active) return;
+            handler.removeCallbacks(look);
+            onRotated();
+            for (int ms : new int[]{20, 50, 100, 200, 400}) handler.postDelayed(look, ms);      // Android 12+ tells this app the new size a little later
+        }
+
+        @Override
+        public void onDisplayAdded(int id) { }
+
+        @Override
+        public void onDisplayRemoved(int id) { }
+    };
+
     /** Who gets the display instead of the JPEG reader. */
     interface Target {
         void resized(int w, int h);           // the screen turned: this is the size of the pictures from now on
@@ -65,6 +85,8 @@ final class ScreenCapture implements PhoneHost.Screen {
                 reader.getSurface(), null, handler);
         size = new int[]{cw, ch};
         setActive(false);
+        DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+        if (dm != null) dm.registerDisplayListener(turned, handler);
     }
 
     /**
@@ -103,6 +125,11 @@ final class ScreenCapture implements PhoneHost.Screen {
 
     void stop() {
         try {
+            DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
+            if (dm != null) dm.unregisterDisplayListener(turned);
+        } catch (Exception ignored) {
+        }
+        try {
             if (vd != null) vd.release();
         } catch (Exception ignored) {
         }
@@ -133,6 +160,7 @@ final class ScreenCapture implements PhoneHost.Screen {
             who.resized(cw, ch);
             vd.resize(cw, ch, dpi);
             vd.setSurface(target);
+            size = new int[]{cw, ch};             // turned just before: no JPEG picture came any more that would have said so
             return true;
         } catch (Exception e) {
             borrower = null;
@@ -203,6 +231,8 @@ final class ScreenCapture implements PhoneHost.Screen {
 
     private synchronized void onRotated() {
         try {
+            Point p = realSize();
+            if (vd == null || p.x == realW && p.y == realH) return;      // another change of the display, or already done
             if (borrower != null) {
                 // streamVideo() notices the new size and starts the encoder again with it
                 computeSize();
@@ -214,9 +244,10 @@ final class ScreenCapture implements PhoneHost.Screen {
             computeSize();
             ImageReader old = reader;
             reader = newReader();
-            vd.resize(cw, ch, dpi);
+            // the surface first: Android 14+ fits the screen into the one it has when the size changes, and left the picture cut off otherwise
             if (active) vd.setSurface(reader.getSurface());
             else size = new int[]{cw, ch};
+            vd.resize(cw, ch, dpi);
             old.close();
         } catch (Exception ignored) {
         }
@@ -230,7 +261,8 @@ final class ScreenCapture implements PhoneHost.Screen {
         return r;
     }
 
-    private void onImage(ImageReader r) {
+    private synchronized void onImage(ImageReader r) {
+        if (r != reader || borrower != null) return;      // late, from before the turn or before H.264: its size would be taken for the present one
         Image img = null;
         try {
             img = r.acquireLatestImage();

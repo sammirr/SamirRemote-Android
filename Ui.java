@@ -1,4 +1,4 @@
-package az.samir.remote;
+package nxy.io.port2port;
 
 import android.content.Context;
 import android.graphics.Color;
@@ -139,6 +139,20 @@ final class Ui {
         int f = d.getSystemUiVisibility() & ~(android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | (api >= 26 ? android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
         if (light) f |= android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | (api >= 26 ? android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0);
         d.setSystemUiVisibility(f);
+        if (api >= 35 && !(a instanceof SplashActivity) && !(a instanceof ViewerActivity)) inset(a);
+    }
+
+    /** Android 15+ always draws the pages behind the bars: the page keeps out of the bars, the camera hole and the keyboard. */
+    private static void inset(android.app.Activity a) {
+        android.view.View c = a.findViewById(android.R.id.content);
+        if (c == null) return;
+        c.setOnApplyWindowInsetsListener((v, in) -> {
+            android.graphics.Insets i = in.getInsets(android.view.WindowInsets.Type.systemBars() | android.view.WindowInsets.Type.displayCutout()
+                    | android.view.WindowInsets.Type.ime());
+            v.setPadding(i.left, i.top, i.right, i.bottom);
+            return android.view.WindowInsets.CONSUMED;
+        });
+        c.requestApplyInsets();
     }
 
     private Ui() {}

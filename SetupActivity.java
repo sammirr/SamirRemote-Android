@@ -1,4 +1,4 @@
-package az.samir.remote;
+package nxy.io.port2port;
 
 import android.app.Activity;
 import android.app.NotificationManager;
@@ -63,7 +63,7 @@ public class SetupActivity extends Activity {
         Check check;
         Runnable action, action2;
         boolean optional;
-        boolean auto = true;   // ⚡ can do it (not: control, recents lock)
+        boolean auto;          // Google Play: the person switches every permission on; the Accessibility service never does
         String stepTag;    // "Step 1/3" inside the control card
     }
 
@@ -876,7 +876,7 @@ public class SetupActivity extends Activity {
         List<Req> autoable = new ArrayList<>();
         for (Req q : need) if (q.auto && q.action != null) autoable.add(q);
         boolean control = RemoteInputService.isEnabled(this) && !serviceDead(), busy = autoOn || flowActive();
-        if (busy || !control || !autoable.isEmpty()) {
+        if (!autoable.isEmpty()) {
             Button ab = Ui.button(this, busy ? L.t("⏹ Dayandır", "⏹ Stop") : L.t("⚡ Hamısını qur", "⚡ Set everything up"),
                     busy ? Ui.CARD_HOVER : Ui.ACCENT);
             ab.setTextSize(16);
@@ -1272,7 +1272,6 @@ public class SetupActivity extends Activity {
             Pointer.start(this, w, L.t("Batareya → Məhdudiyyətsiz", "Battery → Unrestricted"), () -> !backgroundBlocked(a), null);
             return;
         }
-        l.add(new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:" + getPackageName())));
         l.add(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
         if (!PhoneSkin.startFirst(this, l)) {
             toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
@@ -1405,6 +1404,10 @@ public class SetupActivity extends Activity {
 
     /** Opens Accessibility (port2port row highlighted where supported) + the floating pointer. */
     private void openAccessibilityGuided() {
+        if (!Consent.given(this)) {                   // Google Play: say first what the service sees and does, on a screen of its own
+            Consent.ask(this, this::openAccessibilityGuided);
+            return;
+        }
         onSince = 0;
         prefs().edit().putString("ctl_back", "acc")
                 .putLong("wiz_return_until", System.currentTimeMillis() + 10 * 60_000L).apply();

@@ -1,4 +1,4 @@
-package az.samir.remote;
+package nxy.io.port2port;
 
 import android.content.ComponentName;
 import android.content.Context;
@@ -62,7 +62,7 @@ final class DeviceScan {
         fullScreenPage = Build.VERSION.SDK_INT >= 34 && opens(c, new Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", me));
         notifPage = Build.VERSION.SDK_INT >= 26 && opens(c, new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, pkg));
-        batteryDialog = opens(c, new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, me));
+        batteryDialog = false;         // Google Play: the list of the system, not the direct question
         settingsSearch = Build.VERSION.SDK_INT >= 26 && opens(c, new Intent("android.settings.APP_SEARCH_SETTINGS"));
 
         autostart = item(c, s.autostartIntents(c), s.autostartPath() != null,

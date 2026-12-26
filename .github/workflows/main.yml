@@ -1,9 +1,9 @@
-name: Build APK
+name: Build for Google Play
 on:
   push:
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,7 +13,7 @@ jobs:
       - name: Put files in place
         run: |
           set -e
-          J=app/src/main/java/az/samir/remote
+          J=app/src/main/java/nxy/io/port2port
           mkdir -p $J app/src/main/res/values app/src/main/res/mipmap-xxhdpi app/src/main/res/xml
           # 6.0: files may be in the repo root or in a subfolder (e.g. "port2port APK/").
           # Root files are copied first, then subfolder files — the subfolder copy (newly uploaded) wins.
@@ -30,7 +30,6 @@ jobs:
                 styles.xml|strings.xml) put "$f" app/src/main/res/values ;;
                 accessibility.xml) put "$f" app/src/main/res/xml ;;
                 ic_launcher.png) put "$f" app/src/main/res/mipmap-xxhdpi ;;
-                samir-release.jks) [ "$f" != "./samir-release.jks" ] && cp -f "$f" ./samir-release.jks || true ;;
               esac
             done
           done
@@ -59,33 +58,21 @@ jobs:
           android.useAndroidX=false
           EOF
           cat > build.gradle <<'EOF'
-          plugins { id 'com.android.application' version '8.5.2' apply false }
+          plugins { id 'com.android.application' version '8.13.0' apply false }
           EOF
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application' }
           android {
-              namespace 'az.samir.remote'
-              compileSdk 34
-              signingConfigs {
-                  debug {
-                      storeFile file("${rootDir}/samir-release.jks")
-                      storePassword 'samir2024'
-                      keyAlias 'samir'
-                      keyPassword 'samir2024'
-                  }
-              }
+              namespace 'nxy.io.port2port'
+              compileSdk 36
               defaultConfig {
-                  applicationId 'az.samir.remote'
+                  applicationId 'nxy.io.port2port'
                   minSdk 24
-                  targetSdk 34
+                  targetSdk 36
                   versionCode __VC__
                   versionName '__VN__'
               }
-              buildTypes {
-                  // same key as before (installs over the old version), but not "debuggable": a computer with
-                  // USB debugging could read the app's private storage
-                  release { signingConfig signingConfigs.debug; minifyEnabled false }
-              }
+              buildTypes { release { minifyEnabled false } }       // signed later, with the upload key: that key is never on GitHub
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
                   targetCompatibility JavaVersion.VERSION_17
@@ -106,24 +93,14 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
         with:
-          gradle-version: "8.9"
+          gradle-version: "8.13"
 
-      - name: Build the APK
-        run: gradle assembleRelease --no-daemon --stacktrace
-
-      - run: cp app/build/outputs/apk/release/app-release.apk port2port-${{ env.APK_VN }}.apk
+      - name: Build the bundle and a test APK
+        run: gradle bundleRelease assembleDebug --no-daemon --stacktrace
 
       - uses: actions/upload-artifact@v4
         with:
-          name: port2port-APK
-          path: port2port-${{ env.APK_VN }}.apk
-
-      - name: Create release
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ env.APK_VN }}
-          name: port2port ${{ env.APK_VN }}
-          files: port2port-${{ env.APK_VN }}.apk
-          make_latest: true
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          name: play
+          path: |
+            app/build/outputs/bundle/release/app-release.aab
+            app/build/outputs/apk/debug/app-debug.apk

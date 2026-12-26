@@ -1,4 +1,4 @@
-package az.samir.remote;
+package nxy.io.port2port;
 
 import android.content.Context;
 import android.content.SharedPreferences;
@@ -24,8 +24,6 @@ import java.security.spec.X509EncodedKeySpec;
  */
 final class DeviceKey implements Trust.Signer {
     private static final String ALIAS = "port2port_device_v1";
-    /** Up to 18.0. A key can't be renamed, and another key would be another ID: a phone that has this one keeps it. */
-    private static final String OLD_ALIAS = "samirbeam_device_v1";
     private static DeviceKey instance;
 
     private PrivateKey priv;
@@ -61,7 +59,7 @@ final class DeviceKey implements Trust.Signer {
         try {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
             ks.load(null);
-            String alias = ks.containsAlias(OLD_ALIAS) ? OLD_ALIAS : ALIAS;
+            String alias = ALIAS;
             if (!ks.containsAlias(alias)) {
                 if (!last && mark.getBoolean("ks", false)) return false;
                 KeyPairGenerator g = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore");

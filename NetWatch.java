@@ -1,4 +1,4 @@
-package az.samir.remote;
+package nxy.io.port2port;
 
 import android.content.Context;
 import android.net.ConnectivityManager;

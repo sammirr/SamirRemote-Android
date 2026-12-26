@@ -1,4 +1,4 @@
-package az.samir.remote;
+package nxy.io.port2port;
 
 import java.io.BufferedInputStream;
 import java.io.DataInputStream;

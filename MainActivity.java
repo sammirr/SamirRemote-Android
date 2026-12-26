@@ -1,4 +1,4 @@
-package az.samir.remote;
+package nxy.io.port2port;
 
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -410,7 +410,7 @@ public class MainActivity extends Activity {
                         })));
         if (!HostPrefs.storageGranted(this))
             root.addView(settingsRow("📁", L.t("Fayllar (icazə)", "Files (access)"), storageSub = valueText(""), this::askStorage));
-        root.addView(settingsRow("⬇", L.t("Yeniləmə", "Updates"), valueText(L.t("yoxla", "check")), () -> Updater.check(this, false)));
+        root.addView(settingsRow("⬇", L.t("Yeniləmə", "Updates"), valueText(L.t("yoxla", "check")), this::openPlay));
 
         if (Ui.soft()) groupRows(root);
         return sv;
@@ -852,13 +852,6 @@ public class MainActivity extends Activity {
         super.onResume();
         if (world != null) world.wake();
         pool = Executors.newFixedThreadPool(4);
-        // 10.1: not only at the first start — the app usually stays alive in the background (host service),
-        // so check again whenever it is opened and the last check is 10+ minutes old
-        long now = android.os.SystemClock.elapsedRealtime();
-        if (lastUpdateCheck == 0 || now - lastUpdateCheck > 10 * 60_000L) {
-            lastUpdateCheck = now;
-            Updater.check(this, true);          // silent: only shows something if there is a new version
-        }
         refresh();
         ui.removeCallbacks(askTop);
         ui.postDelayed(askTop, 600);
@@ -1091,7 +1084,6 @@ public class MainActivity extends Activity {
     private int builtMode, builtAccent;
     private boolean builtEn;
     private boolean wizardShown;
-    private static long lastUpdateCheck;    // per process: elapsedRealtime of the last automatic check
     private boolean pendingAutoStart;
     private TextView myAddr, myAddrNote, shareState;
     private FrameLayout shareSwitch;
@@ -1264,6 +1256,16 @@ public class MainActivity extends Activity {
      */
     private void openAccessibility() {
         startActivity(new Intent(this, SetupActivity.class));
+    }
+
+    /** Updates come from Google Play. */
+    private void openPlay() {
+        for (String u : new String[]{"market://details?id=", "https://play.google.com/store/apps/details?id="}) try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(u + getPackageName())));
+            return;
+        } catch (Exception ignored) {
+        }
+        toast(L.t("Google Play açılmadı", "Couldn't open Google Play"));
     }
 
     private void openAppSettings() {

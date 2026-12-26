@@ -129,6 +129,18 @@ public final class Devices {
         return find(load(c), host, port);
     }
 
+    // ------------------------------------------------------------ 18.3: who trusts this phone
+    // By the other side's device id: the same device is reached by its ID and by its IP (two entries here), and an entry may be deleted.
+    static java.util.Set<String> trustedBy(Context c) {
+        return new java.util.HashSet<>(prefs(c).getStringSet("trusted_by", new java.util.HashSet<>()));
+    }
+
+    static synchronized void setTrustedBy(Context c, String hid, boolean on) {
+        java.util.Set<String> s = trustedBy(c);
+        if (hid.isEmpty() || !(on ? s.add(hid) : s.remove(hid))) return;
+        prefs(c).edit().putStringSet("trusted_by", s).apply();
+    }
+
     private static final java.util.regex.Pattern PHONE_NAME = java.util.regex.Pattern.compile(
             "(phone|telefon|galaxy|iphone|ipad|redmi|xiaomi|poco|vivo|oppo|realme|huawei|honor|pixel|oneplus|"
             + "samsung|nokia|motorola|moto |infinix|tecno|\\bitel\\b|\\bzte\\b|nothing phone|sm-[a-z]\\d|\\bv2\\d{3}|"

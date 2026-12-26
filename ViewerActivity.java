@@ -318,6 +318,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
         final String[] pendingSalt = {null};
         final byte[][] pendingKey = {null};
         final boolean[] remember = {false}, slow = {false};
+        final boolean again = autoRetries > 0;
         new Thread(() -> {
             // 10.2: trusted devices — this phone's key; "trusted there" → try without the password first
             final Proto.TrustOpts topts = new Proto.TrustOpts();
@@ -330,6 +331,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
             }
             Devices.Device known = Devices.get(this, host, port);
             topts.first = topts.me != null && known != null && known.trusted;
+            topts.by = Devices.trustedBy(this);
+            topts.again = again;
             try {
                 Proto.canH264 = VideoPlayer.usable(this);
                 videoErrors = 0;
@@ -375,6 +378,7 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 String pcName = Json.text(p.hello.get("name"), "");
                 boolean isPhone = Json.bool(p.info.get("phone"));   // 6.8: remember the type
                 boolean trustedNow = Json.bool(p.info.get("trusted"));
+                Devices.setTrustedBy(this, topts.hid, trustedNow);
                 Devices.update(this, host, port, d -> {
                     d.setPhone(isPhone);
                     d.trusted = trustedNow;                 // 10.2
@@ -399,8 +403,9 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                 ui.post(this::finish);
             } catch (Proto.ConnectError e) {
                 connecting = false;
-                if ("trust_revoked".equals(e.code) && topts.first) {
+                if ("trust_revoked".equals(e.code) && topts.noPassword) {
                     // 10.2: not trusted there any more → forget it and connect the normal way (saved key / password)
+                    Devices.setTrustedBy(this, topts.hid, false);
                     Devices.update(this, host, port, d -> d.trusted = false);
                     ui.post(() -> connect(true));
                 } else if ("bad_pw".equals(e.code) && usedSaved[0]) {
@@ -421,6 +426,8 @@ public class ViewerActivity extends Activity implements RemoteView.Host, Proto.L
                     lastNoRoute = false;
                     retryOrGiveUp(false);
                 } else {
+                    if ("rejected".equals(e.code) && pendingKey[0] != null)       // the password was right: "Try again" doesn't ask for it
+                        typed = new Object[]{pendingSalt[0], pendingKey[0], remember[0]};
                     fail(e.getMessage(), true, e.code);   // ConnectError carries a definite reason (busy, rejected, …)
                 }
             } catch (Exception e) {

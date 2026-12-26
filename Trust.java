@@ -23,6 +23,7 @@ import java.util.Map;
  *   A (client → host):  "dpub": hex(SPKI DER public key), "dsig": hex(DER signature), "dkind": "phone"|"pc"
  *                       (up to 16.7 also "trust_req": the visitor asked to be trusted. Never sent and never obeyed since 16.8:
  *                       only the owner of the controlled device decides, in its "Allow" window)
+ *                       since 18.3 also "again": true = its connection broke and it comes back by itself (PhoneHost.allowedBefore)
  *       signed text:    "port2port-trust-v2\n" + nonce hex + "\n" + hid
  *                       ("sig": 2 in N = the version of this text)
  *   H (host → client):  "trusted": true

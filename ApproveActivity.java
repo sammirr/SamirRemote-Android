@@ -36,6 +36,7 @@ public class ApproveActivity extends Activity {
                 return;
             }
             timer.setText(left + L.t(" saniyə", " seconds"));
+            showTrust();                              // the phone was unlocked meanwhile
             ui.postDelayed(this, 1000);
         }
     };
@@ -140,7 +141,7 @@ public class ApproveActivity extends Activity {
         long until = i.getLongExtra("until", System.currentTimeMillis() + 30_000);
         title.setText((name == null ? "?" : name) + L.t("\nqoşulmaq istəyir\n(", "\nwants to connect\n(") + (ip == null ? "" : ip) + ")");
         trust.setChecked(false);
-        trust.setVisibility(i.getBooleanExtra("trust_ok", false) && !HostService.deviceLocked(this) ? android.view.View.VISIBLE : android.view.View.GONE);
+        showTrust();
         left = (int) Math.max(1, (until - System.currentTimeMillis()) / 1000);
         timer.setText(left + L.t(" saniyə", " seconds"));
         ui.removeCallbacks(tick);
@@ -149,6 +150,11 @@ public class ApproveActivity extends Activity {
         allow.setAlpha(0.5f);
         ui.removeCallbacks(ready);
         ui.postDelayed(ready, 700);
+    }
+
+    /** Only the owner decides about trust: not on a locked phone. */
+    private void showTrust() {
+        trust.setVisibility(getIntent().getBooleanExtra("trust_ok", false) && !HostService.deviceLocked(this) ? android.view.View.VISIBLE : android.view.View.GONE);
     }
 
     private final Runnable ready = () -> {

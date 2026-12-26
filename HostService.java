@@ -249,7 +249,9 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .setContentIntent(openApp());
         if (client == null) {
             b.setContentTitle(L.t("port2port — uzaqdan girişə açıqdır", "port2port — open to remote access"))
-                    .setContentText(L.t("Qoşulmaq istəyən olsa, icazə soruşulacaq", "You'll be asked for permission if someone wants to connect"))
+                    .setContentText(HostPrefs.MODE_PASSWORD.equals(HostPrefs.mode(this))
+                            ? L.t("Şifrəni bilən cihaz soruşulmadan qoşulur", "A device that knows the password connects without asking")
+                            : L.t("Qoşulmaq istəyən olsa, icazə soruşulacaq", "You'll be asked for permission if someone wants to connect"))
                     .addAction(new Notification.Action.Builder(null, L.t("Dayandır", "Stop"), act(ACT_STOP, 0)).build());
         } else {
             b.setContentTitle("⚠ " + client + L.t(" bu telefonu idarə edir", " is controlling this phone"))
@@ -322,7 +324,8 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .setContentTitle(name + L.t(" qoşulmaq istəyir", " wants to connect"))
                 .setContentText(ip + L.t(" — icazə versən, bu telefonu görüb idarə edəcək", " — if you allow, they'll see and control this phone"))
                 .setStyle(new Notification.BigTextStyle().bigText(
-                        name + " (" + ip + ")" + L.t(" bu telefonu görmək və idarə etmək istəyir. 30 saniyə ərzində cavab ver.", " wants to see and control this phone. Answer within 30 seconds.") + note))
+                        name + " (" + ip + ")" + L.t(" bu telefonu görmək və idarə etmək istəyir. 30 saniyə ərzində cavab ver.", " wants to see and control this phone. Answer within 30 seconds.")
+                                + (canTrust ? L.t("\nBu cihaza etibar etmək üçün bildirişin özünə toxun.", "\nTo trust this device, tap the notification itself.") : "") + note))
                 .setPriority(Notification.PRIORITY_MAX)
                 .setCategory(Notification.CATEGORY_CALL)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -509,6 +512,12 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     /** The language was changed while sharing: the notification and the channel names follow at once. */
     static void languageChanged(Context c) {
         ensureChannels(c);
+        HostService s = instance;
+        if (s != null) s.updateRun(activeClient);
+    }
+
+    /** Settings → Accept mode was changed: the notification says what happens when somebody connects. */
+    static void modeChanged() {
         HostService s = instance;
         if (s != null) s.updateRun(activeClient);
     }

@@ -30,7 +30,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * The phone's "server" side — same protocol (v3) as host.py on the computer + phone extras.
  * port2port on the computer and on phones connects to it like to a normal computer.
  *   • "ask" mode: "Allow" is pressed on the phone for every connection
- *   • "password" mode (trusted devices): accepted automatically with the correct password
+ *   • "both" mode: first the correct password, then "Allow" on the phone
+ *   • "password" mode: accepted automatically with the correct password
+ *   • a trusted device (Trust.java) needs neither
  * No Android dependency (so it can be tested on a computer).
  */
 public final class PhoneHost {
@@ -113,7 +115,7 @@ public final class PhoneHost {
         File inbox();
     }
 
-    /** Password settings. mode: "ask" or "password". */
+    /** Password settings. mode: "ask", "password" or "both". */
     public static final class Auth {
         public final String mode;
         public final byte[] salt, key;
@@ -125,7 +127,12 @@ public final class PhoneHost {
         }
 
         boolean password() {
-            return "password".equals(mode) && key != null && key.length > 0;
+            return ("password".equals(mode) || "both".equals(mode)) && key != null && key.length > 0;
+        }
+
+        /** Must "Allow" be pressed on the phone? */
+        boolean asks() {
+            return !password() || "both".equals(mode);
         }
     }
 
@@ -140,6 +147,7 @@ public final class PhoneHost {
     private static final int TILE = 64;
     private static final int MAX_LIST = 5000;
     private static final int RELAY_RENEW_MS = 4 * 60_000;
+    private static final long AGAIN_NS = 3 * 60_000_000_000L;    // a device that was allowed and lost its line isn't asked about again
 
     // quality: max of the long side (0 = original), JPEG, fps
     private static final Object[][] PRESETS = {
@@ -168,6 +176,7 @@ public final class PhoneHost {
     private volatile boolean running;
     private volatile Session session;
     private final Object sessionLock = new Object();
+    private Session allowed;                    // the last session the owner pressed "Allow" for (under sessionLock)
     private final SecureRandom rnd = new SecureRandom();
     private final Map<String, long[]> failures = new ConcurrentHashMap<>();   // ip -> {count, last time}
 
@@ -357,6 +366,7 @@ public final class PhoneHost {
     /** notify=true: the user pressed "Disconnect" — the client is told "ended on purpose" and doesn't come back automatically. */
     public void kick(boolean notify) {
         Session s = session;
+        if (notify) forgetAllowed();
         if (s == null) return;
         if (!notify) {
             new Thread(s::close, "kick").start();
@@ -614,7 +624,7 @@ public final class PhoneHost {
                 ch = new Chan(sock);                               // plain text (the client hasn't sent anything yet)
             }
             Auth a = auth.get();
-            boolean pw = a.password();
+            boolean pw = a.password(), asks = a.asks();
             byte[] nonce = new byte[32];
             rnd.nextBytes(nonce);
             Trust.Store tstore = null;
@@ -626,7 +636,7 @@ public final class PhoneHost {
             }
             boolean trustOn = tstore != null && hid != null && !hid.isEmpty();
             Map<String, Object> hello = Json.obj("v", PROTO_VERSION, "nonce", Proto.hex(nonce),
-                    "salt", pw ? Proto.hex(a.salt) : "", "need_pw", pw, "ask", !pw,
+                    "salt", pw ? Proto.hex(a.salt) : "", "need_pw", pw, "ask", asks,
                     "name", name, "phone", true);
             if (trustOn) {                                         // 10.2: trusted devices — old clients ignore it
                 hello.put("trust", true);
@@ -696,7 +706,10 @@ public final class PhoneHost {
             }
             boolean trustNow = false;
             final boolean viaTrust = trust.trusted;              // came in as an already trusted device
-            if (!pw && !(trust.trusted && cb.trustSkipAsk())) {
+            // "Allow" was pressed for it a moment ago and only its line broke: with the password it goes on, like in "password" mode
+            final boolean goesOn = pw && Json.bool(req.get("again")) && allowedBefore(trust.devId);
+            boolean yes = goesOn;
+            if (asks && !goesOn && !(trust.trusted && cb.trustSkipAsk())) {
                 // strangers know nothing but the ID: through the relay only one of them at a time may put a question on the screen
                 boolean relayed = Relay.HOST.equals(ip);
                 if (relayed && !relayAsking.compareAndSet(false, true)) {
@@ -704,14 +717,13 @@ public final class PhoneHost {
                     return;
                 }
                 boolean[] trustOut = {false};
-                boolean allowed;
                 try {
                     ch.send('Q', Json.bytes(Collections.emptyMap()));
-                    allowed = ask(ch, client, ip, trust.valid && !trust.trusted, trustOut);
+                    yes = ask(ch, client, ip, trust.valid && !trust.trusted, trustOut);
                 } finally {
                     if (relayed) relayAsking.set(false);
                 }
-                if (!allowed) {
+                if (!yes) {
                     cb.log(L.t("Rədd edildi: ", "Rejected: ") + client + " (" + ip + ")");
                     ch.sendJson('X', Json.obj("code", "rejected", "msg", L.t("Telefonda qoşulma rədd edildi.", "The connection was declined on the phone.")));
                     return;
@@ -736,6 +748,7 @@ public final class PhoneHost {
                     s.viaTrust = viaTrust;
                     s.devId = trust.devId;                        // identify this controller by device id, not IP
                     session = s;
+                    allowed = yes ? s : null;
                 }
             }
             if (s == null) {
@@ -777,8 +790,21 @@ public final class PhoneHost {
         }
     }
 
+    /** Is this the device "Allow" was pressed for, back within a few minutes after its connection broke? */
+    private boolean allowedBefore(String devId) {
+        synchronized (sessionLock) {
+            return allowed != null && devId != null && devId.equals(allowed.devId)
+                    && (allowed.endedAt == 0 || System.nanoTime() - allowed.endedAt < AGAIN_NS);
+        }
+    }
+
+    private void forgetAllowed() {
+        synchronized (sessionLock) { allowed = null; }
+    }
+
     /** Ends the running session of this device (null = of any trusted device): its trust was taken away. */
     void kickTrusted(String devId) {
+        forgetAllowed();
         Session s = session;
         if (s != null && s.trusted && (devId == null || devId.equals(s.devId))) kick(true);
     }
@@ -825,6 +851,7 @@ public final class PhoneHost {
         long fileSent, fileAcked, fileAckAt, fileWin = 256 * 1024;   // file bytes sent / arrived / allowed on the way (under flow)
         volatile long lastAckAt;                    // last time ANY message arrived from the client (liveness)
         String devId;                               // the controller's device id (stable across transports)
+        volatile long endedAt;                      // System.nanoTime(), 0 = still running
         final Object flow = new Object();
         final List<long[]> sentTimes = new ArrayList<>();   // {seq, time, file bytes sent before, size}
         volatile long rttMs = -1;
@@ -902,6 +929,7 @@ public final class PhoneHost {
                     cb.log(L.t("Ayrıldı: ", "Disconnected: ") + client);
                     cb.sessionEnded(client);
                 } finally {
+                    endedAt = System.nanoTime() | 1;
                     session = null;
                 }
             }

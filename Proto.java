@@ -46,6 +46,10 @@ public final class Proto {
     public static final class TrustOpts {
         Trust.Signer me;                     // this phone's key (null = none)
         boolean first;                       // trusted there → try without the password first
+        java.util.Set<String> by = java.util.Collections.emptySet();     // ids of the devices that trust this phone (Devices.trustedBy)
+        boolean again;                       // back after a broken connection: the owner there needn't press "Allow" once more
+        String hid = "";                     // the other side's device id
+        boolean noPassword;                  // it was tried without the password
         private Socket open;
         private boolean cancelled;
 
@@ -265,7 +269,12 @@ public final class Proto {
             String mac = "";
             boolean hostTrust = trust != null && trust.me != null && Json.bool(hello.get("trust"))
                     && !Json.text(hello.get("hid"), "").isEmpty();
-            boolean trustOnly = hostTrust && trust.first;          // 10.2: trusted there → no password window
+            // 10.2: trusted there → no password window; 18.3: also when it is called by another address than last time (ID ↔ IP)
+            boolean trustOnly = hostTrust && (trust.first || trust.by.contains(Json.text(hello.get("hid"), "")));
+            if (hostTrust) {
+                trust.hid = Json.text(hello.get("hid"), "");
+                trust.noPassword = trustOnly;
+            }
             if (Json.bool(hello.get("need_pw")) && !trustOnly) {
                 s.setSoTimeout(0);
                 byte[] key = keys.getKey(unhex(Json.text(hello.get("salt"), "")),
@@ -279,6 +288,7 @@ public final class Proto {
             if (canH264 && (!remotePhone || Json.num(hello.get("h264v"), 0) >= 2)) auth.put("dec", java.util.Arrays.asList("jpeg", "h264"));
             if (hostTrust && !Trust.addToAuth(auth, hello, trust.me) && trustOnly)
                 throw new ConnectError("trust_revoked", L.t("Cihaz açarı oxunmadı — şifrə ilə qoşul.", "The device key couldn't be read — connect with the password."));
+            if (hostTrust && trust.again) auth.put("again", true);
             p.send('A', Json.bytes(auth));
             m = p.recv();
             if (m.kind == 'Q') {                       // waiting for the remote's approval
@@ -350,7 +360,8 @@ public final class Proto {
             case "busy": msg = remotePhone
                     ? L.t("Bu telefon hazırda başqa bağlantıdadır.", "This phone is busy with another connection.")
                     : L.t("Bu kompüter hazırda başqa bağlantıdadır.", "This computer is busy with another connection."); break;
-            case "rejected": msg = L.t("Qarşı tərəf qoşulmanı rədd etdi.", "The other side declined the connection."); break;
+            case "rejected": msg = L.t("Qarşı tərəf icazə vermədi: rədd etdi və ya 30 saniyə ərzində cavab vermədi.",
+                    "The other side didn't allow it: it declined or didn't answer within 30 seconds."); break;
             case "bad_pw": msg = L.t("Şifrə səhvdir.", "Wrong password."); break;
             case "no_pw": msg = remotePhone
                     ? L.t("Qarşı telefonda hələ şifrə təyin edilməyib.", "No password has been set on the other phone yet.")

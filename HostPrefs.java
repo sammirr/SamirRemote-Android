@@ -14,7 +14,8 @@ import java.util.List;
 
 /** "This phone" settings: accept rule, password, sound; file folders. */
 final class HostPrefs {
-    static final String MODE_ASK = "ask", MODE_PASSWORD = "password";
+    /** Allow on the phone / only the password / the password and then Allow. */
+    static final String MODE_ASK = "ask", MODE_PASSWORD = "password", MODE_BOTH = "both";
 
     private HostPrefs() {}
 
@@ -23,12 +24,32 @@ final class HostPrefs {
     }
 
     static String mode(Context c) {
+        passwordAsksToo(c);
         String m = p(c).getString("mode", MODE_ASK);
-        return MODE_PASSWORD.equals(m) && hasPassword(c) ? MODE_PASSWORD : MODE_ASK;
+        return (MODE_PASSWORD.equals(m) || MODE_BOTH.equals(m)) && hasPassword(c) ? m : MODE_ASK;
     }
 
-    static void setMode(Context c, String mode) {
-        p(c).edit().putString("mode", mode).apply();
+    static synchronized void setMode(Context c, String mode) {
+        if (MODE_PASSWORD.equals(mode(c)) && !MODE_PASSWORD.equals(mode)) recheckWizard(c);
+        p(c).edit().putString("mode", mode).putBoolean("password_asks", true).apply();
+    }
+
+    /** 18.3, once: up to 18.2 "password" let every new device in without a word on this phone. Now the phone asks after the password;
+     *  who chooses "password only" afterwards keeps it. */
+    private static synchronized void passwordAsksToo(Context c) {
+        SharedPreferences s = p(c);
+        if (s.getBoolean("password_asks", false)) return;
+        SharedPreferences.Editor e = s.edit().putBoolean("password_asks", true);
+        if (MODE_PASSWORD.equals(s.getString("mode", ""))) {
+            e.putString("mode", MODE_BOTH);
+            recheckWizard(c);
+        }
+        e.apply();
+    }
+
+    /** The "Allow" window is needed from now on: "Setup complete" only after the wizard has looked at its permissions. */
+    private static void recheckWizard(Context c) {
+        Prefs.app(c).edit().putInt("wiz_left", 1).apply();
     }
 
     static boolean hasPassword(Context c) {

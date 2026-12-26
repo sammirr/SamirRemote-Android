@@ -1,6 +1,8 @@
 package az.samir.remote;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.graphics.drawable.ColorDrawable;
 import android.os.Build;
@@ -12,22 +14,22 @@ import android.view.WindowManager;
 
 /** The opening (SplashView) with its sound. A tap or a key skips it. */
 public class SplashActivity extends Activity {
-    private static boolean splashShown = false;   // play the intro once per process: skip while the app stays in recents; replay after it's removed (process killed)
-
     private SplashView film;
     private boolean went, left;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        if (splashShown) {                         // warm start (app still in memory) → straight to the app, no intro
+        ComponentName open = b == null ? openBelow() : null;
+        if (b != null || open != null) {           // made again by the system after the opening was left, or the program is still open → no opening
             went = true;
-            startActivity(new Intent(this, MainActivity.class));
+            String c = open == null ? "" : open.getClassName();
+            if (!c.equals(MainActivity.class.getName()) && !c.equals(SplashActivity.class.getName()))
+                startActivity(new Intent(this, MainActivity.class));
             overridePendingTransition(0, 0);
-            finish();
+            finish();                              // what was open is seen again
             return;
         }
-        splashShown = true;
         L.load(this);
         Ui.loadTheme(this);
         android.content.Context app = getApplicationContext();
@@ -39,6 +41,22 @@ public class SplashActivity extends Activity {
         film.setOnClickListener(v -> go());
         film.setFocusable(false);                  // Android lays a light veil over a focused view when no finger is used (keyboard, mouse)
         setContentView(film);
+    }
+
+    /** The first page of the program under this one, in the same task (opened from a notification, then the icon was tapped); null = opened anew.
+     *  Asks the system, not a variable of the process: with sharing or Accessibility on, the process lives on after the program
+     *  is removed from the recent apps. */
+    @SuppressWarnings("deprecation")
+    private ComponentName openBelow() {
+        if (isTaskRoot()) return null;
+        try {
+            for (ActivityManager.AppTask t : getSystemService(ActivityManager.class).getAppTasks()) {
+                ActivityManager.RecentTaskInfo i = t.getTaskInfo();
+                if (i.id == getTaskId() && i.numActivities > 1) return i.baseActivity;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;                               // started inside the task of another app
     }
 
     /** The film goes behind the status and navigation bar and the camera hole; the bars are see-through with light icons. */

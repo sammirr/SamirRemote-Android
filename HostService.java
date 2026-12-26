@@ -61,6 +61,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     private final Object askLock = new Object();
     private int askId;
     private Ask ask;                                 // the question on the screen now
+    private volatile Notification.Builder askNote;   // …and its notification
 
     /** One "Allow / Deny" question; every request has its own answer. */
     private static final class Ask {
@@ -335,6 +336,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .setDeleteIntent(act(ACT_DENY, id))
                 .build();
         NotificationManager nm = getSystemService(NotificationManager.class);
+        askNote = nb;
         nm.notify(NOTIF_ASK, n);
         try {                                            // did the system really accept the notification?
             boolean posted = false;
@@ -470,6 +472,20 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             p.edit().putString("diag_log", b.toString()).apply();
         } catch (Throwable ignored) {
         }
+    }
+
+    /** 18.3: the notification lay over the "Allow" window, and its "Allow" knows nothing of the box "Trust this device" there. It goes
+     *  a moment after the window has opened (its sound is heard) and comes back when the window is left without an answer. */
+    static void askWindow(int id, boolean open) {
+        HostService s = instance;
+        if (s == null) return;
+        s.main.postDelayed(() -> {
+            Notification.Builder nb = s.askNote;
+            if (pendingAskId != id || nb == null || ApproveActivity.visible != open) return;
+            NotificationManager nm = s.getSystemService(NotificationManager.class);
+            if (open) nm.cancel(NOTIF_ASK);
+            else nm.notify(NOTIF_ASK, nb.setFullScreenIntent(null, false).build());       // not once more over everything by itself
+        }, open ? 1500 : 300);
     }
 
     /** "Allow / Deny" from the accessibility panel. */

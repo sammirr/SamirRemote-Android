@@ -182,11 +182,13 @@ public class ApproveActivity extends Activity {
         super.onResume();
         visible = true;
         AskPanel.hide();                  // the window made it after all → no second panel
+        HostService.askWindow(id, true);
     }
 
     @Override
     protected void onPause() {
         visible = false;
+        if (!answered) HostService.askWindow(id, false);
         super.onPause();
     }
 

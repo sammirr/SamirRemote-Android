@@ -58,6 +58,9 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
     private Surface screenSurface;
     private final AtomicInteger waiting = new AtomicInteger();       // pictures of the screen that arrived and weren't taken yet
     private boolean picture;                                         // the texture holds one
+    private int texW, texH;                                          // size of the screen's pictures
+    private volatile int before;                                     // pictures still waiting from before the screen turned
+    private volatile long turnedAt;                                  // 0 = the picture has the size of the screen
 
     // encoder
     private MediaCodec codec;
@@ -169,6 +172,12 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
     public void resized(int cw, int ch) {
         SurfaceTexture t = screenTex;
         if (t != null) t.setDefaultBufferSize(cw, ch);
+        if (texW != 0 && texW > texH != cw > ch) {
+            before = waiting.get();
+            turnedAt = System.nanoTime();
+        }
+        texW = cw;
+        texH = ch;
     }
 
     /** No picture has come although one should have: ask the display again. */
@@ -227,6 +236,8 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
         gl("texture");
         waiting.set(0);
         picture = false;
+        texW = texH = 0;
+        turnedAt = 0;
         SurfaceTexture st = new SurfaceTexture(texture);
         screenTex = st;
         int[] s = cap.size();
@@ -300,11 +311,18 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
     /** Puts the newest picture of the screen into the encoder (or the same one again). false = there is none yet. */
     @Override
     public boolean draw(boolean key) {
-        for (int n = waiting.getAndSet(0); n > 0; n--) {             // the older ones are left out
+        int come = waiting.getAndSet(0);
+        for (int n = come; n > 0; n--) {                             // the older ones are left out
             screenTex.updateTexImage();
             picture = true;
         }
         if (!picture) return false;
+        if (turnedAt != 0) {                                         // the tall picture squeezed into the wide one: better none for a moment
+            boolean old = come <= before;
+            before -= come;
+            if (!old || System.nanoTime() - turnedAt > 300_000_000L) turnedAt = 0;
+            else if (w > h == texW > texH) return false;             // (until the encoder has the new size too, it goes on as before)
+        }
         if (key) {
             Bundle b = new Bundle();
             b.putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0);

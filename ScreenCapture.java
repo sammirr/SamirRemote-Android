@@ -47,10 +47,14 @@ final class ScreenCapture implements PhoneHost.Screen {
     private Target borrower;                  // the VirtualDisplay currently draws for the H.264 encoder
 
     /** Turned: known at once. Asking for the size now and then (checkRotation) was up to a second late, with a tall picture of a sideways game. */
+    private final Runnable look = this::onRotated;
     private final DisplayManager.DisplayListener turned = new DisplayManager.DisplayListener() {
         @Override
         public void onDisplayChanged(int id) {
-            if (id == Display.DEFAULT_DISPLAY && active) onRotated();
+            if (id != Display.DEFAULT_DISPLAY || !active) return;
+            handler.removeCallbacks(look);
+            onRotated();
+            for (int ms : new int[]{20, 50, 100, 200, 400}) handler.postDelayed(look, ms);      // Android 12+ tells this app the new size a little later
         }
 
         @Override

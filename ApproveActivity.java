@@ -21,6 +21,7 @@ public class ApproveActivity extends Activity {
     private boolean answered;
     private TextView title, timer, icon;
     private LinearLayout buttons;
+    private String asks = "";
     private android.widget.CheckBox trust;          // 10.2: "Trust this device"
     private int left;
     private Button allow;
@@ -118,16 +119,17 @@ public class ApproveActivity extends Activity {
         deny.setTextSize(18);
         deny.setOnClickListener(v -> answer(false));
         buttons.addView(deny);
-        arrange(getResources().getConfiguration());
 
         setContentView(page);
         load(getIntent());
     }
 
-    /** Sideways the buttons stand side by side: one above the other they left no room for the name and "Trust this device". */
+    /** Sideways the buttons stand side by side: one above the other they left no room for the address and "Trust this device". */
     private void arrange(android.content.res.Configuration c) {
         boolean low = c.screenHeightDp < 480;
-        icon.setTextSize(low ? 28 : 56);
+        icon.setVisibility(low ? android.view.View.GONE : android.view.View.VISIBLE);
+        title.setText(low ? asks.replace('\n', ' ') : asks);
+        timer.setPadding(0, Ui.dp(this, low ? 4 : 12), 0, Ui.dp(this, low ? 6 : 24));
         buttons.setOrientation(low ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
         for (int i = 0; i < 2; i++) {
             LinearLayout.LayoutParams l = low ? new LinearLayout.LayoutParams(0, Ui.dp(this, 60), 1f) : new LinearLayout.LayoutParams(-1, Ui.dp(this, 60));
@@ -157,7 +159,8 @@ public class ApproveActivity extends Activity {
         String name = i.getStringExtra("name");
         String ip = i.getStringExtra("ip");
         long until = i.getLongExtra("until", System.currentTimeMillis() + 30_000);
-        title.setText((name == null ? "?" : name) + L.t("\nqoşulmaq istəyir\n(", "\nwants to connect\n(") + (ip == null ? "" : ip) + ")");
+        asks = (name == null ? "?" : name) + L.t("\nqoşulmaq istəyir\n(", "\nwants to connect\n(") + (ip == null ? "" : ip) + ")";
+        arrange(getResources().getConfiguration());
         trust.setChecked(false);
         showTrust();
         left = (int) Math.max(1, (until - System.currentTimeMillis()) / 1000);

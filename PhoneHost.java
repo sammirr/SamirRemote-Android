@@ -470,6 +470,7 @@ public final class PhoneHost {
         volatile int maxMsg = 64 * 1024;            // before the login nobody needs more
         char kindRead;
         Socket raw;                                 // the plain connection under the encryption
+        Runnable last;                              // see Tls.wrapServer
 
         Chan(Socket s) throws IOException { this(s, null); }
 
@@ -537,6 +538,7 @@ public final class PhoneHost {
 
         /** First the plain connection: closing the encrypted one says goodbye to the other side, and on a dead line that takes long. */
         void close() {
+            if (last != null) last.run();
             hangUp(raw);
             try { sock.close(); } catch (Exception ignored) {}
         }
@@ -591,10 +593,12 @@ public final class PhoneHost {
             sock.setSoTimeout(120_000);
             if (b0 == -1) return;                                  // connection closed
             if (b0 == Tls.TLS_HELLO) {
-                javax.net.ssl.SSLSocket ss = Tls.wrapServer(sock, b0);
+                Runnable[] last = {null};
+                javax.net.ssl.SSLSocket ss = Tls.wrapServer(sock, b0, last);
                 ss.setSoTimeout(120_000);
                 ch = new Chan(ss);
                 ch.raw = sock;
+                ch.last = last[0];
             } else if (cb.tlsRequired()) {
                 try {
                     Chan tmp = (b0 >= 0)

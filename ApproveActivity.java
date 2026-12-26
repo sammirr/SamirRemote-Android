@@ -19,7 +19,8 @@ public class ApproveActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private int id;
     private boolean answered;
-    private TextView title, timer;
+    private TextView title, timer, icon;
+    private LinearLayout buttons;
     private android.widget.CheckBox trust;          // 10.2: "Trust this device"
     private int left;
     private Button allow;
@@ -63,7 +64,6 @@ public class ApproveActivity extends Activity {
         page.setBackgroundColor(Ui.BG);
         int p = Ui.dp(this, 28);
         page.setPadding(p, p / 2, p, p / 2);
-        boolean low = getResources().getConfiguration().screenHeightDp < 480;
         android.widget.ScrollView sc = new android.widget.ScrollView(this);
         sc.setFillViewport(true);
         LinearLayout root = new LinearLayout(this);
@@ -72,7 +72,7 @@ public class ApproveActivity extends Activity {
         sc.addView(root);
         page.addView(sc, new LinearLayout.LayoutParams(-1, 0, 1f));
 
-        TextView icon = Ui.text(this, "📱", low ? 28 : 56, Ui.TEXT, false);
+        icon = Ui.text(this, "📱", 56, Ui.TEXT, false);
         icon.setGravity(Gravity.CENTER);
         root.addView(icon);
         title = Ui.text(this, "", 22, Ui.TEXT, true);
@@ -100,8 +100,7 @@ public class ApproveActivity extends Activity {
         trust.setPadding(0, 0, 0, Ui.dp(this, 14));
         trust.setVisibility(android.view.View.GONE);
         root.addView(trust);
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(low ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        buttons = new LinearLayout(this);
         buttons.setPadding(0, Ui.dp(this, 10), 0, 0);
         page.addView(buttons, new LinearLayout.LayoutParams(-1, -2));
         allow = Ui.button(this, L.t("✓  İcazə ver", "✓  Allow"), Ui.GREEN);
@@ -114,17 +113,35 @@ public class ApproveActivity extends Activity {
                         "Another app's window is over this button. Close it and tap again."), android.widget.Toast.LENGTH_LONG).show();
             return covered;
         });
-        buttons.addView(allow, low ? new LinearLayout.LayoutParams(0, Ui.dp(this, 60), 1f) : new LinearLayout.LayoutParams(-1, Ui.dp(this, 60)));
+        buttons.addView(allow);
         Button deny = Ui.button(this, L.t("✕  Rədd et", "✕  Deny"), Ui.DANGER);
         deny.setTextSize(18);
         deny.setOnClickListener(v -> answer(false));
-        LinearLayout.LayoutParams dl = low ? new LinearLayout.LayoutParams(0, Ui.dp(this, 60), 1f) : new LinearLayout.LayoutParams(-1, Ui.dp(this, 60));
-        if (low) dl.leftMargin = Ui.dp(this, 12);
-        else dl.topMargin = Ui.dp(this, 12);
-        buttons.addView(deny, dl);
+        buttons.addView(deny);
+        arrange(getResources().getConfiguration());
 
         setContentView(page);
         load(getIntent());
+    }
+
+    /** Sideways the buttons stand side by side: one above the other they left no room for the name and "Trust this device". */
+    private void arrange(android.content.res.Configuration c) {
+        boolean low = c.screenHeightDp < 480;
+        icon.setTextSize(low ? 28 : 56);
+        buttons.setOrientation(low ? LinearLayout.HORIZONTAL : LinearLayout.VERTICAL);
+        for (int i = 0; i < 2; i++) {
+            LinearLayout.LayoutParams l = low ? new LinearLayout.LayoutParams(0, Ui.dp(this, 60), 1f) : new LinearLayout.LayoutParams(-1, Ui.dp(this, 60));
+            if (i == 1 && low) l.leftMargin = Ui.dp(this, 12);
+            else if (i == 1) l.topMargin = Ui.dp(this, 12);
+            buttons.getChildAt(i).setLayoutParams(l);
+        }
+    }
+
+    /** The phone was turned while the question is open. */
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration c) {
+        super.onConfigurationChanged(c);
+        arrange(c);
     }
 
     @Override

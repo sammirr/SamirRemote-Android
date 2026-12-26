@@ -239,9 +239,10 @@ final class ScreenCapture implements PhoneHost.Screen {
             computeSize();
             ImageReader old = reader;
             reader = newReader();
-            vd.resize(cw, ch, dpi);
+            // the surface first: Android 14+ fits the screen into the one it has when the size changes, and left the picture cut off otherwise
             if (active) vd.setSurface(reader.getSurface());
             else size = new int[]{cw, ch};
+            vd.resize(cw, ch, dpi);
             old.close();
         } catch (Exception ignored) {
         }

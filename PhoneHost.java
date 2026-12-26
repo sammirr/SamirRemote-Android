@@ -709,6 +709,7 @@ public final class PhoneHost {
             // "Allow" was pressed for it a moment ago and only its line broke: with the password it goes on, like in "password" mode
             final boolean goesOn = pw && Json.bool(req.get("again")) && allowedBefore(trust.devId);
             boolean yes = goesOn;
+            asks |= auth.get().asks();                           // the password window may be open there for two minutes: the rule of now counts
             if (asks && !goesOn && !(trust.trusted && cb.trustSkipAsk())) {
                 // strangers know nothing but the ID: through the relay only one of them at a time may put a question on the screen
                 boolean relayed = Relay.HOST.equals(ip);

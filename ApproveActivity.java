@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 /** "Allow / Deny" dialog shown in the middle of the screen when someone wants to connect. */
 public class ApproveActivity extends Activity {
+    static volatile int answeredId;       // the question that was answered last
     static volatile boolean focused;      // …and is it really in front of everything (not behind the lock screen)?
     static volatile boolean visible;      // HostService checks it: did the window really open?
     private final Handler ui = new Handler(Looper.getMainLooper());
@@ -186,6 +187,7 @@ public class ApproveActivity extends Activity {
     private void answer(boolean allow) {
         if (answered) return;
         answered = true;
+        answeredId = id;
         ui.removeCallbacks(tick);
         Intent s = new Intent(this, HostService.class)
                 .setAction(allow ? HostService.ACT_ALLOW : HostService.ACT_DENY)

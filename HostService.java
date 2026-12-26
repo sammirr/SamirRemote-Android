@@ -62,6 +62,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     private int askId;
     private Ask ask;                                 // the question on the screen now
     private volatile Notification.Builder askNote;   // …and its notification
+    private volatile Intent askOpen;               // …and its window
 
     /** One "Allow / Deny" question; every request has its own answer. */
     private static final class Ask {
@@ -295,6 +296,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
                 .putExtra("id", id).putExtra("name", name).putExtra("ip", ip)
                 .putExtra("trust_ok", canTrust)
                 .putExtra("until", System.currentTimeMillis() + 30_000);
+        askOpen = ask;
         PendingIntent askPi = PendingIntent.getActivity(this, 100 + id, ask,
                 PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         diag(this, L.t("Sorğu: ", "Request: ") + name + " (" + ip + ")");
@@ -487,6 +489,17 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             if (open) nm.cancel(NOTIF_ASK);
             else nm.notify(NOTIF_ASK, nb.setFullScreenIntent(null, false).build());       // not once more over everything by itself
         }, open ? 1500 : 300);
+    }
+
+    /** The main screen came to the front (also after the opening) and may lie over a question that isn't answered yet → that goes on top. */
+    static void askAgain(android.app.Activity main) {
+        HostService s = instance;
+        Intent i = s == null ? null : s.askOpen;
+        if (i == null || ApproveActivity.visible || i.getIntExtra("id", -2) != pendingAskId || pendingAskId == ApproveActivity.answeredId) return;
+        try {
+            main.startActivity(i);
+        } catch (Exception ignored) {
+        }
     }
 
     /** "Allow / Deny" from the accessibility panel. */

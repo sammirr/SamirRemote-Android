@@ -860,6 +860,8 @@ public class MainActivity extends Activity {
             Updater.check(this, true);          // silent: only shows something if there is a new version
         }
         refresh();
+        ui.removeCallbacks(askTop);
+        ui.postDelayed(askTop, 600);
         ui.post(hostTicker);
         ui.removeCallbacks(cardTicker);
         ui.postDelayed(cardTicker, 1500);                // first re-probe soon (clears "busy" left after returning from a session)
@@ -1072,6 +1074,7 @@ public class MainActivity extends Activity {
         ui.removeCallbacks(trustCheck);
         generation++;
         pool.shutdownNow();
+        ui.removeCallbacks(askTop);
         ui.removeCallbacks(hostTicker);
         ui.removeCallbacks(cardTicker);
     }
@@ -1094,6 +1097,7 @@ public class MainActivity extends Activity {
     private FrameLayout shareSwitch;
     private boolean startAfterNotifPermission;
 
+    private final Runnable askTop = () -> HostService.askAgain(this);
     private final Runnable hostTicker = new Runnable() {
         @Override
         public void run() {

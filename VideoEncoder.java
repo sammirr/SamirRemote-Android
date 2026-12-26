@@ -61,6 +61,7 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
     private int texW, texH;                                          // size of the screen's pictures
     private volatile int before;                                     // pictures still waiting from before the screen turned
     private volatile long turnedAt;                                  // 0 = the picture has the size of the screen
+    private volatile boolean newer;                                         // one has come since the screen turned
 
     // encoder
     private MediaCodec codec;
@@ -174,6 +175,7 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
         if (t != null) t.setDefaultBufferSize(cw, ch);
         if (texW != 0 && texW > texH != cw > ch) {
             before = waiting.get();
+            newer = false;
             turnedAt = System.nanoTime();
         }
         texW = cw;
@@ -318,9 +320,10 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
         }
         if (!picture) return false;
         if (turnedAt != 0) {                                         // the tall picture squeezed into the wide one: better none for a moment
-            boolean old = come <= before;
+            newer |= come > before;
             before -= come;
-            if (!old || System.nanoTime() - turnedAt > 300_000_000L) turnedAt = 0;
+            long since = (System.nanoTime() - turnedAt) / 1_000_000;                          // the first ones may still have the old shape
+            if (since > 300 || newer && since > 100) turnedAt = 0;
             else if (w > h == texW > texH) return false;             // (until the encoder has the new size too, it goes on as before)
         }
         if (key) {

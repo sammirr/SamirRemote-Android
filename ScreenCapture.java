@@ -160,6 +160,7 @@ final class ScreenCapture implements PhoneHost.Screen {
             who.resized(cw, ch);
             vd.resize(cw, ch, dpi);
             vd.setSurface(target);
+            size = new int[]{cw, ch};             // turned just before: no JPEG picture came any more that would have said so
             return true;
         } catch (Exception e) {
             borrower = null;

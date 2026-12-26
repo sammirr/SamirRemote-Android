@@ -20,11 +20,13 @@ public class SplashActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        ComponentName open = b == null ? openBelow() : null;
-        if (b != null || open != null) {           // made again by the system after the opening was left, or the program is still open → no opening
+        ActivityManager.RecentTaskInfo task = b == null ? openBelow() : null;
+        if (b != null || task != null) {           // made again by the system after the opening was left, or the program is still open → no opening
             went = true;
+            ComponentName open = task == null ? null : task.baseActivity;
             String c = open == null ? "" : open.getClassName();
-            if (!c.equals(MainActivity.class.getName()) && !c.equals(SplashActivity.class.getName()))
+            // several pages are open (setup, main screen, a connection): the uppermost stays, a second main screen would lie over it
+            if ((task == null || task.numActivities == 2) && !c.equals(MainActivity.class.getName()) && !c.equals(SplashActivity.class.getName()))
                 startActivity(new Intent(this, MainActivity.class));
             overridePendingTransition(0, 0);
             finish();                              // what was open is seen again
@@ -43,16 +45,16 @@ public class SplashActivity extends Activity {
         setContentView(film);
     }
 
-    /** The first page of the program under this one, in the same task (opened from a notification, then the icon was tapped); null = opened anew.
+    /** The task when a page of the program is under this one in it (opened from a notification, then the icon was tapped); null = opened anew.
      *  Asks the system, not a variable of the process: with sharing or Accessibility on, the process lives on after the program
      *  is removed from the recent apps. */
     @SuppressWarnings("deprecation")
-    private ComponentName openBelow() {
+    private ActivityManager.RecentTaskInfo openBelow() {
         if (isTaskRoot()) return null;
         try {
             for (ActivityManager.AppTask t : getSystemService(ActivityManager.class).getAppTasks()) {
                 ActivityManager.RecentTaskInfo i = t.getTaskInfo();
-                if (i.id == getTaskId() && i.numActivities > 1) return i.baseActivity;
+                if (i.id == getTaskId() && i.numActivities > 1) return i;
             }
         } catch (Exception ignored) {
         }

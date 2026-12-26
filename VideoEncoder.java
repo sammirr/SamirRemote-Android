@@ -173,13 +173,14 @@ final class VideoEncoder implements PhoneHost.VideoSource, ScreenCapture.Target 
     public void resized(int cw, int ch) {
         SurfaceTexture t = screenTex;
         if (t != null) t.setDefaultBufferSize(cw, ch);
-        if (texW != 0 && texW > texH != cw > ch) {
-            before = waiting.get();
-            newer = false;
-            turnedAt = System.nanoTime();
-        }
+        boolean turned = texW != 0 && texW > texH != cw > ch;
         texW = cw;
         texH = ch;
+        if (turned) {
+            before = waiting.get();
+            newer = false;
+            turnedAt = System.nanoTime();                            // last: from here on draw() looks at the others
+        }
     }
 
     /** No picture has come although one should have: ask the display again. */

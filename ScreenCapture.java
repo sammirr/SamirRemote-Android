@@ -129,13 +129,17 @@ final class ScreenCapture implements PhoneHost.Screen {
             if (dm != null) dm.unregisterDisplayListener(turned);
         } catch (Exception ignored) {
         }
-        try {
-            if (vd != null) vd.release();
-        } catch (Exception ignored) {
-        }
-        try {
-            if (reader != null) reader.close();
-        } catch (Exception ignored) {
+        synchronized (this) {                         // the screen may be turning right now: no new reader after this
+            active = false;
+            try {
+                if (vd != null) vd.release();
+            } catch (Exception ignored) {
+            }
+            vd = null;
+            try {
+                if (reader != null) reader.close();
+            } catch (Exception ignored) {
+            }
         }
         try {
             mp.stop();

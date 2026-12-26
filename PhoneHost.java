@@ -147,7 +147,7 @@ public final class PhoneHost {
     private static final int TILE = 64;
     private static final int MAX_LIST = 5000;
     private static final int RELAY_RENEW_MS = 4 * 60_000;
-    private static final long AGAIN_NS = 3 * 60_000_000_000L;    // a device that was allowed and lost its line isn't asked about again
+    private static final long AGAIN_MS = 3 * 60_000L;    // a device that was allowed and lost its line isn't asked about again
 
     // quality: max of the long side (0 = original), JPEG, fps
     private static final Object[][] PRESETS = {
@@ -653,13 +653,13 @@ public final class PhoneHost {
             if (ch.kindRead != 'A') return;
             Map<String, Object> req = Json.parseObj(data);
             // the name is free text from the other side: no line breaks or direction marks that could fake the "Allow" window
-            String client = Json.text(req.get("name"), ip).replaceAll("[\\p{Cntrl}\\u2028\\u2029\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", " ").trim();
+            String client = Json.text(req.get("name"), ip).replaceAll("[\\p{Cc}\\u2028\\u2029\\u061c\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]", " ").trim();
             if (client.isEmpty()) client = ip;
+            if (client.length() > 64) client = client.substring(0, 64);
             cb.log(L.t("Qoşulma cəhdi: ", "Connection attempt: ") + client + " (" + ip + ")");
             boolean wantH264 = false;
             Object decs = req.get("dec");
             if (decs instanceof List) for (Object o : (List<?>) decs) if ("h264".equals(o)) wantH264 = true;
-            if (client.length() > 64) client = client.substring(0, 64);
             if (Json.num(req.get("v"), 2) < PROTO_VERSION) {
                 ch.sendJson('X', Json.obj("code", "old_client",
                         "msg", L.t("Sənin port2port-un köhnədir. Öz proqramını yenilə.", "Your port2port is outdated. Update it.")));
@@ -742,6 +742,7 @@ public final class PhoneHost {
             Session s = null;
             synchronized (sessionLock) {
                 if (!running) return;                            // sharing was stopped while this visitor was logging in
+                if (goesOn && !allowedBefore(trust.devId)) return;      // "Disconnect" was pressed in this very moment
                 if (session == null) {
                     s = new Session(ch, client, ip, wantH264);
                     s.trusted = trust.trusted;
@@ -790,15 +791,17 @@ public final class PhoneHost {
         }
     }
 
-    /** Is this the device "Allow" was pressed for, back within a few minutes after its connection broke? */
+    /** Is this the device "Allow" was pressed for, back within a few minutes after its connection broke?
+     *  By the clock of the day: System.nanoTime() stands still while the phone sleeps, and the few minutes became hours. */
     private boolean allowedBefore(String devId) {
         synchronized (sessionLock) {
             return allowed != null && devId != null && devId.equals(allowed.devId)
-                    && (allowed.endedAt == 0 || System.nanoTime() - allowed.endedAt < AGAIN_NS);
+                    && (allowed.endedAt == 0 || Math.abs(System.currentTimeMillis() - allowed.endedAt) < AGAIN_MS);
         }
     }
 
-    private void forgetAllowed() {
+    /** The owner ended it, took the trust away or changed the accept rule: the next time "Allow" is asked again. */
+    void forgetAllowed() {
         synchronized (sessionLock) { allowed = null; }
     }
 
@@ -851,7 +854,7 @@ public final class PhoneHost {
         long fileSent, fileAcked, fileAckAt, fileWin = 256 * 1024;   // file bytes sent / arrived / allowed on the way (under flow)
         volatile long lastAckAt;                    // last time ANY message arrived from the client (liveness)
         String devId;                               // the controller's device id (stable across transports)
-        volatile long endedAt;                      // System.nanoTime(), 0 = still running
+        volatile long endedAt;                      // System.currentTimeMillis(), 0 = still running
         final Object flow = new Object();
         final List<long[]> sentTimes = new ArrayList<>();   // {seq, time, file bytes sent before, size}
         volatile long rttMs = -1;
@@ -929,7 +932,7 @@ public final class PhoneHost {
                     cb.log(L.t("Ayrıldı: ", "Disconnected: ") + client);
                     cb.sessionEnded(client);
                 } finally {
-                    endedAt = System.nanoTime() | 1;
+                    endedAt = System.currentTimeMillis();
                     session = null;
                 }
             }
@@ -1325,7 +1328,7 @@ public final class PhoneHost {
             Object[] lastPreset = null;
             int w = 0, h = 0, room = 2, weak = 0, failures = 0, nudged = 0, still = REPEATS;
             boolean opened = false, worked = false, key = true, panel = false;
-            double nextAt = 0, drawnAt = 0, outAt = 0, openedAt = 0, owedAt = -1, failedAt = -100, blockedAt = -1, fullAt = -1, cost = 0, slowAt = -1, easyAt = -1, easyFor = 20;
+            double nextAt = 0, drawnAt = 0, outAt = 0, openedAt = 0, owedAt = -1, noneAt = -1, failedAt = -100, blockedAt = -1, fullAt = -1, cost = 0, slowAt = -1, easyAt = -1, easyFor = 20;
             boolean[] isKey = new boolean[1];
             byte[] panelShot = null, got = null;           // got = finished, goes out in the next round
             while (alive) {
@@ -1380,6 +1383,7 @@ public final class PhoneHost {
                         h = want[1];
                         v.open(w, h, v.maxFps(sz[0], sz[1]), bits);
                         opened = key = true;
+                        noneAt = -1;
                         openedAt = outAt = drawnAt = t = secs();
                         still = 0;
                         fullAt = owedAt = slowAt = easyAt = -1;
@@ -1497,7 +1501,12 @@ public final class PhoneHost {
                             double step = 1.0 / fps;
                             nextAt = Math.max(nextAt + step, t + step / 2);
                             inside++;
-                        } else if (t - openedAt > nudged + 1) {
+                            noneAt = -1;
+                        } else {
+                            key = true;                                   // what was left out (the screen is turning) isn't lost
+                            if (noneAt < 0) noneAt = t;
+                        }
+                        if (noneAt >= 0 && t - noneAt > nudged + 1) {
                             if (++nudged > 2) return "no picture of the screen";       // not the encoder's fault: next time it is tried again
                             v.again();
                         }

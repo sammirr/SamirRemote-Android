@@ -137,7 +137,7 @@ public final class Devices {
 
     static synchronized void setTrustedBy(Context c, String hid, boolean on) {
         java.util.Set<String> s = trustedBy(c);
-        if (hid.isEmpty() || !(on ? s.add(hid) : s.remove(hid))) return;
+        if (hid.isEmpty() || hid.length() > 64 || !(on ? s.add(hid) : s.remove(hid))) return;
         prefs(c).edit().putStringSet("trusted_by", s).apply();
     }
 

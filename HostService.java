@@ -475,13 +475,14 @@ public class HostService extends Service implements PhoneHost.Callbacks {
     }
 
     /** 18.3: the notification lay over the "Allow" window, and its "Allow" knows nothing of the box "Trust this device" there. It goes
-     *  a moment after the window has opened (its sound is heard) and comes back when the window is left without an answer. */
+     *  a moment after the window has opened (its sound is heard) and comes back when the window is left without an answer. Only when the window has the focus:
+     *  some phones keep it behind their lock screen, and then the notification is the only way to answer. */
     static void askWindow(int id, boolean open) {
         HostService s = instance;
         if (s == null) return;
         s.main.postDelayed(() -> {
             Notification.Builder nb = s.askNote;
-            if (pendingAskId != id || nb == null || ApproveActivity.visible != open) return;
+            if (pendingAskId != id || nb == null || ApproveActivity.visible != open || open && !ApproveActivity.focused) return;
             NotificationManager nm = s.getSystemService(NotificationManager.class);
             if (open) nm.cancel(NOTIF_ASK);
             else nm.notify(NOTIF_ASK, nb.setFullScreenIntent(null, false).build());       // not once more over everything by itself
@@ -532,10 +533,13 @@ public class HostService extends Service implements PhoneHost.Callbacks {
         if (s != null) s.updateRun(activeClient);
     }
 
-    /** Settings → Accept mode was changed: the notification says what happens when somebody connects. */
+    /** Settings → Accept mode or the password was changed: an earlier "Allow" no longer counts, and the notification says what happens now. */
     static void modeChanged() {
         HostService s = instance;
-        if (s != null) s.updateRun(activeClient);
+        if (s == null) return;
+        PhoneHost h = s.host;
+        if (h != null) h.forgetAllowed();
+        s.updateRun(activeClient);
     }
 
     /** Settings → Sound was changed: it counts for the running connection too. */

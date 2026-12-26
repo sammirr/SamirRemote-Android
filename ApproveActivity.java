@@ -14,6 +14,7 @@ import android.widget.TextView;
 
 /** "Allow / Deny" dialog shown in the middle of the screen when someone wants to connect. */
 public class ApproveActivity extends Activity {
+    static volatile boolean focused;      // …and is it really in front of everything (not behind the lock screen)?
     static volatile boolean visible;      // HostService checks it: did the window really open?
     private final Handler ui = new Handler(Looper.getMainLooper());
     private int id;
@@ -183,6 +184,13 @@ public class ApproveActivity extends Activity {
         visible = true;
         AskPanel.hide();                  // the window made it after all → no second panel
         HostService.askWindow(id, true);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean has) {
+        super.onWindowFocusChanged(has);
+        focused = has;
+        if (has && !answered) HostService.askWindow(id, true);
     }
 
     @Override

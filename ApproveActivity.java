@@ -85,7 +85,7 @@ public class ApproveActivity extends Activity {
                 + "İstənilən vaxt bildirişdən \"Bağlantını kəs\" basa bilərsən.",
                 "If you allow it, they will see and control this phone's screen.\n"
                 + "You can tap \"Disconnect\" in the notification at any time.")
-                + (HostPrefs.storageGranted(this) ? "\n" + HostService.filesNote() : ""), 15, Ui.MUTED, false);
+                + (HostPrefs.storageGranted(this) && !HostPrefs.ownFolderOnly() ? "\n" + HostService.filesNote() : ""), 15, Ui.MUTED, false);
         sub.setGravity(Gravity.CENTER);
         root.addView(sub);
         timer = Ui.text(this, "", 14, Ui.ORANGE_TEXT, false);

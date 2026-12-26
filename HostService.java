@@ -286,7 +286,7 @@ public class HostService extends Service implements PhoneHost.Callbacks {
             a = this.ask = new Ask(id);
             pendingAskId = id;
         }
-        String note = (HostPrefs.storageGranted(this) ? "\n" + filesNote() : "") + (RemoteInputService.isEnabled(this) ? ""
+        String note = (HostPrefs.storageGranted(this) && !HostPrefs.ownFolderOnly() ? "\n" + filesNote() : "") + (RemoteInputService.isEnabled(this) ? ""
                 : L.t("\n(Əlçatımlılıq bağlıdır — yalnız ekranı görə biləcək, idarə edə bilməyəcək)",
                 "\n(Accessibility is off — they'll only see the screen, not control it)"));
         // While the screen is shared Samsung/Android hide the notification's buttons —

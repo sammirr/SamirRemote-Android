@@ -498,7 +498,7 @@ public class SetupActivity extends Activity {
         }
 
         // ---- extras: only for a feature, folded by default
-        r.add(req(L.t("Fayl ötürmə", "File transfer"),
+        if (!HostPrefs.ownFolderOnly()) r.add(req(L.t("Fayl ötürmə", "File transfer"),
                 L.t("Yalnız kompüterlə fayl göndərib-almaq üçün.", "Only for sending and receiving files."),
                 L.t("Fayllar", "Files"), () -> HostPrefs.storageGranted(this) ? READY : NEEDED,
                 L.t("İcazə ver", "Grant"), this::storageFlow, true));
@@ -572,9 +572,9 @@ public class SetupActivity extends Activity {
     private Req batteryCard() {
         return req(L.t("Batareya məhdudiyyətini söndür", "Turn off battery optimization"),
                 L.t("Telefon port2port-u arxa fonda bağlamasın, qoşulma qırılmasın. "
-                                + "Düyməyə bas → açılan pəncərədə “İcazə ver”.",
+                                + "Düyməyə bas → siyahının yuxarısında “Bütün tətbiqlər”i seç → port2port → “Optimallaşdırma”.",
                         "So the phone doesn't close port2port in the background and the connection doesn't drop. "
-                                + "Tap the button → “Allow” in the window."),
+                                + "Tap the button → choose “All apps” at the top of the list → port2port → “Don't optimize”."),
                 L.t("Batareya", "Battery"), () -> batteryOk() ? READY : NEEDED,
                 L.t("Söndür", "Turn off"), this::batteryFlow, false);
     }
@@ -1239,24 +1239,10 @@ public class SetupActivity extends Activity {
     }
 
     private void storageFlow() {
-        if (Build.VERSION.SDK_INT >= 30) {
-            List<Intent> l = new ArrayList<>();
-            l.add(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                    Uri.parse("package:" + getPackageName())));
-            l.add(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-            if (!PhoneSkin.startFirst(this, l)) toast(L.t("Ayarları açmaq olmadı", "Couldn't open settings"));
-            else {
-                Context a = getApplicationContext();
-                watch(() -> HostPrefs.storageGranted(a) ? READY : NEEDED);
-                Pointer.start(this, PhoneSkin.storageWords(this), L.t("açarı aç", "turn on"),
-                        () -> HostPrefs.storageGranted(a), null);
-            }
-        } else {
-            askedAt = android.os.SystemClock.uptimeMillis();
-            requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE",
-                    "android.permission.READ_EXTERNAL_STORAGE"}, REQ_STORAGE);
-            pointAt(PhoneSkin.allowWords(this), L.t("İcazə ver", "Allow"), "android.permission.WRITE_EXTERNAL_STORAGE");
-        }
+        askedAt = android.os.SystemClock.uptimeMillis();
+        requestPermissions(new String[]{"android.permission.WRITE_EXTERNAL_STORAGE",
+                "android.permission.READ_EXTERNAL_STORAGE"}, REQ_STORAGE);
+        pointAt(PhoneSkin.allowWords(this), L.t("İcazə ver", "Allow"), "android.permission.WRITE_EXTERNAL_STORAGE");
     }
 
     @SuppressWarnings("BatteryLife")

@@ -36,7 +36,7 @@ final class DeviceScan {
 
     final Item autostart, popup, battery;
     final boolean accDetails;     // Android 13+: opens port2port's own Accessibility switch directly
-    final boolean overlayPage, allFilesPage, fullScreenPage, notifPage, batteryDialog, settingsSearch;
+    final boolean overlayPage, fullScreenPage, notifPage, batteryDialog, settingsSearch;
     final int checked;            // how many things were checked (shown in the report)
 
     private static DeviceScan cached;
@@ -58,7 +58,6 @@ final class DeviceScan {
         android.app.ActivityManager am = (android.app.ActivityManager) c.getSystemService(Context.ACTIVITY_SERVICE);
         boolean go = Build.VERSION.SDK_INT >= 29 && am != null && am.isLowRamDevice();
         overlayPage = Build.VERSION.SDK_INT >= 23 && !go && opens(c, new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, me));
-        allFilesPage = Build.VERSION.SDK_INT >= 30 && opens(c, new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, me));
         fullScreenPage = Build.VERSION.SDK_INT >= 34 && opens(c, new Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT", me));
         notifPage = Build.VERSION.SDK_INT >= 26 && opens(c, new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
                 .putExtra(Settings.EXTRA_APP_PACKAGE, pkg));

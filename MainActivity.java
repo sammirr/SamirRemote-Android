@@ -408,6 +408,9 @@ public class MainActivity extends Activity {
                             }
                             refreshSettings();
                         })));
+        if (HostPrefs.ownFolderOnly())
+            root.addView(settingsRow("📤", L.t("Kompüter üçün fayl seç", "Choose files for the computer"),
+                    valueText(L.t("seçilənlər port2port qovluğuna köçürülür", "they are copied to the port2port folder")), this::pickFiles));
         if (!HostPrefs.storageGranted(this))
             root.addView(settingsRow("📁", L.t("Fayllar (icazə)", "Files (access)"), storageSub = valueText(""), this::askStorage));
         root.addView(settingsRow("⬇", L.t("Yeniləmə", "Updates"), valueText(L.t("yoxla", "check")), this::openPlay));
@@ -992,27 +995,37 @@ public class MainActivity extends Activity {
     }
 
     private void askStorage() {
-        if (android.os.Build.VERSION.SDK_INT >= 30) {
-            new AlertDialog.Builder(this, Ui.dialogTheme())
-                    .setTitle(L.t("Fayllara icazə", "File access"))
-                    .setMessage(L.t("Kompüterdən telefona fayl atmaq və telefondan fayl götürmək üçün açılan "
-                            + "pəncərədə \"port2port\" → \"Bütün fayllara girişə icazə ver\" düyməsini aç.",
-                            "To send files to and from the computer, in the window that opens turn on "
-                            + "\"port2port\" → \"Allow access to all files\"."))
-                    .setPositiveButton(L.t("Aç", "Open"), (d, w) -> {
-                        try {
-                            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                                    android.net.Uri.parse("package:" + getPackageName())));
-                        } catch (Exception e) {
-                            startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
-                        }
-                    })
-                    .setNegativeButton(L.t("Ləğv et", "Cancel"), null)
-                    .show();
-        } else {
-            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                    android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_STORAGE);
+        requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                android.Manifest.permission.READ_EXTERNAL_STORAGE}, REQ_STORAGE);
+    }
+
+    /** The other side sees only Download/port2port: what it should get is chosen here and copied there. */
+    private void pickFiles() {
+        try {
+            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+                    .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true), REQ_FILES);
+        } catch (Exception e) {
+            toast(L.t("Fayl seçicisi açılmadı", "Couldn't open the file picker"));
         }
+    }
+
+    private void copyPicked(Intent data) {
+        final List<android.net.Uri> l = new java.util.ArrayList<>();
+        android.content.ClipData cd = data.getClipData();
+        if (cd != null) for (int i = 0; i < cd.getItemCount(); i++) l.add(cd.getItemAt(i).getUri());
+        else if (data.getData() != null) l.add(data.getData());
+        if (l.isEmpty()) return;
+        toast(L.t("Köçürülür…", "Copying…"));
+        final android.content.Context app = getApplicationContext();
+        new Thread(() -> {
+            int ok = 0;
+            for (android.net.Uri u : l) if (PickedFiles.copy(app, u)) ok++;
+            final int n = ok;
+            ui.post(() -> android.widget.Toast.makeText(app, n == l.size()
+                    ? n + L.t(" fayl hazırdır. Kompüterdə port2port qovluğundan götür.", " file(s) ready. Take them from the port2port folder on the computer.")
+                    : (l.size() - n) + L.t(" fayl köçürülmədi (yer çatmır və ya oxunmur)", " file(s) couldn't be copied (no space or not readable)"),
+                    android.widget.Toast.LENGTH_LONG).show());
+        }, "picked").start();
     }
 
     private void showQr() {
@@ -1073,7 +1086,7 @@ public class MainActivity extends Activity {
     }
 
     // ------------------------------------------------------------ THIS PHONE
-    private static final int REQ_PROJECTION = 7, REQ_NOTIF = 8, REQ_STORAGE = 9, REQ_CAMERA = 10, REQ_MIC = 11;
+    private static final int REQ_PROJECTION = 7, REQ_NOTIF = 8, REQ_STORAGE = 9, REQ_CAMERA = 10, REQ_MIC = 11, REQ_FILES = 12;
     private android.widget.Button wizardBtn;
     private TextView modeSub, soundSub, h264Sub, tlsSub, autoSub, trustSub, langVal, storageSub;
     private ScrollView mainScroll;
@@ -1227,6 +1240,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int code, int result, Intent data) {
         super.onActivityResult(code, result, data);
+        if (code == REQ_FILES && result == RESULT_OK && data != null) copyPicked(data);
         if (code != REQ_PROJECTION) return;
         if (result != RESULT_OK || data == null) {
             toast(L.t("Ekran icazəsi verilmədi", "Screen permission denied"));

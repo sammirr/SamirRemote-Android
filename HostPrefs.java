@@ -228,9 +228,11 @@ final class HostPrefs {
     }
 
     // ------------------------------------------------------------ fayllar
+    /** Android 11+: Download/port2port needs no permission, and nothing else is asked for (Google Play). */
+    static boolean ownFolderOnly() { return Build.VERSION.SDK_INT >= 30; }
+
     static boolean storageGranted(Context c) {
-        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
-        return c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
+        return ownFolderOnly() || c.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED;
     }
 
     private static File downloads() { return new File(Environment.getExternalStorageDirectory(), "Download"); }
@@ -250,6 +252,7 @@ final class HostPrefs {
                 File ext = Environment.getExternalStorageDirectory();
                 List<String[]> r = new ArrayList<>();
                 r.add(new String[]{L.t("📥 port2port (qəbul olunanlar)", "📥 port2port (received)"), inbox().getPath()});
+                if (ownFolderOnly()) return r;
                 r.add(new String[]{L.t("📷 Kamera", "📷 Camera"), new File(ext, "DCIM/Camera").getPath()});
                 r.add(new String[]{L.t("🖼 Ekran şəkilləri", "🖼 Screenshots"), new File(ext, "DCIM/Screenshots").getPath()});
                 r.add(new String[]{L.t("🖼 Ekran şəkilləri", "🖼 Screenshots"), new File(ext, "Pictures/Screenshots").getPath()});

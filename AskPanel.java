@@ -51,7 +51,7 @@ final class AskPanel {
             texts.addView(t);
             TextView sub = Ui.text(s, L.t("İcazə versən, bu telefonun ekranını görəcək və idarə edəcək.",
                     "If you allow it, they will see and control this phone's screen.")
-                    + (HostPrefs.storageGranted(s) ? "\n" + HostService.filesNote() : ""), 14, Ui.MUTED, false);
+                    + (HostPrefs.storageGranted(s) && !HostPrefs.ownFolderOnly() ? "\n" + HostService.filesNote() : ""), 14, Ui.MUTED, false);
             sub.setGravity(Gravity.CENTER);
             sub.setPadding(0, Ui.dp(s, 8), 0, Ui.dp(s, 6));
             texts.addView(sub);
